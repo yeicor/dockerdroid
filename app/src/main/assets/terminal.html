@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<link rel="stylesheet" href="xterm/xterm.css">
+<style>
+  html, body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: #0b0f14;
+  }
+  #terminal {
+    width: 100%;
+    height: 100%;
+    background: #0b0f14;
+  }
+  .xterm {
+    padding: 4px 2px 2px 4px;
+    height: 100%;
+    box-sizing: border-box;
+  }
+  .xterm-viewport {
+    background-color: #0b0f14 !important;
+  }
+</style>
+</head>
+<body>
+<div id="terminal"></div>
+<script src="xterm/xterm.js"></script>
+<script src="xterm/addon-fit.js"></script>
+<script>
+(function () {
+  "use strict";
+  var holder = document.getElementById("terminal");
+  var term = null;
+  var fitAddon = null;
+  var ws = null;
+  var currentUrl = null;
+  var resizeObserver = null;
+  var manualClose = false;
+
+  function bridge() {
+    return (typeof AndroidTerminal !== "undefined") ? AndroidTerminal : null;
+  }
+
+  function reportStatus(text) {
+    try {
+      var b = bridge();
+      if (b && b.reportStatus) b.reportStatus(String(text));
+    } catch (e) {}
+  }
+
+  function reportExit(code) {
+    try {
+      var b = bridge();
+      if (b && b.reportExit) b.reportExit(code | 0);
+    } catch (e) {}
+  }
+
+  function reportError(message) {
+    try {
+      var b = bridge();
+      if (b && b.reportError) b.reportError(String(message));
+    } catch (e) {}
+  }
+
+  function b64Encode(str) {
+    var bytes;
+    if (window.TextEncoder) {
+      bytes = new TextEncoder().encode(str);
+    } else {
+      var escaped = unescape(encodeURIComponent(str));
+      bytes = new Uint8Array(escaped.length);
+      for (var i = 0; i < escaped.length; i++) bytes[i] = escaped.charCodeAt(i);
+    }
+    var bin = "";
+    var chunk = 0x8000;
+    for (var j = 0; j < bytes.length; j += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(j, j + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function b64Decode(b64) {
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (window.TextDecoder) {
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+    var percent = "";
+    for (var j = 0; j < bytes.length; j++) {
+      percent += "%" + ("0" + bytes[j].toString(16)).slice(-2);
+    }
+    try { return decodeURIComponent(percent); } catch (e) { return bin; }
+  }
+
+  function sendJson(obj) {
+    if (ws && ws.readyState === 1) {
+      try { ws.send(JSON.stringify(obj)); } catch (e) {}
+    }
+  }
+
+  function sendInput(text) {
+    if (!text) return;
+    sendJson({ type: "input", data: b64Encode(text) });
+  }
+
+  function sendResize(cols, rows) {
+    if (cols > 0 && rows > 0) {
+      sendJson({ type: "resize", cols: cols | 0, rows: rows | 0 });
+    }
+  }
+
+  function fit() {
+    if (!term || !fitAddon) return;
+    try {
+      fitAddon.fit();
+    } catch (e) {}
+  }
+
+  function disposeTerm() {
+    if (ws) {
+      manualClose = true;
+      try {
+        ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+        ws.close();
+      } catch (e) {}
+      ws = null;
+    }
+    if (resizeObserver) {
+      try { resizeObserver.disconnect(); } catch (e) {}
+      resizeObserver = null;
+    }
+    if (term) {
+      try { term.dispose(); } catch (e) {}
+      term = null;
+    }
+    fitAddon = null;
+    holder.innerHTML = "";
+  }
+
+  function connect() {
+    if (!currentUrl || !term) return;
+    if (ws) {
+      try {
+        ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+        ws.close();
+      } catch (e) {}
+      ws = null;
+    }
+    manualClose = false;
+    reportStatus("Connecting…");
+    var socket;
+    try {
+      socket = new WebSocket(currentUrl);
+    } catch (e) {
+      reportStatus("Failed to open WebSocket");
+      reportError(e && e.message ? e.message : String(e));
+      return;
+    }
+    ws = socket;
+    socket.onopen = function () {
+      if (ws !== socket) return;
+      reportStatus("Connected");
+      fit();
+      sendResize(term.cols, term.rows);
+      try { term.focus(); } catch (e) {}
+    };
+    socket.onmessage = function (ev) {
+      if (ws !== socket) return;
+      var msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (!msg || !msg.type) return;
+      if (msg.type === "data") {
+        if (msg.data) {
+          var text = b64Decode(msg.data);
+          if (text) term.write(text);
+        }
+      } else if (msg.type === "exit") {
+        var code = typeof msg.code === "number" ? msg.code : 0;
+        term.write("\r\n\x1b[90m[process exited with code " + code + "]\x1b[0m\r\n");
+        reportStatus("Exited with code " + code);
+        reportExit(code);
+        ws = null;
+        try {
+          socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+          socket.close();
+        } catch (e) {}
+      } else if (msg.type === "error") {
+        term.write("\r\n\x1b[31m[error: " + (msg.message || "unknown") + "]\x1b[0m\r\n");
+      }
+    };
+    socket.onerror = function () {
+      if (ws !== socket) return;
+      reportStatus("Connection error");
+    };
+    socket.onclose = function () {
+      if (ws !== socket) return;
+      ws = null;
+      if (!manualClose) {
+        reportStatus("Disconnected");
+        if (term) term.write("\r\n\x1b[90m[connection closed]\x1b[0m\r\n");
+      }
+    };
+  }
+
+  window.startSession = function (wsUrl, label) {
+    disposeTerm();
+    currentUrl = wsUrl;
+    term = new Terminal({
+      cursorBlink: true,
+      fontSize: 12,
+      fontFamily: "monospace",
+      scrollback: 6000,
+      allowProposedApi: false,
+      theme: {
+        background: "#0b0f14",
+        foreground: "#d9e2ec",
+        cursor: "#6cb6ff",
+        cursorAccent: "#0b0f14",
+        selectionBackground: "#264f78",
+        black: "#0b0f14",
+        red: "#ff8a80",
+        green: "#8ce99a",
+        yellow: "#ffd43b",
+        blue: "#6cb6ff",
+        magenta: "#d0bfff",
+        cyan: "#66d9e8",
+        white: "#d9e2ec",
+        brightBlack: "#5c6b7a",
+        brightRed: "#ffa8a8",
+        brightGreen: "#b2f2bb",
+        brightYellow: "#ffe066",
+        brightBlue: "#91caff",
+        brightMagenta: "#e5dbff",
+        brightCyan: "#99e9f2",
+        brightWhite: "#ffffff"
+      }
+    });
+    fitAddon = new FitAddon.FitAddon();
+    term.loadAddon(fitAddon);
+    term.open(holder);
+    term.onData(function (data) { sendInput(data); });
+    term.onResize(function (size) { sendResize(size.cols, size.rows); });
+    holder.addEventListener("click", function () { try { term && term.focus(); } catch (e) {} });
+    if (window.ResizeObserver) {
+      resizeObserver = new ResizeObserver(function () { fit(); });
+      resizeObserver.observe(holder);
+    }
+    window.requestAnimationFrame(function () {
+      fit();
+      connect();
+    });
+  };
+
+  window.terminalInput = function (text) {
+    sendInput(text);
+    if (term) { try { term.focus(); } catch (e) {} }
+  };
+
+  window.terminalFocus = function () {
+    if (term) { try { term.focus(); } catch (e) {} }
+  };
+
+  window.clearTerminal = function () {
+    if (term) { try { term.clear(); } catch (e) {} }
+  };
+
+  window.reconnectSession = function () {
+    if (currentUrl && term) {
+      if (term) term.write("\r\n\x1b[90m[reconnecting…]\x1b[0m\r\n");
+      connect();
+    }
+  };
+
+  window.closeSession = function () {
+    disposeTerm();
+    reportStatus("No terminal session");
+  };
+
+  window.addEventListener("resize", function () { fit(); });
+  window.addEventListener("orientationchange", function () {
+    window.setTimeout(fit, 250);
+  });
+})();
+</script>
+</body>
+</html>

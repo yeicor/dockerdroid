@@ -1,0 +1,17 @@
+# Gradle / Android
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+# Go
+engine/bin/
+engine/coverage.out
+# Downloaded source archives/debs used by scripts/fetch-assets.sh
+.cache/
+# Local signing / test artifacts
+*.jks
+*.keystore
+captures/
