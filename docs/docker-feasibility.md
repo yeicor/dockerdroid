@@ -78,6 +78,7 @@ and handles the remaining plumbing itself:
 - The Android app launches `rootd` through `su -c 'exec ...'`. Magisk/KernelSU prompt the user. APatch has **no interactive `su` prompt**: the app's package/UID must be allowlisted in APatch's Superuser package list (for example an entry `io.dockerdroid.ai,0,1,<uid>,0,u:r:magisk:s0` in `/data/adb/ap/package_config`, with APatch's uid listener reloaded) before the engine can start.
 - App processes run in a private mount namespace. When launched from the app, `rootd` detects that `/proc/self/ns/mnt` differs from `/proc/1/ns/mnt` and re-execs itself via `nsenter -t 1 -m -- <rootd> ...` (guarded by `DOCKERDROID_HOST_MNT=1`), keeping the same PID while giving `dockerd`/`containerd`/`runc` the host mount namespace. Without this, containers failed during init (exit status 2, missing `/proc/<pid>/ns/net` for bridge sandboxes).
 - `dockerd`, `containerd`, `runc` and containers run as root. `docker.sock` is mode `0600`; the loopback API is token-protected.
+- Android's ActivityManager phantom-process killer scans only each app's own cgroup and kills surplus children (default limit 32) and the app. `rootd` explicitly moves itself from `/apps/uid_*/pid_*` to the root cgroup at startup, so `rootd`, `dockerd`, `containerd`, shims and containers (under `/sys/fs/cgroup/docker/<id>`) stay outside that scan and are not subject to the 32-process limit.
 
 ### 6. Seccomp on APatch/KernelPatch (`--seccomp-profile=unconfined`)
 
@@ -106,7 +107,7 @@ Tested on a physical rooted ARM64 Android device running LineageOS 24 (Android 1
 - published port via `docker-proxy`, container DNS and bridge HTTPS, `docker build` and run;
 - host `docker compose` up/logs/down;
 - nested `docker run` and nested `docker compose` inside a container;
-- OpenCode 1.19.6 container provisioned through the app API with injected CLI/Compose/socket, workspace bind, nested Docker and same-path workspace bind writes;
+- OpenCode 2.6.7 container provisioned through the app API with copied host auth, injected CLI/Compose/socket, workspace bind, nested Docker and same-path workspace bind writes;
 - clean shutdown removing containers, daemons and network rules.
 
 Not claimed: hostile-code isolation, PID/IPC namespace isolation, seccomp profiles on APatch/KernelPatch, non-ARM64 images, or behavior on other kernels/root managers without re-verification. The Dashboard diagnostics report the actual runtime state and limitations.

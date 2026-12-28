@@ -25,9 +25,9 @@ data class RuntimePaths(
  * so the extracted helper can be executed from the app files directory.
  */
 object RuntimeInstaller {
-    private const val MODE_DIR = 493      // 0755
-    private const val MODE_EXEC = 493     // 0755
-    private const val MODE_FILE = 420     // 0644
+    private const val MODE_DIR = 448      // 0700
+    private const val MODE_EXEC = 448     // 0700
+    private const val MODE_FILE = 384     // 0600
 
     private val DOCKER_GZ_ASSETS = listOf(
         "dockerd",

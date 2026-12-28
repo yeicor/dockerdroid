@@ -10,18 +10,23 @@ in the APK, then extracted to `/data/local/tmp/dockerdroid/bin` at runtime.
 | --- | --- | --- | --- |
 | `dockerd` | 29.10.2 (Moby v2) | https://github.com/moby/moby (source build from commit `21e3f5ed3f80b7a60086050a725a130227d4bffc` + patches) | Apache-2.0 |
 | `docker` CLI, `docker-proxy` | 29.10.2 | https://download.docker.com/linux/static/stable/aarch64/docker-29.10.2.tgz | Apache-2.0 |
-| `containerd`, `containerd-shim-runc-v2` | 2.4.3 | https://download.docker.com/linux/static/stable/aarch64/docker-29.10.2.tgz (path-patched) | Apache-2.0 |
-| `runc` | 1.5.3 | https://download.docker.com/linux/static/stable/aarch64/docker-29.10.2.tgz | Apache-2.0 |
+| `containerd`, `containerd-shim-runc-v2` | 2.4.4 | https://github.com/containerd/containerd/releases/download/v2.4.4/containerd-static-2.4.4-linux-arm64.tar.gz (path-patched) | Apache-2.0 |
+| `runc` | 1.6.1 | https://github.com/opencontainers/runc (source build from commit `37b7bd4ed6b544b5fe01ef2787252aff23531f21` without libpathrs) | Apache-2.0 |
 | `docker-init` | 0.19.0 (tini) | https://download.docker.com/linux/static/stable/aarch64/docker-29.10.2.tgz | MIT |
 | `docker-compose` | v5.8.1 | https://github.com/docker/compose/releases/tag/v5.8.1 (`docker-compose-linux-aarch64`) | Apache-2.0 |
-| `@xterm/xterm`, `@xterm/addon-fit` | 5.5.0 / 0.10.0 | https://github.com/xtermjs/xterm.js | MIT |
+| `@xterm/xterm`, `@xterm/addon-fit` | 6.0.0 / 0.11.0 | https://github.com/xtermjs/xterm.js | MIT |
 
 ## Source inputs
 
 - Docker static bundle: `https://download.docker.com/linux/static/stable/aarch64/docker-29.10.2.tgz`
   sha256 `99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f`
-  (contains `docker`, `dockerd`, `containerd`, `containerd-shim-runc-v2`, `ctr`,
-  `runc`, `docker-proxy`, `docker-init`).
+  (used for `docker`, `docker-proxy` and `docker-init`; its older bundled
+  containerd/runc binaries are replaced by the newer releases below).
+- containerd 2.4.4 static release
+  `containerd-static-2.4.4-linux-arm64.tar.gz`,
+  sha256 `be896bc722befedcc2bf825680611aebc9ba4624830652965cc391b4b3fb2f9e`.
+- runc v1.6.1 source at commit `37b7bd4ed6b544b5fe01ef2787252aff23531f21`,
+  tarball `https://github.com/opencontainers/runc/archive/37b7bd4ed6b544b5fe01ef2787252aff23531f21.tar.gz`, sha256 `e32450e5febc261915d0de47fe67a4d386df82f45ab4209d713b07482517be20`.
 - Docker Compose release binary `docker-compose-linux-aarch64` v5.8.1,
   sha256 `e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce`.
 - Moby source commit `21e3f5ed3f80b7a60086050a725a130227d4bffc` with the patches in
@@ -29,7 +34,7 @@ in the APK, then extracted to `/data/local/tmp/dockerdroid/bin` at runtime.
   adjustments) and `scripts/patches/go-stdlib-resolv-conf.patch` (patched Go
   1.27.5 standard library resolver reading `/data/resolv.cfg`, since
   Android has no `/etc/resolv.conf`).
-- `@xterm/xterm` 5.5.0 and `@xterm/addon-fit` 0.10.0 npm
+- `@xterm/xterm` 6.0.0 and `@xterm/addon-fit` 0.11.0 npm
   tarballs; license texts are in `../xterm/LICENSE` and
   `../xterm/LICENSE.addon-fit`.
 
@@ -46,12 +51,17 @@ in the APK, then extracted to `/data/local/tmp/dockerdroid/bin` at runtime.
   - uses `cfg.GetResolvConf()` for host/user-defined network containers.
   The Go standard library patch changes `net/dnsclient_unix.go` to read
   `/data/resolv.cfg` instead of `/etc/resolv.conf`.
-- `containerd` and `containerd-shim-runc-v2` are the stock 2.4.3 binaries from
-  the Docker static bundle with every literal `/run/containerd` byte sequence
+- `containerd` and `containerd-shim-runc-v2` are the upstream 2.4.4
+  static ARM64 binaries with every literal `/run/containerd` byte sequence
   replaced in-place by `/data/local/tmp` (same length, 15 bytes), because
   Android has no writable `/run`; `rootd` keeps active containerd state under
   `/data/local/tmp/dockerdroid/exec/containerd`.
-- `docker`, `docker-proxy`, `runc`, `docker-init` and `docker-compose` are
+- `runc` is rebuilt from the pinned source commit with Go 1.27.5 for
+  `linux/arm64`, `CGO_ENABLED=1`, static PIE, the `seccomp` build tag
+  (statically linked libseccomp) and **without** libpathrs
+  (`RUNC_BUILDTAGS=-libpathrs`), because the upstream static release's
+  libpathrs crashes with SIGSEGV on Android's 4.19 kernel.
+- `docker`, `docker-proxy`, `docker-init` and `docker-compose` are
   unmodified upstream ARM64 binaries. `docker` is bind-mounted to
   `/usr/local/bin/docker`, `docker-compose` to
   `/usr/local/libexec/docker/cli-plugins/docker-compose`, and the Docker Unix
@@ -63,12 +73,12 @@ Uncompressed binary sha256 values (after extraction to
 | Binary | sha256 |
 | --- | --- |
 | `dockerd` | `08673dc2fbff3de6d32611bfb39dcc2242b5a3f4d9a1f7beb3ebaf01b09732f2` |
-| `containerd` | `92428c17604901e7e2708abe092e37a8f49791b4c707ce9e71832e72ec2eb5ec` |
-| `containerd-shim-runc-v2` | `5b8f8f4ea136d051457366032f9f2e3198e9c68c0e34e379df2c415a216df860` |
+| `containerd` | `0f708dcd2d27c12af5f70c9ce599216e00f728b4cf9529259508be174163d0da` |
+| `containerd-shim-runc-v2` | `98660a3e5deab267e8b0ee876c9972e94a9aff9821748ed47c3a49cbf281cd29` |
 | `docker` | `e7cd77e9ab8d2d0c02251799b48c5e6c2bfd0fd2c8e44c762e96dd265b91e43c` |
 | `docker-compose` | `e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce` |
 | `docker-proxy` | `6d15126e598e32f6a2e123f1702346c237b221677fb7da0ba31a6ef588708ce8` |
-| `runc` | `56681ff948a9e1d53036c9fc8006b4ac35b7720e5efe5c3e409ad04186dcdb65` |
+| `runc` | `2044aecf403efa089b42f1b917de2051bc34c3d98856b60ebbed04df764ec67b` |
 | `docker-init` | `bbe9f3affc87360e9f2514a891f8729e917972efd00e35d47dd40ad6e1693b5e` |
 
 License texts for the bundled runtime are under `licenses/`. The exact sha256

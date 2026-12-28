@@ -238,7 +238,7 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     ) {
         SectionCard("Managed OpenCode container") {
             Text(
-                "Runs ghcr.io/anomalyco/opencode:latest (native linux/arm64 alternative tags can be configured) as a real long-lived Docker container. " +
+                "Runs ${AppPrefs.DEFAULT_OPENCODE_IMAGE} (native linux/arm64 alternative tags can be configured) as a real long-lived Docker container. " +
                     "The image's default entrypoint is cleared and replaced by a small sleep loop so the TUI can be attached with Docker exec sessions.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

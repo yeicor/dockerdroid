@@ -108,7 +108,7 @@ fun ImagesScreen(status: EngineStatus) {
             value = pullRef,
             onValueChange = { pullRef = it },
             label = { Text("Image reference") },
-            placeholder = { Text("ghcr.io/anomalyco/opencode:latest") },
+            placeholder = { Text(AppPrefs.DEFAULT_OPENCODE_IMAGE) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )

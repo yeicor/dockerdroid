@@ -109,9 +109,17 @@ object EngineController {
                     if (process === p) {
                         process = null
                         val current = status.value
-                        if (current !is EngineStatus.Stopping && current !is EngineStatus.Stopped) {
-                            val tail = lastLog.takeLast(1500)
-                            status.value = EngineStatus.Error(startFailureMessage(code, tail))
+                        when {
+                            current is EngineStatus.Stopping || current is EngineStatus.Stopped -> {}
+                            // A graceful /v1/shutdown or external SIGTERM makes rootd
+                            // exit 0. Report Stopped instead of a misleading root error.
+                            code == 0 && current is EngineStatus.Running -> {
+                                status.value = EngineStatus.Stopped
+                            }
+                            else -> {
+                                val tail = lastLog.takeLast(1500)
+                                status.value = EngineStatus.Error(startFailureMessage(code, tail))
+                            }
                         }
                     }
                 }, "engine-monitor").start()

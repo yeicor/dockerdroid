@@ -15,6 +15,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -31,7 +33,7 @@ const (
 	resolvPath = "/data/resolv.cfg"
 )
 
-var version = "2.0.0"
+var version = "2.0.1"
 
 type config struct {
 	appDir    string
@@ -82,6 +84,39 @@ func ensureHostMountNamespace() error {
 	return nil
 }
 
+// escapeAppCgroup moves rootd (and therefore every process it spawns) out of
+// the Android app's per-process cgroup. ActivityManager's PhantomProcessList
+// scans each app's cgroup.procs and kills surplus child processes (more than
+// max_phantom_processes, default 32) together with the parent app. Root
+// implementations normally place su in the root cgroup already, but do it
+// explicitly so rootd/dockerd/containerd and their children stay outside that
+// scan even when su leaves the process in the app cgroup. Container cgroups
+// are created under /sys/fs/cgroup/docker/<id>, which is also outside
+// /apps/uid_*/pid_*.
+func escapeAppCgroup() {
+	raw, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		log.Printf("warning: read own cgroup: %v", err)
+		return
+	}
+	var appPath string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "0::") {
+			appPath = strings.TrimPrefix(line, "0::")
+			break
+		}
+	}
+	if appPath == "" || !strings.HasPrefix(appPath, "/apps/") {
+		return
+	}
+	const rootProcs = "/sys/fs/cgroup/cgroup.procs"
+	if err := os.WriteFile(rootProcs, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+		log.Printf("warning: could not leave app cgroup %s: %v (Android may count rootd children as phantom processes)", appPath, err)
+		return
+	}
+	log.Printf("moved out of app cgroup %s to /sys/fs/cgroup (Android phantom-process killer will not see Docker processes)", appPath)
+}
+
 func run() int {
 	if err := ensureHostMountNamespace(); err != nil {
 		fmt.Fprintln(os.Stderr, "rootd: host mount namespace:", err)
@@ -107,6 +142,7 @@ func run() int {
 		log.Printf("error: rootd must run as root (launched through su: Magisk, KernelSU or APatch)")
 		return 1
 	}
+	escapeAppCgroup()
 	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
 		log.Printf("error: create runtime dir: %v", err)
 		return 1

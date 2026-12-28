@@ -25,8 +25,8 @@ DockerDroid AI is a single Android app (Kotlin/Compose frontend + foreground ser
                 │ real Docker Engine API on Unix socket (0600)
 ┌───────────────▼─────────────────────────────────────────────────────┐
 │ dockerd 29.10.2 (source-patched Moby v2, static arm64)              │
-│  ├─ containerd 2.4.3 + containerd-shim-runc-v2 (path-patched)       │
-│  ├─ runc 1.5.3 (OCI containers, shared PID/IPC, seccomp unconfined) │
+│  ├─ containerd 2.4.4 + containerd-shim-runc-v2 (path-patched)       │
+│  ├─ runc 1.6.1 (OCI containers, shared PID/IPC, seccomp unconfined) │
 │  ├─ overlay2 storage + bridge docker0 + docker-proxy                │
 │  └─ container binds: /usr/local/bin/docker, compose plugin, socket  │
 └─────────────────────────────────────────────────────────────────────┘
@@ -36,14 +36,14 @@ DockerDroid AI is a single Android app (Kotlin/Compose frontend + foreground ser
 
 | Component | Version | Notes |
 | --- | --- | --- |
-| `rootd` | 2.0.0 | This project's helper (`rootd/`), static Go arm64 |
+| `rootd` | 2.0.1 | This project's helper (`rootd/`), static Go arm64 |
 | `dockerd` | 29.10.2 | Rebuilt from pinned Moby commit `21e3f5e` with `scripts/patches/moby.patch` + patched Go stdlib resolver |
-| `containerd`, `containerd-shim-runc-v2` | 2.4.3 | Stock Docker static bundle binaries with `/run/containerd` → `/data/local/tmp` byte patch |
-| `runc` | 1.5.3 | Stock Docker static bundle binary |
+| `containerd`, `containerd-shim-runc-v2` | 2.4.4 | Upstream containerd static ARM64 release with `/run/containerd` → `/data/local/tmp` byte patch |
+| `runc` | 1.6.1 | Rebuilt from pinned upstream runc commit without libpathrs (the official static release crashes on Android 4.19), static PIE with libseccomp |
 | `docker` CLI, `docker-proxy` | 29.10.2 | Stock Docker static bundle binaries |
 | `docker-init` | 0.19.0 | tini, stock Docker static bundle |
 | `docker-compose` | v5.8.1 | Upstream `docker-compose-linux-aarch64` |
-| `@xterm/xterm`, `@xterm/addon-fit` | 5.5.0 / 0.10.0 | Vendored offline terminal UI |
+| `@xterm/xterm`, `@xterm/addon-fit` | 6.0.0 / 0.11.0 | Vendored offline terminal UI |
 
 All binaries are shipped in the APK under `app/src/main/assets/docker/` (Docker payloads gzip-compressed as `assets/*.bin`) with licenses, `THIRD_PARTY_NOTICES.md` and `checksums.sha256`.
 
@@ -55,9 +55,10 @@ Package `io.dockerdroid.ai`.
 
 `RuntimeInstaller.ensure()` runs before the engine starts and populates app-private storage (`filesDir`):
 
-- `assets/docker/rootd` → `filesDir/bin/rootd` (0755).
+- `assets/docker/rootd` → `filesDir/bin/rootd` (mode `0700`).
 - `assets/docker/assets/<name>.bin` → `filesDir/docker-runtime/assets/<name>.gz` for `dockerd`, `containerd`, `containerd-shim-runc-v2`, `runc`, `docker`, `docker-compose`, `docker-proxy`, `docker-init`.
 - `assets/docker/checksums.sha256` and `THIRD_PARTY_NOTICES.md` → `filesDir/docker-runtime/` (best effort).
+- All app-private extraction directories are mode `0700` and extracted files `0600`/`0700` (only the owning app UID and root can read them).
 - Legacy files from older app versions (the previous `runtime` directory, `bin/dockerdroid-engine`, `filesDir/docker.sock`) are removed during extraction.
 
 The `.bin` suffix on compressed assets is intentional: Android's asset merger auto-decompresses and renames files ending in `.gz`, so gzip payloads are stored as `.bin` and written as `<name>.gz` for `rootd` to decompress. A `.asset-stamp` containing `lastUpdateTime:versionCode` skips re-extraction until the app update time or version changes. Writes go through a temporary file and rename; missing/empty required assets fail startup.
@@ -110,7 +111,7 @@ Arguments are shell-quoted for `su`. `su` comes from the device's root manager:
 ### Startup and mount-namespace handling
 
 1. `ensureHostMountNamespace()` compares `/proc/self/ns/mnt` with `/proc/1/ns/mnt`. App-launched processes live in a private mount namespace; when they differ, `rootd` re-execs itself via `/system/bin/nsenter -t 1 -m -- <rootd> <original args>` with `DOCKERDROID_HOST_MNT=1` in the environment. This keeps the PID and runs `rootd` (and its `dockerd`/`containerd` descendants) in PID 1's mount namespace, which OCI/runc containers require. A second attempt that still differs fails explicitly.
-2. Parses flags `--app-dir`, `--handshake`, `--pid-file`, `--uid`, `--dns`; verifies effective UID is 0; creates `/data/local/tmp/dockerdroid` and subdirectories `bin`, `data`, `exec`, `plugins`, `tmp` with mode `0700`.
+2. Parses flags `--app-dir`, `--handshake`, `--pid-file`, `--uid`, `--dns`; verifies effective UID is 0; calls `escapeAppCgroup()`, which moves rootd to the root cgroup (`/sys/fs/cgroup/cgroup.procs`) if it is still in an Android `/apps/uid_*/pid_*` cgroup. This keeps `rootd`, `dockerd`, `containerd`, shims and containers outside ActivityManager's `PhantomProcessList` scan (which only reads the app cgroup and would otherwise kill >32 child processes and the app). Creates `/data/local/tmp/dockerdroid` and subdirectories `bin`, `data`, `exec`, `plugins`, `tmp` with mode `0700`.
 3. Stops stale `rootd` and `dockerd`/`containerd` PIDs recorded in the PID files. Writes `/data/local/tmp/dockerdroid/rootd.pid` and the app-owned `--pid-file`; removes any stale handshake.
 4. Stages and decompresses Docker binaries into `/data/local/tmp/dockerdroid/bin` (gzip size checked via the footer ISIZE field to skip unchanged files; atomic write + rename + chmod 0755). Creates `~/.docker/cli-plugins/docker-compose` symlink under the runtime dir for host-side Compose with `HOME=/data/local/tmp/dockerdroid`.
 5. Builds `cacerts.pem` from `/apex/com.android.conscrypt/cacerts/*` and `/system/etc/security/cacerts/*`.
@@ -139,7 +140,7 @@ Arguments are shell-quoted for `su`. `su` comes from the device's root manager:
 
 `dockerd` receives a sanitized environment: `PATH` with runtime `/system/bin` dirs, `HOME=/data/local/tmp/dockerdroid`, `TMPDIR=/data/local/tmp/dockerdroid/tmp`, `DOCKER_RAMDISK=1`, `SSL_CERT_FILE=/data/local/tmp/dockerdroid/cacerts.pem`, `DOCKERDROID_PLUGIN_ROOT=/data/local/tmp/dockerdroid/plugins`, and `DOCKERDROID_RESOLV_CONF=/data/resolv.cfg`. It runs in its own process group.
 
-`dockerd` manages `containerd` as a child (`containerd --config /data/local/tmp/dockerdroid/exec/containerd/containerd.toml`, configuration generated by dockerd). The stock containerd/shim binaries are byte-patched so every `/run/containerd` path becomes `/data/local/tmp`, because Android has no writable `/run`.
+`dockerd` manages `containerd` as a child (`containerd --config /data/local/tmp/dockerdroid/exec/containerd/containerd.toml`, configuration generated by dockerd). The upstream containerd/shim 2.4.4 binaries are byte-patched so every `/run/containerd` path becomes `/data/local/tmp`, because Android has no writable `/run`. Container cgroups live under `/sys/fs/cgroup/docker/<id>`, also outside the app cgroup.
 
 The Moby source patch (`scripts/patches/moby.patch`) makes three behavioral changes:
 
@@ -237,7 +238,7 @@ Containers are real OCI containers executed by `runc` under `containerd` with `o
 
 The Agent tab provisions:
 
-- Image: `ghcr.io/anomalyco/opencode:latest` by default (configurable; must be native arm64).
+- Image: `ghcr.io/anomalyco/opencode:2.6.7` by default (configurable; must be native arm64). Stored legacy `ghcr.io/anomalyco/opencode:latest` preferences are migrated to the pinned tag because GHCR's `latest` still resolves to OpenCode 1.19.6.
 - Name: `opencode` by default.
 - Workspace: default `<workspaceRoot>/opencode`; UI shows it as an absolute host path.
 - Request: `entrypoint: []`, `overrideEntrypoint: true`, `cmd: ["sh","-c","while true; do sleep 3600; done"]`, `overrideCmd: true`, `workdir: <workspace>`, env `HOME=/root`, `TERM=xterm-256color`, `COLORTERM=truecolor` plus user env, binds `<workspace>:<workspace>` and `opencode-root:/root`, label/agent `opencode`, `pullIfMissing: true`.
@@ -250,23 +251,26 @@ The Agent tab provisions:
 `scripts/build-docker-assets.sh` is the reproducible full asset build:
 
 1. Fetches pinned inputs with SHA-256 verification:
-   - Docker 29.10.2 static ARM64 bundle (`docker`, `containerd`, shim, `runc`, `docker-proxy`, `docker-init`)
+   - Docker 29.10.2 static ARM64 bundle (`docker`, `docker-proxy`, `docker-init`)
+   - containerd 2.4.4 static ARM64 release (`containerd`, `containerd-shim-runc-v2`)
+   - runc 1.6.1 source at commit `37b7bd4ed6b544b5fe01ef2787252aff23531f21`
    - Docker Compose v5.8.1 `docker-compose-linux-aarch64`
    - Go 1.27.5 `linux-amd64` toolchain
-   - `@xterm/xterm` 5.5.0 and `@xterm/addon-fit` 0.10.0 npm tarballs
+   - `@xterm/xterm` 6.0.0 and `@xterm/addon-fit` 0.11.0 npm tarballs
    - tini v0.19.0 license text
 2. Patches Go's `net/dnsclient_unix.go` to read `/data/resolv.cfg`.
 3. Extracts pinned Moby source commit `21e3f5ed3f80b7a60086050a725a130227d4bffc`, applies `scripts/patches/moby.patch`, and builds static ARM64 `dockerd` with tags `grpcnotrace netgo osusergo static_build nri_no_wasm` and fixed version metadata (`29.10.2`, commit, build time).
-4. Stages stock ARM64 binaries; byte-patches `/run/containerd` → `/data/local/tmp` (15 bytes) in `containerd` and `containerd-shim-runc-v2`; copies Compose binary.
-5. Builds `rootd` via `scripts/build-rootd.sh` (`-trimpath -buildvcs=false -ldflags '-s -w -X main.version=...'`), installs it to `assets/docker/rootd`.
-6. gzip-compresses each Docker binary with `gzip -9 -n` into `app/src/main/assets/docker/assets/<name>.bin`.
-7. Copies xterm.js files into `app/src/main/assets/xterm/`.
-8. Writes license texts, `THIRD_PARTY_NOTICES.md` (including exact binary SHA-256s and source checksums) and `checksums.sha256` for every file under `app/src/main/assets/docker/`.
+4. Builds static PIE ARM64 `runc` from the pinned source with `CGO_ENABLED=1`, the `seccomp` tag and `RUNC_BUILDTAGS=-libpathrs` (the upstream static release's libpathrs segfaults on Android's 4.19 kernel); uses `aarch64-linux-gnu-gcc` with arm64 libseccomp or a prebuilt `RUNC_BIN`.
+5. Stages upstream ARM64 binaries; byte-patches `/run/containerd` → `/data/local/tmp` (15 bytes) in `containerd` and `containerd-shim-runc-v2`; copies Compose binary.
+6. Builds `rootd` via `scripts/build-rootd.sh` (`-trimpath -buildvcs=false -ldflags '-s -w -X main.version=...'`), installs it to `assets/docker/rootd`.
+7. gzip-compresses each Docker binary with `gzip -9 -n` into `app/src/main/assets/docker/assets/<name>.bin`.
+8. Copies xterm.js files into `app/src/main/assets/xterm/`.
+9. Writes license texts, `THIRD_PARTY_NOTICES.md` (including exact binary SHA-256s and source checksums) and `checksums.sha256` for every file under `app/src/main/assets/docker/`.
 
 `scripts/build-rootd.sh` alone can rebuild `rootd` when only the Go helper changed; the full script also refreshes checksums/notices. `.cache/` holds fetched sources/build artifacts and is gitignored; generated assets under `app/src/main/assets/` are tracked.
 
 ## Testing
 
-- Host build checks: `scripts/build-docker-assets.sh` verifies input checksums and reproduces deterministic asset outputs; `scripts/build-rootd.sh` and `./gradlew :app:assembleDebug` compile the helper and APK.
-- On-device verification ran on a rooted physical ARM64 Android device (LineageOS 24 / Android 17, APatch/KernelPatch, arm64) with the app-launched engine. End-to-end scripts exercised the token-protected API and the real Docker CLI/Compose: `/v1/info` diagnostics, auth save/clear, arm64 pull and amd64 rejection, container create/start/stop/restart/kill/remove, logs, TTY/non-TTY exec with WebSocket attach/resize/kill, workspace writes, published port reachability through `docker-proxy`, bridge DNS/https, `docker build`, host Compose up/logs/down, nested `docker run`/Compose inside containers, same-path workspace binds, and the OpenCode 1.19.6 container with injected CLI/Compose/socket and nested Docker.
+- Host build checks: `scripts/build-docker-assets.sh` verifies input checksums and reproduces deterministic asset outputs; `scripts/build-rootd.sh` and `./gradlew :app:assembleRelease` compile the helper and APK.
+- On-device verification ran on a rooted physical ARM64 Android device (LineageOS 24 / Android 17, APatch/KernelPatch, arm64) with the app-launched engine. End-to-end scripts exercised the token-protected API and the real Docker CLI/Compose: `/v1/info` diagnostics, auth save/clear, arm64 pull and amd64 rejection, container create/start/stop/restart/kill/remove, logs, TTY/non-TTY exec with WebSocket attach/resize/kill, workspace writes, published port reachability through `docker-proxy`, bridge DNS/https, `docker build`, host Compose up/logs/down, nested `docker run`/Compose inside containers, same-path workspace binds, and the OpenCode 2.6.7 container with copied host auth, injected CLI/Compose/socket and nested Docker.
 - There is no Android emulator path or host-side fake guest runtime: real container tests require a rooted arm64 device with Docker binaries installed.

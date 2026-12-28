@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Rebuilds all bundled real-Docker runtime assets for the APK:
-#   - stock ARM64 Docker 29.10.2 bundle (docker CLI, containerd, shim, runc,
-#     docker-proxy, docker-init) with containerd/shim path patches;
+#   - Docker 29.10.2 ARM64 bundle (docker CLI, docker-proxy, docker-init);
+#   - containerd 2.4.4 + shim from the upstream ARM64 static release with
+#     /run/containerd path patches, and runc 1.6.1 rebuilt from upstream
+#     source without libpathrs;
 #   - dockerd rebuilt from pinned Moby source with Android kernel patches and
 #     a Go stdlib resolver patch;
 #   - Docker Compose v5.8.1 (arm64) and the rootd helper;
@@ -33,6 +35,22 @@ DOCKER_TGZ="${DOCKER_TGZ:-$CACHE/docker-${DOCKER_VERSION}-aarch64.tgz}"
 DOCKER_URL="https://download.docker.com/linux/static/stable/aarch64/docker-${DOCKER_VERSION}.tgz"
 DOCKER_TGZ_SHA256="99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f"
 
+CONTAINERD_VERSION="2.4.4"
+CONTAINERD_TGZ="${CONTAINERD_TGZ:-$CACHE/containerd-static-${CONTAINERD_VERSION}-linux-arm64.tar.gz}"
+CONTAINERD_URL="https://github.com/containerd/containerd/releases/download/v${CONTAINERD_VERSION}/containerd-static-${CONTAINERD_VERSION}-linux-arm64.tar.gz"
+CONTAINERD_SHA256="be896bc722befedcc2bf825680611aebc9ba4624830652965cc391b4b3fb2f9e"
+
+RUNC_VERSION="v1.6.1"
+RUNC_COMMIT="37b7bd4ed6b544b5fe01ef2787252aff23531f21"
+RUNC_SRC_TGZ="${RUNC_SRC_TGZ:-$CACHE/runc-${RUNC_COMMIT}.tar.gz}"
+RUNC_SRC_URL="https://github.com/opencontainers/runc/archive/${RUNC_COMMIT}.tar.gz"
+RUNC_SRC_SHA256="e32450e5febc261915d0de47fe67a4d386df82f45ab4209d713b07482517be20"
+# Upstream's runc.arm64 static release is built with libpathrs, which
+# segfaults on Android's 4.19 kernel; build the same commit without libpathrs.
+RUNC_BIN="${RUNC_BIN:-$CACHE/runc-${RUNC_VERSION}-linux-arm64}"
+CROSS_CC="${CROSS_CC:-aarch64-linux-gnu-gcc}"
+CROSS_STRIP="${CROSS_STRIP:-aarch64-linux-gnu-strip}"
+
 COMPOSE_VERSION="v5.8.1"
 COMPOSE_BIN="${COMPOSE_BIN:-$CACHE/docker-compose-${COMPOSE_VERSION}-linux-aarch64}"
 COMPOSE_URL="https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-aarch64"
@@ -47,17 +65,17 @@ GOROOT="$CACHE/go${GO_VERSION}"
 MOBY_COMMIT="21e3f5ed3f80b7a60086050a725a130227d4bffc"
 MOBY_REPO="https://github.com/moby/moby.git"
 MOBY_CACHE="$CACHE/moby-${MOBY_COMMIT}"
-ROOTD_VERSION="2.0.0"
+ROOTD_VERSION="2.0.1"
 BUILD_TIME="${BUILD_TIME:-2026-12-28T00:00:00Z}"
 
-XTERM_VERSION="5.5.0"
+XTERM_VERSION="6.0.0"
 XTERM_TGZ="$CACHE/xterm-${XTERM_VERSION}.tgz"
 XTERM_URL="https://registry.npmjs.org/@xterm/xterm/-/xterm-${XTERM_VERSION}.tgz"
-XTERM_SHA256="bd954fa721872170188cc5d7e83e88db3c83c9a18a4e8d24c2783d26491f59d2"
-FIT_VERSION="0.10.0"
+XTERM_SHA256="908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6"
+FIT_VERSION="0.11.0"
 FIT_TGZ="$CACHE/addon-fit-${FIT_VERSION}.tgz"
 FIT_URL="https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-${FIT_VERSION}.tgz"
-FIT_SHA256="917ac44972453d5eed52edc1e50260c76398ce48cf2290c2e60671102bba0b33"
+FIT_SHA256="26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0"
 TINI_LICENSE="$CACHE/tini-v0.19.0-LICENSE"
 TINI_LICENSE_URL="https://raw.githubusercontent.com/krallin/tini/v0.19.0/LICENSE"
 TINI_LICENSE_SHA256="e5f46bca81266bdd511cf08018d66866870531794569c04f9b45f50dd23c28b0"
@@ -73,6 +91,7 @@ fetch() {
 }
 
 fetch "$DOCKER_URL" "$DOCKER_TGZ" "$DOCKER_TGZ_SHA256"
+fetch "$CONTAINERD_URL" "$CONTAINERD_TGZ" "$CONTAINERD_SHA256"
 fetch "$COMPOSE_URL" "$COMPOSE_BIN" "$COMPOSE_SHA256"
 fetch "$GO_URL" "$GO_TARBALL" "$GO_SHA256"
 fetch "$XTERM_URL" "$XTERM_TGZ" "$XTERM_SHA256"
@@ -125,16 +144,45 @@ fi
     -o "$BUILD/bin/dockerd" ./cmd/dockerd
 )
 
-# 4. Stage stock Docker 29.10.2 binaries and apply the containerd/shim path patch.
-rm -rf "$BUILD/stock-docker"
-mkdir -p "$BUILD/stock-docker"
+# 4. Build runc 1.6.1 from the pinned upstream commit without libpathrs.
+#    libseccomp must be available to the cross compiler (set CGO_CFLAGS and
+#    CGO_LDFLAGS if it is not installed in the cross sysroot).
+if [[ ! -x "$RUNC_BIN" ]]; then
+  if ! command -v "$CROSS_CC" >/dev/null 2>&1; then
+    echo "error: $CROSS_CC not found; install aarch64-linux-gnu-gcc and" >&2
+    echo "       libseccomp for arm64, or set RUNC_BIN to a prebuilt binary" >&2
+    exit 1
+  fi
+  fetch "$RUNC_SRC_URL" "$RUNC_SRC_TGZ" "$RUNC_SRC_SHA256"
+  RUNC_SRC="$BUILD/runc-src"
+  rm -rf "$RUNC_SRC"
+  mkdir -p "$RUNC_SRC"
+  tar -xzf "$RUNC_SRC_TGZ" -C "$RUNC_SRC" --strip-components=1
+  (
+    cd "$RUNC_SRC"
+    PATH="$GOROOT/bin:$PATH" GOROOT="$GOROOT" GOTOOLCHAIN=local \
+      CC="$CROSS_CC" CGO_ENABLED=1 GOOS=linux GOARCH=arm64 \
+      make static RUNC_BUILDTAGS=-libpathrs \
+      COMMIT="${RUNC_VERSION}-0-g${RUNC_COMMIT:0:7}"
+  )
+  if command -v "$CROSS_STRIP" >/dev/null 2>&1; then
+    "$CROSS_STRIP" "$RUNC_SRC/runc"
+  fi
+  install -m 0755 "$RUNC_SRC/runc" "$RUNC_BIN"
+fi
+
+# 5. Stage Docker 29.10.2 CLI/proxy/init, containerd 2.4.4, runc 1.6.1 and
+#    Compose, and apply the containerd/shim path patch.
+rm -rf "$BUILD/stock-docker" "$BUILD/containerd-release"
+mkdir -p "$BUILD/stock-docker" "$BUILD/containerd-release"
 tar -xzf "$DOCKER_TGZ" -C "$BUILD/stock-docker"
 STOCK="$BUILD/stock-docker/docker"
 install -m 0755 "$STOCK/docker" "$BUILD/bin/docker"
-install -m 0755 "$STOCK/runc" "$BUILD/bin/runc"
 install -m 0755 "$STOCK/docker-proxy" "$BUILD/bin/docker-proxy"
 install -m 0755 "$STOCK/docker-init" "$BUILD/bin/docker-init"
+install -m 0755 "$RUNC_BIN" "$BUILD/bin/runc"
 install -m 0755 "$COMPOSE_BIN" "$BUILD/bin/docker-compose"
+tar -xzf "$CONTAINERD_TGZ" -C "$BUILD/containerd-release"
 
 patch_containerd_path() {
   python3 - "$1" "$2" <<'PY'
@@ -153,10 +201,10 @@ print(f"patched {count} occurrence(s) of /run/containerd in {dst}")
 PY
   chmod 0755 "$2"
 }
-patch_containerd_path "$STOCK/containerd" "$BUILD/bin/containerd"
-patch_containerd_path "$STOCK/containerd-shim-runc-v2" "$BUILD/bin/containerd-shim-runc-v2"
+patch_containerd_path "$BUILD/containerd-release/bin/containerd" "$BUILD/bin/containerd"
+patch_containerd_path "$BUILD/containerd-release/bin/containerd-shim-runc-v2" "$BUILD/bin/containerd-shim-runc-v2"
 
-# 5. Build rootd and gzip every Docker binary into the APK assets.
+# 6. Build rootd and gzip every Docker binary into the APK assets.
 GO_BIN="$GO_BIN" VERSION="$ROOTD_VERSION" OUT="$BUILD/bin/rootd" \
   "$ROOT/scripts/build-rootd.sh"
 install -m 0755 "$BUILD/bin/rootd" "$DOCKER_ASSETS/rootd"
@@ -171,7 +219,7 @@ for name in dockerd containerd containerd-shim-runc-v2 runc docker docker-compos
   chmod 0644 "$ASSETS/$name.bin"
 done
 
-# 6. xterm.js offline terminal assets.
+# 7. xterm.js offline terminal assets.
 rm -rf "$BUILD/xterm"
 mkdir -p "$BUILD/xterm/xterm" "$BUILD/xterm/fit"
 tar -xzf "$XTERM_TGZ" -C "$BUILD/xterm/xterm" --strip-components=1
@@ -182,7 +230,7 @@ install -m 0644 "$BUILD/xterm/fit/lib/addon-fit.js" "$XTERM/addon-fit.js"
 install -m 0644 "$BUILD/xterm/xterm/LICENSE" "$XTERM/LICENSE"
 install -m 0644 "$BUILD/xterm/fit/LICENSE" "$XTERM/LICENSE.addon-fit"
 
-# 7. Licenses, notices and checksums.
+# 8. Licenses, notices and checksums.
 install -m 0644 "$SRC/LICENSE" "$DOCKER_ASSETS/licenses/Apache-2.0.txt"
 install -m 0644 "$TINI_LICENSE" "$DOCKER_ASSETS/licenses/MIT-docker-init.txt"
 
@@ -209,8 +257,8 @@ in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
 | --- | --- | --- | --- |
 | \`dockerd\` | ${DOCKER_VERSION} (Moby v2) | https://github.com/moby/moby (source build from commit \`${MOBY_COMMIT}\` + patches) | Apache-2.0 |
 | \`docker\` CLI, \`docker-proxy\` | ${DOCKER_VERSION} | ${DOCKER_URL} | Apache-2.0 |
-| \`containerd\`, \`containerd-shim-runc-v2\` | 2.4.3 | ${DOCKER_URL} (path-patched) | Apache-2.0 |
-| \`runc\` | 1.5.3 | ${DOCKER_URL} | Apache-2.0 |
+| \`containerd\`, \`containerd-shim-runc-v2\` | ${CONTAINERD_VERSION} | ${CONTAINERD_URL} (path-patched) | Apache-2.0 |
+| \`runc\` | ${RUNC_VERSION#v} | https://github.com/opencontainers/runc (source build from commit \`${RUNC_COMMIT}\` without libpathrs) | Apache-2.0 |
 | \`docker-init\` | 0.19.0 (tini) | ${DOCKER_URL} | MIT |
 | \`docker-compose\` | ${COMPOSE_VERSION} | https://github.com/docker/compose/releases/tag/${COMPOSE_VERSION} (\`docker-compose-linux-aarch64\`) | Apache-2.0 |
 | \`@xterm/xterm\`, \`@xterm/addon-fit\` | ${XTERM_VERSION} / ${FIT_VERSION} | https://github.com/xtermjs/xterm.js | MIT |
@@ -219,8 +267,13 @@ in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
 
 - Docker static bundle: \`${DOCKER_URL}\`
   sha256 \`${DOCKER_TGZ_SHA256}\`
-  (contains \`docker\`, \`dockerd\`, \`containerd\`, \`containerd-shim-runc-v2\`, \`ctr\`,
-  \`runc\`, \`docker-proxy\`, \`docker-init\`).
+  (used for \`docker\`, \`docker-proxy\` and \`docker-init\`; its older bundled
+  containerd/runc binaries are replaced by the newer releases below).
+- containerd ${CONTAINERD_VERSION} static release
+  \`containerd-static-${CONTAINERD_VERSION}-linux-arm64.tar.gz\`,
+  sha256 \`${CONTAINERD_SHA256}\`.
+- runc ${RUNC_VERSION} source at commit \`${RUNC_COMMIT}\`,
+  tarball \`${RUNC_SRC_URL}\`, sha256 \`${RUNC_SRC_SHA256}\`.
 - Docker Compose release binary \`docker-compose-linux-aarch64\` ${COMPOSE_VERSION},
   sha256 \`${COMPOSE_SHA256}\`.
 - Moby source commit \`${MOBY_COMMIT}\` with the patches in
@@ -245,12 +298,17 @@ in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
   - uses \`cfg.GetResolvConf()\` for host/user-defined network containers.
   The Go standard library patch changes \`net/dnsclient_unix.go\` to read
   \`/data/resolv.cfg\` instead of \`/etc/resolv.conf\`.
-- \`containerd\` and \`containerd-shim-runc-v2\` are the stock 2.4.3 binaries from
-  the Docker static bundle with every literal \`/run/containerd\` byte sequence
+- \`containerd\` and \`containerd-shim-runc-v2\` are the upstream ${CONTAINERD_VERSION}
+  static ARM64 binaries with every literal \`/run/containerd\` byte sequence
   replaced in-place by \`/data/local/tmp\` (same length, 15 bytes), because
   Android has no writable \`/run\`; \`rootd\` keeps active containerd state under
   \`/data/local/tmp/dockerdroid/exec/containerd\`.
-- \`docker\`, \`docker-proxy\`, \`runc\`, \`docker-init\` and \`docker-compose\` are
+- \`runc\` is rebuilt from the pinned source commit with Go ${GO_VERSION} for
+  \`linux/arm64\`, \`CGO_ENABLED=1\`, static PIE, the \`seccomp\` build tag
+  (statically linked libseccomp) and **without** libpathrs
+  (\`RUNC_BUILDTAGS=-libpathrs\`), because the upstream static release's
+  libpathrs crashes with SIGSEGV on Android's 4.19 kernel.
+- \`docker\`, \`docker-proxy\`, \`docker-init\` and \`docker-compose\` are
   unmodified upstream ARM64 binaries. \`docker\` is bind-mounted to
   \`/usr/local/bin/docker\`, \`docker-compose\` to
   \`/usr/local/libexec/docker/cli-plugins/docker-compose\`, and the Docker Unix

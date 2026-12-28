@@ -14,8 +14,15 @@
     background: #0b0f14;
   }
   #terminal {
-    width: 100%;
-    height: 100%;
+    /* Keep a definite viewport-sized box even when Android WebView reports a
+       zero-height body during the initial Compose layout pass. */
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    height: auto;
     background: #0b0f14;
   }
   .xterm {

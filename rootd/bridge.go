@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -211,14 +212,21 @@ func startBridge(d *dockerClient, uid int) (*bridge, error) {
 	return b, nil
 }
 
+func tokenEqual(got, want string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
 func (b *bridge) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ok := false
 		auth := r.Header.Get("Authorization")
-		if auth == "Bearer "+b.token {
+		if tokenEqual(auth, "Bearer "+b.token) {
 			ok = true
 		}
-		if !ok && strings.HasSuffix(r.URL.Path, "/attach") && r.URL.Query().Get("token") == b.token {
+		if !ok && strings.HasSuffix(r.URL.Path, "/attach") && tokenEqual(r.URL.Query().Get("token"), b.token) {
 			ok = true
 		}
 		if !ok {

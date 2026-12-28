@@ -99,15 +99,26 @@ fun TerminalScreen() {
                 factory = { ctx ->
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
+                        // Ignore system font scale in the terminal: xterm.js measures
+                        // glyphs in CSS pixels, so WebView font boosting otherwise
+                        // stretches DOM glyphs and causes overlapping/clipped text.
+                        settings.textZoom = 100
                         settings.domStorageEnabled = false
                         settings.allowFileAccess = true
+                        settings.allowContentAccess = false
+                        settings.javaScriptCanOpenWindowsAutomatically = false
                         @Suppress("DEPRECATION")
-                        settings.allowFileAccessFromFileURLs = true
+                        settings.allowFileAccessFromFileURLs = false
                         @Suppress("DEPRECATION")
-                        settings.allowUniversalAccessFromFileURLs = true
+                        settings.allowUniversalAccessFromFileURLs = false
                         settings.mediaPlaybackRequiresUserGesture = false
                         setBackgroundColor(Color.parseColor("#0B0F14"))
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView,
+                                request: android.webkit.WebResourceRequest,
+                            ): Boolean = !request.url.toString().startsWith("file:///android_asset/")
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 pageReady = true
                             }

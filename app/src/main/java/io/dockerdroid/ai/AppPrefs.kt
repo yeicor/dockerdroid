@@ -4,7 +4,8 @@ import android.content.Context
 import java.io.File
 
 object AppPrefs {
-    const val DEFAULT_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:latest"
+    const val DEFAULT_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:2.6.7"
+    const val LEGACY_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:latest"
     const val DEFAULT_OPENCODE_NAME = "opencode"
 
     private const val PREFS = "dockerdroid_settings"
@@ -32,8 +33,20 @@ object AppPrefs {
     fun dns(ctx: Context): String = prefs(ctx).getString("dns", "") ?: ""
     fun setDns(ctx: Context, value: String) = prefs(ctx).edit().putString("dns", value.trim()).apply()
 
-    fun openCodeImage(ctx: Context): String =
-        prefs(ctx).getString("opencode_image", null) ?: DEFAULT_OPENCODE_IMAGE
+    fun openCodeImage(ctx: Context): String {
+        val p = prefs(ctx)
+        val stored = p.getString("opencode_image", null)?.trim()
+        if (stored.isNullOrEmpty() || stored == LEGACY_OPENCODE_IMAGE) {
+            // The GHCR "latest" tag is still stuck on OpenCode 1.19.6, which
+            // no longer works with current OpenCode clients/providers. Migrate
+            // old defaults to the pinned v2 image while preserving custom tags.
+            if (stored == LEGACY_OPENCODE_IMAGE) {
+                p.edit().putString("opencode_image", DEFAULT_OPENCODE_IMAGE).apply()
+            }
+            return DEFAULT_OPENCODE_IMAGE
+        }
+        return stored
+    }
     fun setOpenCodeImage(ctx: Context, value: String) = prefs(ctx).edit().putString("opencode_image", value.trim()).apply()
 
     fun openCodeName(ctx: Context): String =

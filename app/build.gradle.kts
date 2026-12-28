@@ -17,8 +17,8 @@ android {
         // app is sideloaded and requires root via su (Magisk, KernelSU or
         // APatch) for the Docker daemon.
         targetSdk = 28
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.0.1"
     }
 
     compileOptions {
@@ -30,9 +30,21 @@ android {
         compose = true
     }
 
+    lint {
+        // targetSdk 28 is intentional: it keeps untrusted_app_27/W^X so the
+        // privileged helper can execute from app-private storage. The app is
+        // sideloaded, not distributed through Google Play.
+        disable += "ExpiredTargetSdkVersion"
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            isDebuggable = false
+            // Sideload builds reuse the local debug keystore so updates install
+            // over the debug-signed install while shipping a non-debuggable APK.
+            // Use a private keystore when distributing to other users.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -49,5 +61,5 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 }
