@@ -21,7 +21,7 @@ if [[ -z "$GO_BIN" ]]; then
   exit 1
 fi
 
-VERSION="${VERSION:-2.0.1}"
+VERSION="${VERSION:-2.1.0}"
 OUT="${OUT:-$ROOT/app/src/main/assets/docker/rootd}"
 mkdir -p "$(dirname "$OUT")"
 

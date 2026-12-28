@@ -68,4 +68,35 @@ object AppPrefs {
 
     fun openCodeEnv(ctx: Context): String = prefs(ctx).getString("opencode_env", "") ?: ""
     fun setOpenCodeEnv(ctx: Context, value: String) = prefs(ctx).edit().putString("opencode_env", value).apply()
+
+    fun secureSessionEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("secure_session_enabled", false)
+    fun setSecureSessionEnabled(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("secure_session_enabled", value).apply()
+
+    fun secureSessionRepository(ctx: Context): String =
+        prefs(ctx).getString("secure_session_repository", "") ?: ""
+    fun setSecureSessionRepository(ctx: Context, value: String) =
+        prefs(ctx).edit().putString("secure_session_repository", value.trim()).apply()
+
+    fun secureSessionWorkflow(ctx: Context): String =
+        prefs(ctx).getString("secure_session_workflow", "session.yml") ?: "session.yml"
+    fun setSecureSessionWorkflow(ctx: Context, value: String) =
+        prefs(ctx).edit().putString("secure_session_workflow", value.trim().ifBlank { "session.yml" }).apply()
+
+    fun secureSessionRef(ctx: Context): String =
+        prefs(ctx).getString("secure_session_ref", "main") ?: "main"
+    fun setSecureSessionRef(ctx: Context, value: String) =
+        prefs(ctx).edit().putString("secure_session_ref", value.trim().ifBlank { "main" }).apply()
+
+    fun secureSessionContainer(ctx: Context): String =
+        prefs(ctx).getString("secure_session_container", null)?.takeIf { it.isNotBlank() }
+            ?: openCodeName(ctx)
+    fun setSecureSessionContainer(ctx: Context, value: String) =
+        prefs(ctx).edit().putString("secure_session_container", value.trim().ifBlank { DEFAULT_OPENCODE_NAME }).apply()
+
+    fun secureSessionProxyPort(ctx: Context): Int =
+        prefs(ctx).getInt("secure_session_proxy_port", 18080).takeIf { it in 1024..65535 } ?: 18080
+    fun setSecureSessionProxyPort(ctx: Context, value: Int) =
+        prefs(ctx).edit().putInt("secure_session_proxy_port", value).apply()
 }

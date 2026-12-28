@@ -63,6 +63,24 @@ data class DiagnosticCheck(
     val fix: String,
 )
 
+data class SecureSessionStatus(
+    val configured: Boolean,
+    val enabled: Boolean,
+    val repository: String,
+    val workflow: String,
+    val ref: String,
+    val container: String,
+    val ghUser: String,
+    val proxyPort: Int,
+    val hasGithubToken: Boolean,
+    val hasVaultKey: Boolean,
+    val state: String,
+    val detail: String,
+    val containerRunning: Boolean,
+    val updatedAt: String,
+    val log: String,
+)
+
 data class EngineInfo(
     val version: String,
     val dataDir: String,
@@ -168,6 +186,27 @@ private fun parseSession(o: JSONObject): SessionInfo = SessionInfo(
     running = o.boolVal("running"),
     exitCode = o.optInt("exitCode", 0),
 )
+
+private fun parseSecureSessionStatus(text: String): SecureSessionStatus {
+    val o = JSONObject(text)
+    return SecureSessionStatus(
+        configured = o.boolVal("configured"),
+        enabled = o.boolVal("enabled"),
+        repository = o.str("repository"),
+        workflow = o.str("workflow"),
+        ref = o.str("ref"),
+        container = o.str("container"),
+        ghUser = o.str("ghUser"),
+        proxyPort = o.optInt("proxyPort", 18080),
+        hasGithubToken = o.boolVal("hasGithubToken"),
+        hasVaultKey = o.boolVal("hasVaultKey"),
+        state = o.str("state"),
+        detail = o.str("detail"),
+        containerRunning = o.boolVal("containerRunning"),
+        updatedAt = o.str("updatedAt"),
+        log = o.str("log"),
+    )
+}
 
 private fun parseInfo(o: JSONObject): EngineInfo {
     val checks = ArrayList<DiagnosticCheck>()
@@ -373,6 +412,40 @@ class EngineApi(val handshake: Handshake) {
                 .put("password", password)
         )
     }
+
+    fun secureSessionStatus(): SecureSessionStatus =
+        parseSecureSessionStatus(request("GET", "/v1/secure-session/status", timeoutMs = 15_000))
+
+    fun configureSecureSession(
+        enabled: Boolean,
+        repository: String,
+        workflow: String = "session.yml",
+        ref: String = "main",
+        container: String = "opencode",
+        ghUser: String = "",
+        githubToken: String = "",
+        vaultKey: String = "",
+        proxyPort: Int = 18080,
+        clearCredentials: Boolean = false,
+    ): SecureSessionStatus {
+        val body = JSONObject()
+            .put("enabled", enabled)
+            .put("repository", repository)
+            .put("workflow", workflow)
+            .put("ref", ref)
+            .put("container", container)
+            .put("ghUser", ghUser)
+            .put("githubToken", githubToken)
+            .put("vaultKey", vaultKey)
+            .put("proxyPort", proxyPort)
+            .put("clearCredentials", clearCredentials)
+        return parseSecureSessionStatus(
+            request("POST", "/v1/secure-session/configure", body, timeoutMs = 30_000)
+        )
+    }
+
+    fun restartSecureSession(): SecureSessionStatus =
+        parseSecureSessionStatus(request("POST", "/v1/secure-session/restart", JSONObject(), timeoutMs = 15_000))
 
     fun shutdown() {
         request("POST", "/v1/shutdown", null, timeoutMs = 5_000)

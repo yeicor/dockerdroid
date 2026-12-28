@@ -157,6 +157,7 @@ type bridge struct {
 	apiVersion    string
 	sessionsMu    sync.Mutex
 	sessions      map[string]*execSession
+	secure        *secureSessionManager
 }
 
 var wsUpgraderCheck = func(r *http.Request) bool { return true }
@@ -198,6 +199,7 @@ func startBridge(d *dockerClient, uid int) (*bridge, error) {
 	if b.engineVersion == "" || b.engineVersion == "library-import" {
 		b.engineVersion = "29.10.2"
 	}
+	b.secure = newSecureSessionManager(b)
 	mux := http.NewServeMux()
 	b.registerRoutes(mux)
 	b.srv = &http.Server{
@@ -240,6 +242,9 @@ func (b *bridge) authMiddleware(next http.Handler) http.Handler {
 func shutdownBridge(b *bridge) {
 	if b == nil || b.srv == nil {
 		return
+	}
+	if b.secure != nil {
+		b.secure.stop()
 	}
 	b.sessionsMu.Lock()
 	for _, s := range b.sessions {

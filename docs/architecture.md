@@ -36,7 +36,7 @@ DockerDroid AI is a single Android app (Kotlin/Compose frontend + foreground ser
 
 | Component | Version | Notes |
 | --- | --- | --- |
-| `rootd` | 2.0.1 | This project's helper (`rootd/`), static Go arm64 |
+| `rootd` | 2.1.0 | This project's helper (`rootd/`), static Go arm64 |
 | `dockerd` | 29.10.2 | Rebuilt from pinned Moby commit `21e3f5e` with `scripts/patches/moby.patch` + patched Go stdlib resolver |
 | `containerd`, `containerd-shim-runc-v2` | 2.4.4 | Upstream containerd static ARM64 release with `/run/containerd` → `/data/local/tmp` byte patch |
 | `runc` | 1.6.1 | Rebuilt from pinned upstream runc commit without libpathrs (the official static release crashes on Android 4.19), static PIE with libseccomp |
@@ -271,6 +271,6 @@ The Agent tab provisions:
 
 ## Testing
 
-- Host build checks: `scripts/build-docker-assets.sh` verifies input checksums and reproduces deterministic asset outputs; `scripts/build-rootd.sh` and `./gradlew :app:assembleRelease` compile the helper and APK.
+- Host build checks: `scripts/build-docker-assets.sh` verifies input checksums and reproduces deterministic asset outputs; `scripts/build-rootd.sh`, `go test ./...` and `./gradlew :app:assembleRelease` compile and test the helper and APK.
 - On-device verification ran on a rooted physical ARM64 Android device (LineageOS 24 / Android 17, APatch/KernelPatch, arm64) with the app-launched engine. End-to-end scripts exercised the token-protected API and the real Docker CLI/Compose: `/v1/info` diagnostics, auth save/clear, arm64 pull and amd64 rejection, container create/start/stop/restart/kill/remove, logs, TTY/non-TTY exec with WebSocket attach/resize/kill, workspace writes, published port reachability through `docker-proxy`, bridge DNS/https, `docker build`, host Compose up/logs/down, nested `docker run`/Compose inside containers, same-path workspace binds, and the OpenCode 2.6.7 container with copied host auth, injected CLI/Compose/socket and nested Docker.
 - There is no Android emulator path or host-side fake guest runtime: real container tests require a rooted arm64 device with Docker binaries installed.

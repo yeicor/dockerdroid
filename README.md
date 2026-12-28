@@ -75,7 +75,7 @@ The app is side-loaded, `minSdk = 26`, `targetSdk = 28`. It deliberately keeps `
    - The image entrypoint is cleared and replaced by `sh -c 'while true; do sleep 3600; done'` so the container stays alive for exec sessions. The workspace is mounted at the same absolute path and the named volume `opencode-root` is mounted at `/root`.
    - **OpenCode TUI** runs `opencode` via an exec session and attaches xterm.js over a WebSocket PTY; **Shell in container** opens `/bin/sh`.
 6. **Terminal** renders the WebSocket PTY with an extra-key toolbar (ESC, TAB, CTRL-C/D/L/R/Z, arrows, ENTER).
-7. **Settings** configures workspace root, DNS servers, registry credentials, auto-start, storage/all-files permissions, and shows the engine log tail and bundled component notices.
+7. **Settings** configures workspace root, DNS servers, registry credentials, auto-start, storage/all-files permissions, engine log tail and bundled component notices.
 
 ### Real Docker CLI and nested Docker
 
@@ -179,6 +179,6 @@ Verified against the physical ARM64 Android device (rooted via APatch/KernelPatc
 - OpenCode container provisioned through the app API (`ghcr.io/anomalyco/opencode:2.6.7`): CLI/Compose/socket injection, workspace bind, `opencode` 2.6.7 with copied host auth, nested Docker run and same-path bind write.
 - Engine shutdown cleans up containers, `rootd`/`dockerd`/`containerd` and network rules.
 
-Host-side build checks: `scripts/build-docker-assets.sh` produces reproducible pinned assets with checksums and notices; `./gradlew :app:assembleRelease` builds the non-debuggable APK; `go build` builds `rootd`. No Android emulator was used.
+Host-side build checks: `scripts/build-docker-assets.sh` produces reproducible pinned assets with checksums and notices; `./gradlew :app:assembleRelease` builds the non-debuggable APK; `go build` and `go test` cover `rootd`. No Android emulator was used.
 
 See [docs/architecture.md](docs/architecture.md) and [docs/docker-feasibility.md](docs/docker-feasibility.md).

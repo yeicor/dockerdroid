@@ -33,7 +33,7 @@ const (
 	resolvPath = "/data/resolv.cfg"
 )
 
-var version = "2.0.1"
+var version = "2.1.0"
 
 type config struct {
 	appDir    string
