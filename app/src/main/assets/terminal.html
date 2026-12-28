@@ -12,6 +12,10 @@
     padding: 0;
     overflow: hidden;
     background: #0b0f14;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
   }
   #terminal {
     /* Keep a definite viewport-sized box even when Android WebView reports a
@@ -32,6 +36,39 @@
   }
   .xterm-viewport {
     background-color: #0b0f14 !important;
+    scrollbar-width: none;
+    overflow-y: hidden !important;
+  }
+  .xterm-viewport::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  .xterm-screen {
+    touch-action: none;
+  }
+  /* Android WebView will not bring up the IME for xterm's zero-sized,
+     off-screen helper textarea. Keep it as a small, invisible editable
+     element inside the viewport while touch handling stays on .xterm-screen. */
+  .xterm .xterm-helper-textarea {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 1px !important;
+    height: 1px !important;
+    min-width: 1px !important;
+    min-height: 1px !important;
+    opacity: 0.01 !important;
+    z-index: 10 !important;
+    pointer-events: none !important;
+    font-size: 16px !important;
+    caret-color: transparent !important;
+    color: transparent !important;
+    background: transparent !important;
+    border: 0 !important;
+    resize: none !important;
+    overflow: hidden !important;
+    touch-action: none !important;
   }
 </style>
 </head>
@@ -45,35 +82,38 @@
   var holder = document.getElementById("terminal");
   var term = null;
   var fitAddon = null;
+  var screenEl = null;
   var ws = null;
   var currentUrl = null;
   var resizeObserver = null;
   var manualClose = false;
+  var pasting = false;
+  var scrollAccum = 0;
+  var mods = { ctrl: false, alt: false, shift: false };
+  // The hidden xterm textarea may only take focus when the user explicitly
+  // presses the Keyboard button; incidental xterm focus calls are rejected.
+  var keyboardFocusAllowed = false;
 
   function bridge() {
     return (typeof AndroidTerminal !== "undefined") ? AndroidTerminal : null;
   }
 
-  function reportStatus(text) {
+  function callBridge(name, args) {
     try {
       var b = bridge();
-      if (b && b.reportStatus) b.reportStatus(String(text));
+      if (b && b[name]) return b[name].apply(b, args || []);
     } catch (e) {}
+    return undefined;
   }
 
-  function reportExit(code) {
-    try {
-      var b = bridge();
-      if (b && b.reportExit) b.reportExit(code | 0);
-    } catch (e) {}
+  function reportStatus(text) { callBridge("reportStatus", [String(text)]); }
+  function reportExit(code) { callBridge("reportExit", [code | 0]); }
+  function reportError(message) { callBridge("reportError", [String(message)]); }
+  function reportSelection(has) { callBridge("reportSelection", [!!has]); }
+  function reportModifiers(ctrl, alt, shift) {
+    callBridge("reportModifiers", [!!ctrl, !!alt, !!shift]);
   }
-
-  function reportError(message) {
-    try {
-      var b = bridge();
-      if (b && b.reportError) b.reportError(String(message));
-    } catch (e) {}
-  }
+  function showMessage(text) { callBridge("showMessage", [String(text)]); }
 
   function b64Encode(str) {
     var bytes;
@@ -130,6 +170,512 @@
     } catch (e) {}
   }
 
+  // ---- Sticky keyboard modifiers + special keys -------------------------
+  function consumeModifiers() {
+    if (!mods.ctrl && !mods.alt && !mods.shift) return;
+    mods.ctrl = false;
+    mods.alt = false;
+    mods.shift = false;
+    reportModifiers(false, false, false);
+  }
+
+  function transformData(data) {
+    if (!data || (!mods.ctrl && !mods.alt && !mods.shift)) return data;
+    var out = data;
+    if (data.length === 1) {
+      var code = data.charCodeAt(0);
+      if (code >= 32 && code <= 126) {
+        var ch = data;
+        if (mods.shift) ch = ch.toUpperCase();
+        if (mods.ctrl) {
+          var upper = ch.toUpperCase().charCodeAt(0);
+          if (upper >= 64 && upper <= 95) {
+            ch = String.fromCharCode(upper & 0x1f);
+          } else if (ch === " ") {
+            ch = "\u0000";
+          } else if (ch === "?") {
+            ch = "\u007f";
+          } else {
+            ch = String.fromCharCode(upper & 0x1f);
+          }
+        }
+        if (mods.alt) ch = "\u001b" + ch;
+        out = ch;
+      } else if (mods.alt && data !== "\u001b") {
+        out = "\u001b" + data;
+      }
+      consumeModifiers();
+    }
+    return out;
+  }
+
+  var SPECIAL_KEYS = {
+    esc: { seq: "\u001b" },
+    tab: { seq: "\t" },
+    enter: { seq: "\r" },
+    up: { letter: "A", arrow: true },
+    down: { letter: "B", arrow: true },
+    right: { letter: "C", arrow: true },
+    left: { letter: "D", arrow: true },
+    home: { letter: "H" },
+    end: { letter: "F" },
+    insert: { num: 2 },
+    "delete": { num: 3 },
+    pageup: { num: 5 },
+    pagedown: { num: 6 }
+  };
+
+  function csiModifier() {
+    return 1 + (mods.shift ? 1 : 0) + (mods.alt ? 2 : 0) + (mods.ctrl ? 4 : 0);
+  }
+
+  window.terminalSpecialKey = function (name) {
+    if (!term) return;
+    var key = SPECIAL_KEYS[name];
+    if (!key) return;
+    var ctrl = mods.ctrl, alt = mods.alt, shift = mods.shift;
+    var seq = key.seq || "";
+    var hasMod = ctrl || alt || shift;
+    if (key.letter) {
+      if (hasMod) {
+        seq = "\u001b[1;" + csiModifier() + key.letter;
+      } else if (key.arrow) {
+        var appCursor = false;
+        try { appCursor = !!term.modes.applicationCursorKeysMode; } catch (e) {}
+        seq = appCursor ? ("\u001bO" + key.letter) : ("\u001b[" + key.letter);
+      } else {
+        seq = "\u001b[" + key.letter;
+      }
+    } else if (key.num) {
+      seq = hasMod
+        ? ("\u001b[" + key.num + ";" + csiModifier() + "~")
+        : ("\u001b[" + key.num + "~");
+    } else if (name === "tab") {
+      if (shift) seq = "\u001b[Z";
+      else seq = "\t";
+      if (alt) seq = "\u001b" + seq;
+    } else if (name === "enter") {
+      seq = alt ? "\u001b\r" : "\r";
+    } else if (name === "esc") {
+      seq = "\u001b";
+    }
+    consumeModifiers();
+    sendInput(seq);
+  };
+
+  // ---- Copy / paste / OSC 52 --------------------------------------------
+  function copyTextToClipboard(text, quiet) {
+    if (!text) {
+      if (!quiet) showMessage("Nothing selected");
+      return false;
+    }
+    callBridge("copyToClipboard", [text]);
+    return true;
+  }
+
+  window.copySelection = function () {
+    if (!term) return false;
+    var text = "";
+    try { text = term.getSelection(); } catch (e) {}
+    return copyTextToClipboard(text, false);
+  };
+
+  window.selectAllTerminal = function () {
+    if (!term) return;
+    try { term.selectAll(); } catch (e) {}
+  };
+
+  window.pasteTerminalText = function (text) {
+    if (!term || !text) return;
+    try {
+      pasting = true;
+      try { term.paste(text); } catch (e) { sendInput(text); }
+    } finally {
+      pasting = false;
+    }
+  };
+
+  window.setTerminalModifiers = function (ctrl, alt, shift) {
+    mods.ctrl = !!ctrl;
+    mods.alt = !!alt;
+    mods.shift = !!shift;
+  };
+
+  function installOsc52Handler(t) {
+    try {
+      t.parser.registerOscHandler(52, function (data) {
+        var msg = String(data || "");
+        var sep = msg.indexOf(";");
+        if (sep < 0) return true;
+        var target = msg.slice(0, sep);
+        var payload = msg.slice(sep + 1);
+        if (payload === "?") {
+          var txt = "";
+          try { txt = String(callBridge("readClipboard") || ""); } catch (e) {}
+          if (txt) {
+            var reply = "\u001b]52;" + (target || "c") + ";" + b64Encode(txt) + "\u0007";
+            window.setTimeout(function () { sendInput(reply); }, 0);
+          }
+          return true;
+        }
+        if (!payload) return true; // ignore clipboard clear requests
+        try {
+          var cleaned = payload.replace(/\s+/g, "");
+          var pad = cleaned.length % 4;
+          if (pad === 2) cleaned += "==";
+          else if (pad === 3) cleaned += "=";
+          else if (pad === 1) return true;
+          var decoded = b64Decode(cleaned);
+          if (decoded) copyTextToClipboard(decoded, true);
+        } catch (e) {}
+        return true;
+      });
+    } catch (e) {}
+  }
+
+  // ---- Touch -> mouse clicks, drags, selection, scrolling ----------------
+  function findTouch(list, id) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].identifier === id) return list[i];
+    }
+    return list.length ? list[0] : null;
+  }
+
+  function screenRect() {
+    if (screenEl) return screenEl.getBoundingClientRect();
+    return holder.getBoundingClientRect();
+  }
+
+  function mouseTrackingMode() {
+    if (!term) return "none";
+    try { return term.modes.mouseTrackingMode || "none"; } catch (e) { return "none"; }
+  }
+
+  function mouseModeActive() {
+    return mouseTrackingMode() !== "none";
+  }
+
+  function dispatchMouse(type, x, y, buttons, button, detail) {
+    if (!term || !screenEl) return;
+    var ev;
+    try {
+      ev = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: x,
+        clientY: y,
+        screenX: x,
+        screenY: y,
+        button: button || 0,
+        buttons: buttons || 0,
+        detail: detail || 1
+      });
+    } catch (e) { return; }
+    try { screenEl.dispatchEvent(ev); } catch (e) {}
+  }
+
+  function dispatchWheel(deltaY, x, y) {
+    if (!term || !screenEl) return false;
+    try {
+      var ev = new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: x,
+        clientY: y,
+        deltaX: 0,
+        deltaY: deltaY,
+        deltaMode: 1
+      });
+      screenEl.dispatchEvent(ev);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function cellAt(x, y) {
+    var r = screenRect();
+    var cols = term ? term.cols : 80;
+    var rows = term ? term.rows : 24;
+    var col = Math.floor((x - r.left) / Math.max(1, r.width) * cols);
+    var row = Math.floor((y - r.top) / Math.max(1, r.height) * rows);
+    col = Math.max(0, Math.min(cols - 1, col));
+    row = Math.max(0, Math.min(rows - 1, row));
+    return { col: col, row: row };
+  }
+
+  function updateSelection(startX, startY, curX, curY) {
+    if (!term) return;
+    try {
+      var a = cellAt(startX, startY);
+      var b = cellAt(curX, curY);
+      var cols = term.cols;
+      var viewportY = 0;
+      try { viewportY = term.buffer.active.viewportY | 0; } catch (e) {}
+      var aIdx = (viewportY + a.row) * cols + a.col;
+      var bIdx = (viewportY + b.row) * cols + b.col;
+      if (bIdx < aIdx) { var tmp = aIdx; aIdx = bIdx; bIdx = tmp; }
+      var length = bIdx - aIdx + 1;
+      var startRow = Math.floor(aIdx / cols);
+      var startCol = aIdx % cols;
+      term.select(startCol, startRow, length);
+    } catch (e) {}
+  }
+
+  function scrollByPixels(dy, x, y) {
+    if (!term || !dy) return;
+    var mode = mouseTrackingMode();
+    var r = screenRect();
+    var lineHeight = Math.max(6, r.height / Math.max(1, term.rows));
+    if (mode !== "none" && mode !== "x10") {
+      // TUI with mouse wheel support: translate touch drags into wheel notches.
+      var stepPx = Math.max(16, lineHeight * 1.4);
+      scrollAccum += dy;
+      var guard = 0;
+      while (Math.abs(scrollAccum) >= stepPx && guard < 6) {
+        var step = scrollAccum > 0 ? 1 : -1;
+        scrollAccum -= step * stepPx;
+        if (!dispatchWheel(step, x, y)) {
+          try { term.scrollLines(step); } catch (e) {}
+        }
+        guard++;
+      }
+      if (guard >= 6) scrollAccum = 0;
+    } else {
+      // Local scrollback view.
+      scrollAccum += dy;
+      var lines = Math.trunc(scrollAccum / lineHeight);
+      if (lines !== 0) {
+        scrollAccum -= lines * lineHeight;
+        try { term.scrollLines(lines); } catch (e) {}
+      }
+    }
+  }
+
+  function focusInputElement() {
+    if (!term) return false;
+    keyboardFocusAllowed = true;
+    try {
+      var ta = term.textarea;
+      if (ta) {
+        ta.removeAttribute("readonly");
+        ta.focus({ preventScroll: true });
+        var focused = document.activeElement === ta;
+        if (!focused) keyboardFocusAllowed = false;
+        return focused;
+      }
+      term.focus();
+      if (document.activeElement !== term.textarea) {
+        keyboardFocusAllowed = false;
+        return false;
+      }
+    } catch (e) {
+      try { term.focus(); } catch (e2) {}
+      if (document.activeElement !== (term && term.textarea)) {
+        keyboardFocusAllowed = false;
+        return false;
+      }
+      return true;
+    }
+  }
+
+  window.focusTerminalInput = focusInputElement;
+
+  function blurTerminalInput() {
+    keyboardFocusAllowed = false;
+    try {
+      var ta = term && term.textarea;
+      if (ta) ta.blur();
+    } catch (e) {}
+  }
+
+  window.blurTerminalInput = blurTerminalInput;
+
+  function tapAt(x, y) {
+    if (!term) return;
+    if (mouseModeActive()) {
+      dispatchMouse("mousedown", x, y, 1, 0, 1);
+      dispatchMouse("mouseup", x, y, 0, 0, 1);
+    }
+    // A tap is a terminal click/selection gesture, not a keyboard request.
+    // Only the explicit Keyboard button focuses the input and shows the IME.
+  }
+
+  function attachTouchHandlers(el) {
+    var state = null;
+
+    function cancelTimer(st) {
+      if (st && st.timer) {
+        window.clearTimeout(st.timer);
+        st.timer = null;
+      }
+    }
+
+    function cancelState(st, sendUp) {
+      if (!st) return;
+      cancelTimer(st);
+      if (sendUp && st.downSent) {
+        dispatchMouse("mouseup", st.lastX, st.lastY, 0, 0, 1);
+      }
+      st.downSent = false;
+    }
+
+    function startSingle(x, y, id) {
+      state = {
+        id: id,
+        startX: x,
+        startY: y,
+        lastX: x,
+        lastY: y,
+        mode: "pending",
+        timer: null,
+        downSent: false,
+        ignore: false
+      };
+      scrollAccum = 0;
+      state.timer = window.setTimeout(function () {
+        if (!state || state.mode !== "pending") return;
+        state.timer = null;
+        if (mouseModeActive()) {
+          state.mode = "mouse-pending";
+        } else {
+          state.mode = "select";
+          try { term.clearSelection(); } catch (e) {}
+          updateSelection(state.startX, state.startY, state.startX, state.startY);
+        }
+      }, 360);
+    }
+
+    function startTwo(touches) {
+      var a = touches[0], b = touches[1];
+      state = {
+        id: -1,
+        startX: a.clientX,
+        startY: a.clientY,
+        lastX: (a.clientX + b.clientX) / 2,
+        lastY: (a.clientY + b.clientY) / 2,
+        mode: "scroll2",
+        timer: null,
+        downSent: false,
+        ignore: false
+      };
+      scrollAccum = 0;
+    }
+
+    el.addEventListener("touchstart", function (ev) {
+      if (!term) return;
+      ev.preventDefault();
+      if (ev.touches.length >= 2) {
+        if (state) cancelState(state, true);
+        startTwo(ev.touches);
+        state.multi = true;
+        return;
+      }
+      if (!state) {
+        var t = ev.touches[0];
+        if (t) startSingle(t.clientX, t.clientY, t.identifier);
+      }
+    }, { passive: false });
+
+    el.addEventListener("touchmove", function (ev) {
+      if (!term || !state) return;
+      ev.preventDefault();
+      if (ev.touches.length >= 2) {
+        if (state.mode !== "scroll2") {
+          cancelState(state, true);
+          var a0 = ev.touches[0], b0 = ev.touches[1];
+          state = {
+            id: -1,
+            startX: a0.clientX,
+            startY: a0.clientY,
+            lastX: (a0.clientX + b0.clientX) / 2,
+            lastY: (a0.clientY + b0.clientY) / 2,
+            mode: "scroll2",
+            timer: null,
+            downSent: false,
+            ignore: false,
+            multi: true
+          };
+          scrollAccum = 0;
+          return;
+        }
+        var a = ev.touches[0], b = ev.touches[1];
+        var cx = (a.clientX + b.clientX) / 2;
+        var cy = (a.clientY + b.clientY) / 2;
+        var dy2 = state.lastY - cy;
+        state.lastX = cx;
+        state.lastY = cy;
+        scrollByPixels(dy2, cx, cy);
+        return;
+      }
+      if (state.mode === "scroll2") return;
+      var t = findTouch(ev.touches, state.id);
+      if (!t) return;
+      var x = t.clientX, y = t.clientY;
+
+      if (state.mode === "pending") {
+        if (Math.hypot(x - state.startX, y - state.startY) > 9) {
+          cancelTimer(state);
+          state.mode = "scroll";
+          state.lastX = x;
+          state.lastY = state.startY;
+          scrollAccum = 0;
+        } else {
+          return;
+        }
+      }
+
+      if (state.mode === "scroll") {
+        var dy = state.lastY - y;
+        state.lastX = x;
+        state.lastY = y;
+        if (dy !== 0) scrollByPixels(dy, x, y);
+      } else if (state.mode === "mouse-pending") {
+        if (Math.hypot(x - state.startX, y - state.startY) > 2) {
+          state.mode = "mouse";
+          state.downSent = true;
+          dispatchMouse("mousedown", state.startX, state.startY, 1, 0, 1);
+          dispatchMouse("mousemove", x, y, 1, 0, 0);
+          state.lastX = x;
+          state.lastY = y;
+        }
+      } else if (state.mode === "mouse") {
+        dispatchMouse("mousemove", x, y, 1, 0, 0);
+        state.lastX = x;
+        state.lastY = y;
+      } else if (state.mode === "select") {
+        updateSelection(state.startX, state.startY, x, y);
+        state.lastX = x;
+        state.lastY = y;
+      }
+    }, { passive: false });
+
+    function finishTouch(ev, cancelled) {
+      if (!state) return;
+      ev.preventDefault();
+      if (ev.touches && ev.touches.length > 0) return;
+      var st = state;
+      state = null;
+      cancelTimer(st);
+      if (cancelled) {
+        if (st.downSent) dispatchMouse("mouseup", st.lastX, st.lastY, 0, 0, 1);
+        return;
+      }
+      if (st.mode === "pending") {
+        tapAt(st.startX, st.startY);
+      } else if (st.mode === "mouse" && st.downSent) {
+        dispatchMouse("mouseup", st.lastX, st.lastY, 0, 0, 1);
+      } else if (st.mode === "mouse-pending") {
+        // Long press without moving: release any pending state quietly and
+        // leave keyboard/IME focus untouched.
+      }
+    }
+
+    el.addEventListener("touchend", function (ev) { finishTouch(ev, false); }, { passive: false });
+    el.addEventListener("touchcancel", function (ev) { finishTouch(ev, true); }, { passive: false });
+  }
+
+  // ---- Session lifecycle ------------------------------------------------
   function disposeTerm() {
     if (ws) {
       manualClose = true;
@@ -147,8 +693,12 @@
       try { term.dispose(); } catch (e) {}
       term = null;
     }
+    screenEl = null;
     fitAddon = null;
     holder.innerHTML = "";
+    mods.ctrl = mods.alt = mods.shift = false;
+    reportModifiers(false, false, false);
+    reportSelection(false);
   }
 
   function connect() {
@@ -176,7 +726,6 @@
       reportStatus("Connected");
       fit();
       sendResize(term.cols, term.rows);
-      try { term.focus(); } catch (e) {}
     };
     socket.onmessage = function (ev) {
       if (ws !== socket) return;
@@ -224,7 +773,7 @@
       fontSize: 12,
       fontFamily: "monospace",
       scrollback: 6000,
-      allowProposedApi: false,
+      allowProposedApi: true,
       theme: {
         background: "#0b0f14",
         foreground: "#d9e2ec",
@@ -252,9 +801,37 @@
     fitAddon = new FitAddon.FitAddon();
     term.loadAddon(fitAddon);
     term.open(holder);
-    term.onData(function (data) { sendInput(data); });
+    if (term.textarea) {
+      try {
+        term.textarea.setAttribute("inputmode", "text");
+        term.textarea.setAttribute("autocomplete", "off");
+        term.textarea.setAttribute("enterkeyhint", "enter");
+      } catch (e) {}
+      term.textarea.addEventListener("focus", function () {
+        if (!keyboardFocusAllowed) {
+          try { term.textarea.blur(); } catch (e) {}
+        }
+      });
+      term.textarea.addEventListener("blur", function () {
+        keyboardFocusAllowed = false;
+      });
+    }
+    installOsc52Handler(term);
+    term.onData(function (data) {
+      if (!data) return;
+      if (!pasting) data = transformData(data);
+      sendInput(data);
+    });
     term.onResize(function (size) { sendResize(size.cols, size.rows); });
-    holder.addEventListener("click", function () { try { term && term.focus(); } catch (e) {} });
+    if (term.onSelectionChange) {
+      term.onSelectionChange(function () {
+        var has = false;
+        try { has = !!term.hasSelection(); } catch (e) {}
+        reportSelection(has);
+      });
+    }
+    screenEl = holder.querySelector(".xterm-screen") || holder;
+    attachTouchHandlers(screenEl);
     if (window.ResizeObserver) {
       resizeObserver = new ResizeObserver(function () { fit(); });
       resizeObserver.observe(holder);
@@ -267,11 +844,6 @@
 
   window.terminalInput = function (text) {
     sendInput(text);
-    if (term) { try { term.focus(); } catch (e) {} }
-  };
-
-  window.terminalFocus = function () {
-    if (term) { try { term.focus(); } catch (e) {} }
   };
 
   window.clearTerminal = function () {
@@ -290,9 +862,21 @@
     reportStatus("No terminal session");
   };
 
-  window.addEventListener("resize", function () { fit(); });
+  var lastViewportHeight = window.innerHeight || 0;
+  function handleViewportResize() {
+    var h = window.innerHeight || 0;
+    // With adjustResize, dismissing the IME grows the WebView viewport.
+    // Drop focus in that case so a later terminal tap cannot revive the IME.
+    if (h > lastViewportHeight + 40) blurTerminalInput();
+    lastViewportHeight = h;
+    fit();
+  }
+  window.addEventListener("resize", handleViewportResize);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", handleViewportResize);
+  }
   window.addEventListener("orientationchange", function () {
-    window.setTimeout(fit, 250);
+    window.setTimeout(handleViewportResize, 250);
   });
 })();
 </script>

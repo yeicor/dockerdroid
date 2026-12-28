@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -287,6 +288,10 @@ func runCommand(timeout time.Duration, name string, args ...string) (string, err
 }
 
 func killStalePIDFile(path string) {
+	killStalePIDFileWait(path, 3*time.Second)
+}
+
+func killStalePIDFileWait(path string, wait time.Duration) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -298,16 +303,36 @@ func killStalePIDFile(path string) {
 	if err := syscall.Kill(pid, 0); err != nil {
 		return
 	}
-	log.Printf("killing stale process pid %d from %s", pid, path)
+	log.Printf("stopping stale process pid %d from %s", pid, path)
 	_ = syscall.Kill(pid, syscall.SIGTERM)
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
 		if err := syscall.Kill(pid, 0); err != nil {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	log.Printf("process pid %d did not stop in %s; sending SIGKILL", pid, wait)
 	_ = syscall.Kill(pid, syscall.SIGKILL)
+	killDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(killDeadline) {
+		if err := syscall.Kill(pid, 0); err != nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func runBestEffort(timeout time.Duration, name string, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), "PATH=/system/bin:/system/xbin:/vendor/bin:/sbin:/usr/sbin:/usr/bin")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func stopStaleRootd() {
@@ -317,6 +342,247 @@ func stopStaleRootd() {
 func stopStaleDockerd() {
 	killStalePIDFile(dockerdPID)
 	killStalePIDFile(filepath.Join(execRoot, "containerd", "containerd.pid"))
+	stopOrphanContainers(runtimeDir)
+}
+
+type procStatInfo struct {
+	ppid  int
+	start uint64
+	state byte
+}
+
+// readProcStat reads the small subset of /proc/<pid>/stat needed to verify
+// process identity before signalling. Fields are parsed relative to the last
+// ')' so process names containing spaces or parentheses are handled.
+func readProcStat(pid int) (procStatInfo, bool) {
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return procStatInfo{}, false
+	}
+	text := string(data)
+	idx := strings.LastIndexByte(text, ')')
+	if idx < 0 || idx+1 >= len(text) {
+		return procStatInfo{}, false
+	}
+	fields := strings.Fields(text[idx+1:])
+	if len(fields) < 20 || len(fields[0]) == 0 {
+		return procStatInfo{}, false
+	}
+	ppid, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return procStatInfo{}, false
+	}
+	start, err := strconv.ParseUint(fields[19], 10, 64)
+	if err != nil {
+		return procStatInfo{}, false
+	}
+	return procStatInfo{ppid: ppid, start: start, state: fields[0][0]}, true
+}
+
+func processMatchesPath(pid int, want string) bool {
+	if exe, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe")); err == nil {
+		exe = strings.TrimSuffix(exe, " (deleted)")
+		if filepath.Clean(exe) == want {
+			return true
+		}
+	}
+	// Fall back to argv[0] when /proc/<pid>/exe is inaccessible. Keep only
+	// the executable path; never log raw process arguments.
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
+	if err != nil || len(data) == 0 {
+		return false
+	}
+	arg0 := string(data)
+	if i := strings.IndexByte(arg0, 0); i >= 0 {
+		arg0 = arg0[:i]
+	}
+	arg0 = strings.TrimSuffix(arg0, " (deleted)")
+	return filepath.Clean(arg0) == want
+}
+
+func inDockerCgroup(pid int) bool {
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cgroup"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		// cgroup v2 lines are "0::/path"; v1 lines are "id:controllers:/path".
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		path := parts[2]
+		if strings.HasPrefix(path, "/docker/") && len(path) > len("/docker/") {
+			return true
+		}
+	}
+	return false
+}
+
+func procPIDs() []int {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	pids := make([]int, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(entry.Name())
+		if err == nil && pid > 1 {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+func procTargetAlive(pid int, start uint64) bool {
+	info, ok := readProcStat(pid)
+	if !ok || info.start != start {
+		return false
+	}
+	return info.state != 'Z' && info.state != 'X'
+}
+
+// stopOrphanContainers terminates leftover container processes and
+// containerd-shim-runc-v2 processes belonging to the given runtime
+// directories. It is needed when clear-storage or uninstall unlinks the
+// Docker socket before dockerd is asked to stop its containers, so the API
+// path cannot reach them and killing dockerd/containerd leaves orphan shims
+// (with live container children) parented to init.
+//
+// Safety: only shims whose executable path matches
+// <runtime>/bin/containerd-shim-runc-v2 are selected, plus processes in this
+// daemon's /docker/<id> cgroups; the rootd process itself and PID 1 are never
+// targeted. Each PID's /proc start time is recorded so recycled PIDs cannot be
+// signalled after the process exits.
+func stopOrphanContainers(dirs ...string) {
+	wantShims := map[string]bool{}
+	for _, dir := range dirs {
+		if dir == "" {
+			continue
+		}
+		wantShims[filepath.Join(filepath.Clean(dir), "bin", "containerd-shim-runc-v2")] = true
+	}
+	pids := procPIDs()
+	procs := make(map[int]procStatInfo, len(pids))
+	children := make(map[int][]int, len(pids))
+	roots := map[int]bool{}
+	self := os.Getpid()
+	for _, pid := range pids {
+		info, ok := readProcStat(pid)
+		if !ok {
+			continue
+		}
+		procs[pid] = info
+		children[info.ppid] = append(children[info.ppid], pid)
+		if pid == self {
+			continue
+		}
+		if inDockerCgroup(pid) {
+			roots[pid] = true
+			continue
+		}
+		for want := range wantShims {
+			if processMatchesPath(pid, want) {
+				roots[pid] = true
+				break
+			}
+		}
+	}
+	// Include descendants so container processes are terminated even if they
+	// escaped the Docker cgroup or their shim is already gone.
+	queue := make([]int, 0, len(roots))
+	for pid := range roots {
+		queue = append(queue, pid)
+	}
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		for _, child := range children[pid] {
+			if child <= 1 || child == self || roots[child] {
+				continue
+			}
+			roots[child] = true
+			queue = append(queue, child)
+		}
+	}
+	targets := make(map[int]uint64, len(roots))
+	for pid := range roots {
+		if pid <= 1 || pid == self {
+			continue
+		}
+		info, ok := procs[pid]
+		if !ok || info.state == 'Z' || info.state == 'X' {
+			continue
+		}
+		targets[pid] = info.start
+	}
+	if len(targets) > 0 {
+		sorted := make([]int, 0, len(targets))
+		for pid := range targets {
+			sorted = append(sorted, pid)
+		}
+		sort.Ints(sorted)
+		log.Printf("stopping %d orphan container process(es)", len(sorted))
+		for _, pid := range sorted {
+			if procTargetAlive(pid, targets[pid]) {
+				_ = syscall.Kill(pid, syscall.SIGTERM)
+			}
+		}
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			alive := false
+			for pid, start := range targets {
+				if procTargetAlive(pid, start) {
+					alive = true
+					break
+				}
+			}
+			if !alive {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		for _, pid := range sorted {
+			if procTargetAlive(pid, targets[pid]) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		killDeadline := time.Now().Add(time.Second)
+		for time.Now().Before(killDeadline) {
+			alive := false
+			for pid, start := range targets {
+				if procTargetAlive(pid, start) {
+					alive = true
+					break
+				}
+			}
+			if !alive {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	cleanupDockerCgroups()
+}
+
+// cleanupDockerCgroups removes empty container cgroup directories left behind
+// when a container's shim died without containerd reaping the cgroup. Populated
+// or unrelated directories are left alone.
+func cleanupDockerCgroups() {
+	const root = "/sys/fs/cgroup/docker"
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		_ = os.Remove(filepath.Join(root, entry.Name()))
+	}
 }
 
 func startDockerd(cfg config) (*exec.Cmd, chan error, error) {
@@ -341,8 +607,19 @@ func startDockerd(cfg config) (*exec.Cmd, chan error, error) {
 		"--seccomp-profile=unconfined",
 	}
 	cmd := exec.Command(filepath.Join(binDir, "dockerd"), args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	// Do not give dockerd the app's stdout pipe directly: when the app process
+	// is uninstalled or its data cleared, the read end closes and a Go child
+	// such as dockerd would die from SIGPIPE on its next log line. Instead
+	// forward its output through an internal pipe drained by rootd, which keeps
+	// running (with SIGPIPE ignored) to perform watchdog cleanup.
+	outRead, outWrite, pipeErr := os.Pipe()
+	if pipeErr == nil {
+		cmd.Stdout = outWrite
+		cmd.Stderr = outWrite
+	} else {
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+	}
 	cmd.Env = []string{
 		"PATH=" + binDir + ":/system/bin:/system/xbin:/vendor/bin",
 		"HOME=" + runtimeDir,
@@ -354,7 +631,20 @@ func startDockerd(cfg config) (*exec.Cmd, chan error, error) {
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
+		if outRead != nil {
+			_ = outRead.Close()
+		}
+		if outWrite != nil {
+			_ = outWrite.Close()
+		}
 		return nil, nil, err
+	}
+	if outRead != nil {
+		_ = outWrite.Close()
+		go func() {
+			defer outRead.Close()
+			_, _ = io.Copy(bestEffortLogWriter{dst: os.Stdout}, outRead)
+		}()
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -386,6 +676,17 @@ func waitForDocker(d *dockerClient, done <-chan error, timeout time.Duration) er
 	return fmt.Errorf("timed out after %s", timeout)
 }
 
+// bestEffortLogWriter copies child output to the app pipe but never aborts the
+// copy on EPIPE, so dockerd can always be drained after the app disappears.
+type bestEffortLogWriter struct {
+	dst io.Writer
+}
+
+func (w bestEffortLogWriter) Write(p []byte) (int, error) {
+	_, _ = w.dst.Write(p)
+	return len(p), nil
+}
+
 func stopDockerd(cmd *exec.Cmd, done <-chan error) {
 	if cmd == nil || cmd.Process == nil {
 		return
@@ -405,6 +706,7 @@ func stopDockerd(cmd *exec.Cmd, done <-chan error) {
 		}
 	}
 	killStalePIDFile(filepath.Join(execRoot, "containerd", "containerd.pid"))
+	stopOrphanContainers(runtimeDir)
 }
 
 func stopRunningContainers(d *dockerClient) {

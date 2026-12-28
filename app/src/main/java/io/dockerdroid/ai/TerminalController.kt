@@ -12,6 +12,7 @@ object TerminalController {
     val request = MutableStateFlow<TerminalRequest?>(null)
     val connectionStatus = MutableStateFlow("No terminal session")
     val lastExitCode = MutableStateFlow<Int?>(null)
+    val fullscreen = MutableStateFlow(false)
 
     fun open(wsUrl: String, label: String, sessionId: String) {
         lastExitCode.value = null
@@ -23,6 +24,15 @@ object TerminalController {
         request.value = null
         lastExitCode.value = null
         connectionStatus.value = "No terminal session"
+        fullscreen.value = false
+    }
+
+    fun setFullscreen(value: Boolean) {
+        fullscreen.value = value
+    }
+
+    fun toggleFullscreen() {
+        fullscreen.value = !fullscreen.value
     }
 
     fun reportStatus(status: String) {

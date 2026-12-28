@@ -6,21 +6,26 @@ DockerDroid AI is a single Android app (Kotlin/Compose frontend + foreground ser
 ┌─────────────────────────────────────────────────────────────────────┐
 │ Android app (io.dockerdroid.ai, minSdk 26, targetSdk 28)            │
 │                                                                     │
-│ Compose UI: Dashboard Images Containers Agent Terminal Settings     │
+│ Compose UI: Engine Images Containers OpenCode Terminal Settings     │
 │        │                                                            │
 │        ├─ EngineService (foreground service + notification)         │
 │        ├─ EngineController (launches/monitors rootd via su)         │
 │        ├─ RuntimeInstaller (extracts rootd + compressed Docker bins)│
 │        ├─ EngineApi (loopback HTTP + WebSocket, bearer token)       │
+│        ├─ DockerFilesProvider (SAF DocumentsProvider + proxy FDs)   │
+│        ├─ EngineWidgetProvider + EngineTileService (Quick Settings) │
+│        ├─ EngineIntegrations (widget/tile status refresh)           │
 │        └─ WebView + xterm.js terminal (assets/xterm)                │
 └───────────────┬─────────────────────────────────────────────────────┘
                 │ su -c "exec rootd ..." + loopback HTTP/WS API
 ┌───────────────▼─────────────────────────────────────────────────────┐
 │ rootd (static Go linux/arm64, runs as Android root)                 │
-│  nsenter re-exec into init mount namespace                          │
+│  nsenter re-exec into init mount namespace, escapes app cgroup      │
+│  app-private runtime dir (filesDir/docker-engine) + legacy migrate  │
 │  stage/verify assets → start dockerd → network + DNS + CA setup     │
 │  token-protected 127.0.0.1 API bridge (handshake in engine-data)    │
-│  /v1/info diagnostics · container/image/exec wrappers · auth store  │
+│  /v1/info · container/image/exec/file wrappers · auth store         │
+│  app-presence watchdog: stops orphan shims/containers, cleans up    │
 └───────────────┬─────────────────────────────────────────────────────┘
                 │ real Docker Engine API on Unix socket (0600)
 ┌───────────────▼─────────────────────────────────────────────────────┐
@@ -59,6 +64,7 @@ Package `io.dockerdroid.ai`.
 - `assets/docker/assets/<name>.bin` → `filesDir/docker-runtime/assets/<name>.gz` for `dockerd`, `containerd`, `containerd-shim-runc-v2`, `runc`, `docker`, `docker-compose`, `docker-proxy`, `docker-init`.
 - `assets/docker/checksums.sha256` and `THIRD_PARTY_NOTICES.md` → `filesDir/docker-runtime/` (best effort).
 - All app-private extraction directories are mode `0700` and extracted files `0600`/`0700` (only the owning app UID and root can read them).
+- `engineDir` is `filesDir/docker-engine`; `rootd` (not the app) creates and populates it at runtime as a root-owned `0700` directory and removes it on uninstall/clear-storage.
 - Legacy files from older app versions (the previous `runtime` directory, `bin/dockerdroid-engine`, `filesDir/docker.sock`) are removed during extraction.
 
 The `.bin` suffix on compressed assets is intentional: Android's asset merger auto-decompresses and renames files ending in `.gz`, so gzip payloads are stored as `.bin` and written as `<name>.gz` for `rootd` to decompress. A `.asset-stamp` containing `lastUpdateTime:versionCode` skips re-extraction until the app update time or version changes. Writes go through a temporary file and rename; missing/empty required assets fail startup.
@@ -67,25 +73,30 @@ The app targets API 28 (`minSdk 26`) so it retains legacy storage behavior and t
 
 ### Engine lifecycle (`EngineController.kt`, `EngineService.kt`)
 
-`EngineService` is a foreground service (`specialUse`) with a low-importance notification. It keeps the engine alive while the activity is backgrounded and stops it on request/destroy.
+`EngineService` is a foreground service (`specialUse`) with a low-importance notification. Tapping the notification opens `MainActivity`; a running engine shows live container counts plus **OpenCode** and **Stop** actions (Stop opens `MainActivity` with a confirmation dialog before stopping `rootd`/`dockerd`); a failed start shows **Retry**. While running, the service refreshes `/v1/info` every 15 s on a non-blocking executor to keep the summary current. It keeps the engine alive while the activity is backgrounded and stops it on request/destroy.
 
 `EngineController.startBlocking()` builds and launches:
 
 ```text
 su -c 'exec ' '<filesDir>/bin/rootd' \
   --app-dir '<filesDir>' \
+  --runtime-dir '<filesDir>/docker-engine' \
+  --workspace '<workspace root>' \
+  --package '<package name>' \
   --handshake '<filesDir>/engine-data/engine.json' \
   --pid-file '<filesDir>/engine-data/rootd.pid' \
   --uid '<app uid>' \
   [--dns '<configured servers>']
 ```
 
-Arguments are shell-quoted for `su`. `su` comes from the device's root manager:
+Arguments are shell-quoted for `su`. `--runtime-dir` keeps all Docker state in app-private storage; `--workspace` exposes the configured workspace through the file API; `--package` lets the watchdog distinguish uninstall from clear-storage. `su` comes from the device's root manager:
 
 - **Magisk / KernelSU**: show a superuser prompt; grant access to DockerDroid AI.
 - **APatch**: has no interactive `su` prompt. The app's UID/package must be allowlisted in APatch's Superuser package list (for example via the APatch manager, or an entry such as `io.dockerdroid.ai,0,1,<uid>,0,u:r:magisk:s0` in `/data/adb/ap/package_config` followed by reloading APatch's uid listener) before starting the engine. Without it, non-allowlisted app UIDs cannot execute `/system/bin/su`.
 
 `rootd` writes `engine-data/engine.json` (JSON handshake, mode 0600, owned by the app UID) once its API bridge is listening. The controller waits up to 120 s for a valid handshake, verifies `GET /v1/info` over the authenticated loopback API, and reports `Running`. `rootd` stdout/stderr is streamed into the UI log tail and `engine-data/engine.log`. If startup fails or the process exits, the controller cleans up stale `rootd`/handshake files and reports an error including root-manager hints and the log tail. On stop, it calls `POST /v1/shutdown`, waits up to 20 s, and falls back to TERM/KILL through `su`.
+
+If the app process disappears (uninstall/clear-storage/force-stop), the pipe to the app closes. `rootd` ignores `SIGPIPE`, forwards `dockerd` output through its own internal pipe drained by a best-effort writer, and keeps running long enough for the app-presence watchdog to stop containers and clean up storage.
 
 ### API client (`EngineApi.kt`)
 
@@ -93,16 +104,34 @@ Arguments are shell-quoted for `su`. `su` comes from the device's root manager:
 
 - HTTP requests set `Authorization: Bearer <token>`.
 - WebSocket attach uses `ws://<listenAddr>/v1/sessions/<id>/attach?token=<token>` (also accepted via bearer header).
-- It covers info/diagnostics, images, containers, exec sessions, logs, DNS, registry auth and shutdown.
+- It covers info/diagnostics, images, containers, exec sessions, logs, DNS, registry auth, shutdown, and the `/v1/files/*` virtual file API used by `DockerFilesProvider` (list/stat/roots, `Range` reads, uploads, mkdir, delete, rename).
 
 ### UI tabs
 
-- **Dashboard**: engine status, loopback API address/PID, runtime summary (architecture, emulation disabled, bridge networking, counts, storage), real-Docker reason, diagnostics, and constraints/limitations.
-- **Images**: pull native arm64 images, list and remove images.
-- **Containers**: list/create/start/stop/restart/remove containers, view logs, open a shell in **Terminal**. The create form accepts image, name, command/entrypoint overrides, workdir, env, binds, labels, agent label and pull-if-missing.
-- **Agent**: configure and provision the managed OpenCode container, open the OpenCode TUI or shell into it.
-- **Terminal**: WebView xterm.js connected over the WebSocket PTY with an extra-key toolbar; reconnect/clear controls.
-- **Settings**: auto-start, workspace root, storage/all-files permissions, DNS, registry credentials, engine log tail, bundled-component provenance and warnings.
+- **Engine**: engine status, loopback API address/PID, live container/image/volume summary and free storage, collapsible diagnostics (failing checks sorted first, compact pass summaries, **Share diagnostics** via Android sharesheet) and engine details. Primary copy is terse; longer explanations live in collapsible cards.
+- **Images**: pull native arm64 images, list and remove images (remove asks for confirmation).
+- **Containers**: list/create/start/stop/restart/remove containers (remove asks for confirmation), view logs (copy/share/refresh in-dialog), open a shell in **Terminal**. The create form accepts image, name, command/entrypoint overrides, workdir, env, binds, labels, agent label and pull-if-missing.
+- **OpenCode**: configure and provision the managed OpenCode container, open the OpenCode TUI, run OpenCode's normal provider login/connect flow, or shell into it; re-provision and remove ask for confirmation. Provider API keys are owned by OpenCode under `/root`; the app no longer stores or injects provider keys and removes legacy `opencode_env` prefs on launch.
+- **Terminal**: WebView xterm.js connected over the WebSocket PTY with touch mouse clicks/drags, long-press selection, wheel/scrollback drag scrolling, explicit **Keyboard** button for soft-keyboard focus (taps stay click/selection/scroll gestures and do not raise the IME), sticky Ctrl/Alt/Shift modifiers, special keys, copy/paste, OSC 52 clipboard handling, and fullscreen mode; reconnect/clear controls.
+- **Settings**: compact grouped cards for auto-start/start/stop, workspace root and storage permissions, a **System** section (Browse files, Pin widget, Notifications, Battery, App info, plus a notifications/battery-optimization status line refreshed on resume), collapsible native-integration details, DNS, registry credentials, copy/shareable engine log tail, and collapsible bundled-component provenance and warnings. Stop and destructive actions always go through the shared confirmation dialog.
+
+### Native Android integrations
+
+- **SAF DocumentsProvider (`DockerFilesProvider.kt`, authority `io.dockerdroid.ai.documents`)**:
+  - Roots come from `GET /v1/files/roots`: `volumes` (`/volumes`), `containers` (`/containers`, running containers only) and `workspace` (`/workspace`, when configured). Document IDs are base64url-encoded virtual paths.
+  - `queryRoots`/`queryDocument`/`queryChildDocuments` call the authenticated `rootd` file API; document cursors expose name, size, mime type, mtime and flags (directories are readable/writable/creatable, files support write/delete/rename).
+  - Read opens use `StorageManager.openProxyFileDescriptor` on a dedicated `HandlerThread` with a read-only callback backed by HTTP `Range` reads (`EngineApi.readFileRange`). Files are not downloaded whole for browsing.
+  - Writes copy the current file into `cacheDir/docker-saf` (truncating for `w`, downloading first for append/update modes), apply writes via `RandomAccessFile`, and upload atomically with `PUT /v1/files/content` on `onFsync`/`onRelease` (the proxy handler flushes on sync and release). Temp files are deleted on failure/release.
+  - `createDocument`, `deleteDocument`, `renameDocument`, `moveDocument` map to `rootd` mkdir/PUT/DELETE/rename. `isChildDocument` enforces tree containment; moves/renames cannot cross storage roots, and shared roots (`/`, `/volumes`, `/containers`, `/workspace`, individual volume/container roots) cannot be deleted or renamed.
+  - If the engine is not running or the handshake is missing, `queryRoots` still returns fallback roots with an explanatory summary so Files can show the provider without leaking errors.
+- **Home-screen widget (`EngineWidgetProvider.kt`, `res/layout/widget_engine.xml`)**: shows live engine status and container/image/volume summary; **Start** launches `EngineService` directly, **Stop** opens `MainActivity` with the Stop confirmation, **OpenCode** and **Files** open the matching tab/SAF browser, and tapping the widget opens the app. `EngineIntegrations.notifyStatusChanged()` refreshes the widget and Quick Settings tile whenever `EngineController` changes status; `MainActivity.onStop` also requests a refresh. Pin it with `AppWidgetManager.requestPinAppWidget` from Settings.
+- **Quick Settings tile (`EngineTileService.kt`)**: shows active state from `EngineController.status` (with subtitle on API 29+); tapping when inactive starts the engine (unlocking if the shade is locked); tapping when running/starting opens `MainActivity` with the Stop confirmation action rather than stopping directly.
+- **Launcher shortcuts (`res/xml/shortcuts.xml`)**: **Start Docker engine** (`ACTION_SHORTCUT_START_ENGINE`), **OpenCode** (`ACTION_SHORTCUT_OPENCODE`), **Containers** (`ACTION_SHORTCUT_CONTAINERS`), and **Browse Docker files** (`ACTION_SHORTCUT_BROWSE_FILES`). `MainActivity` is `singleTop` and handles them in `onCreate`/`onNewIntent`; tab shortcuts request a tab through `AppNavigation`, which `AppRoot` consumes once.
+- **Browse Docker files**: `MainActivity.openDockerFiles()` opens `ACTION_OPEN_DOCUMENT` with initial URI `DocumentsContract.buildRootUri(authority, "volumes")`, falling back to `ACTION_VIEW` on the provider roots URI and then a toast hint.
+- **Settings system shortcuts**: `MainActivity` exposes `openAppInfo()`, `openNotificationSettings()` (requests `POST_NOTIFICATIONS` on Android 13+ when missing, falling back to app notification settings after denial), `openBatterySettings()` (uses `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` when not already exempt, falling back to battery-optimization settings), `openDockerFiles()`, and `pinEngineWidget()` for the Settings **System** section. A one-time `POST_NOTIFICATIONS` request runs in `onPostResume` on first launch.
+- **Share and clipboard (`AndroidShare.kt`)**: text helpers use `ClipboardManager` and `Intent.ACTION_SEND` chooser for container logs, engine diagnostics and engine logs without exposing credentials or engine tokens.
+- **Notification actions**: the foreground notification shows live `Running · n/m containers · Docker <version>` status, an **OpenCode** action (`ACTION_SHORTCUT_OPENCODE`), and a **Stop** action that launches `MainActivity` with `ACTION_CONFIRM_STOP`/`EXTRA_CONFIRM_STOP` to set `EngineController.stopConfirmation` for the shared confirmation dialog. Failed starts replace Stop with **Retry** (starts `EngineService` again). `EngineService` polls `/v1/info` every 15 s while running to update the summary.
+- **Launcher icon**: `res/mipmap-anydpi-v26/ic_launcher.xml` provides an adaptive icon (background color plus foreground vector) and `res/mipmap-anydpi-v33` adds a monochrome `<adaptive-icon>` layer for Android 13+ themed icons.
 
 ## `rootd` helper
 
@@ -111,26 +140,43 @@ Arguments are shell-quoted for `su`. `su` comes from the device's root manager:
 ### Startup and mount-namespace handling
 
 1. `ensureHostMountNamespace()` compares `/proc/self/ns/mnt` with `/proc/1/ns/mnt`. App-launched processes live in a private mount namespace; when they differ, `rootd` re-execs itself via `/system/bin/nsenter -t 1 -m -- <rootd> <original args>` with `DOCKERDROID_HOST_MNT=1` in the environment. This keeps the PID and runs `rootd` (and its `dockerd`/`containerd` descendants) in PID 1's mount namespace, which OCI/runc containers require. A second attempt that still differs fails explicitly.
-2. Parses flags `--app-dir`, `--handshake`, `--pid-file`, `--uid`, `--dns`; verifies effective UID is 0; calls `escapeAppCgroup()`, which moves rootd to the root cgroup (`/sys/fs/cgroup/cgroup.procs`) if it is still in an Android `/apps/uid_*/pid_*` cgroup. This keeps `rootd`, `dockerd`, `containerd`, shims and containers outside ActivityManager's `PhantomProcessList` scan (which only reads the app cgroup and would otherwise kill >32 child processes and the app). Creates `/data/local/tmp/dockerdroid` and subdirectories `bin`, `data`, `exec`, `plugins`, `tmp` with mode `0700`.
-3. Stops stale `rootd` and `dockerd`/`containerd` PIDs recorded in the PID files. Writes `/data/local/tmp/dockerdroid/rootd.pid` and the app-owned `--pid-file`; removes any stale handshake.
-4. Stages and decompresses Docker binaries into `/data/local/tmp/dockerdroid/bin` (gzip size checked via the footer ISIZE field to skip unchanged files; atomic write + rename + chmod 0755). Creates `~/.docker/cli-plugins/docker-compose` symlink under the runtime dir for host-side Compose with `HOME=/data/local/tmp/dockerdroid`.
-5. Builds `cacerts.pem` from `/apex/com.android.conscrypt/cacerts/*` and `/system/etc/security/cacerts/*`.
-6. Applies DNS (`--dns` or Android `net.dns1..4`, fallback `1.1.1.1`/`8.8.8.8`) to `/data/resolv.cfg`; ensures `/dev/shm` is a tmpfs if absent.
-7. Installs network rules (see below) and starts the network watchdog.
-8. Starts `dockerd` (see below), waits up to 90 s for the Unix socket and `/_ping`, then chmods the socket to `0600`.
-9. Starts the API bridge on `127.0.0.1:0`, writes the handshake, and waits for SIGTERM/SIGINT/SIGHUP or unexpected `dockerd` exit.
-10. Shutdown kills running containers via the Docker API, stops `dockerd`/containerd, closes sessions, removes policy/iptables rules and `docker0`, removes handshake/socket/PID files.
+2. Ignores `SIGPIPE` so loss of the app's stdout/stderr pipe does not kill the helper before cleanup, and records its own PID in the app-owned `--pid-file` (updated again right after migration).
+3. Parses flags `--app-dir`, `--handshake`, `--pid-file`, `--uid`, `--dns`, `--runtime-dir`, `--workspace`, `--package`; verifies effective UID is 0; calls `escapeAppCgroup()`, which moves rootd to the root cgroup (`/sys/fs/cgroup/cgroup.procs`) if it is still in an Android `/apps/uid_*/pid_*` cgroup. This keeps `rootd`, `dockerd`, `containerd`, shims and containers outside ActivityManager's `PhantomProcessList` scan (which only reads the app cgroup and would otherwise kill >32 child processes and the app).
+4. Runs `migrateLegacyRuntime(runtimeDir)` before creating the new layout: if `/data/local/tmp/dockerdroid` exists, it records currently running containers from the legacy socket, stops the legacy `rootd`/`dockerd`/`containerd` and orphan shims/containers, lazy-unmounts legacy mounts, moves `data/` and `auth.json` into the app-private dir (`os.Rename`, falling back to `cp -a` into a sibling temp path when `/data/local/tmp` and `/data/user/0` are different mounts), and removes the legacy directory. After `dockerd` starts, `rewriteLegacyContainerPaths()` rewrites old absolute metadata prefixes in `containers/*/config.v2.json` and `hostconfig.json`, and `restartPendingContainers()` starts the recorded containers.
+5. Sets runtime paths under `<appDir>/docker-engine` (default if `--runtime-dir` is omitted), creates `bin`, `data`, `exec`, `plugins`, `tmp` with mode `0700`, writes `rootd.pid`, and stops stale `rootd` and `dockerd`/`containerd` PIDs plus orphan shims/containers.
+6. Stages and decompresses Docker binaries into `<runtimeDir>/bin` (gzip size checked via the footer ISIZE field to skip unchanged files; atomic write + rename + chmod 0755). Creates `<runtimeDir>/.docker/cli-plugins/docker-compose` symlink for host-side Compose with `HOME=<runtimeDir>`.
+7. Builds `cacerts.pem` from `/apex/com.android.conscrypt/cacerts/*` and `/system/etc/security/cacerts/*`.
+8. Applies DNS (`--dns` or Android `net.dns1..4`, fallback `1.1.1.1`/`8.8.8.8`) to `/data/resolv.cfg`; ensures `/dev/shm` is a tmpfs if absent.
+9. Installs network rules (see below) and starts the network watchdog.
+10. Starts `dockerd` (see below), waits up to 90 s for the Unix socket and `/_ping`, then chmods the socket to `0600`; restarts any containers recorded by legacy migration.
+11. Starts the API bridge on `127.0.0.1:0`, writes the handshake, starts `watchAppPresence`, and waits for `SIGTERM`/`SIGINT`/`SIGHUP`, unexpected `dockerd` exit, or an app-removal signal.
+12. Shutdown kills running containers via the Docker API, stops `dockerd`/containerd and orphan container processes, closes sessions, removes policy/iptables rules and `docker0`, removes `/data/resolv.cfg`, handshake/socket/PID files. It re-checks the app data directory, package list and PID marker on the shutdown path too, so cleanup cannot be skipped if a clear-storage/uninstall races with `SIGTERM`. When app removal is detected, `cleanupAppStorage()` removes the runtime and legacy directories, lazy-unmounts leftovers and removes the whole app data directory on uninstall (or `files/` on clear-storage).
+
+### App-presence watchdog and orphan cleanup (`paths.go`, `runtime.go`)
+
+`watchAppPresence()` polls every second and signals `rootd` when:
+
+- `--app-dir` no longer exists (clear-storage/uninstall removed app data);
+- `--package` is absent from `/data/system/packages.list` (uninstall);
+- `--pid-file` (the app-owned PID marker) stays missing for 3 seconds (app data cleared or process torn down). If `/data/system/packages.list` is unreadable, it does not treat that as an uninstall signal.
+
+On app removal/uninstall, the Docker socket may already be gone, so the normal Docker API cannot stop containers. `stopOrphanContainers(dirs...)` closes that gap. It scans `/proc` and selects only:
+
+- `containerd-shim-runc-v2` executables matching `<runtime>/bin/containerd-shim-runc-v2` for each runtime dir (including a `(deleted)` suffix), and
+- processes whose cgroup contains `/docker/<id>`.
+
+It expands descendants of those roots so container children are terminated even if their shim already died or they escaped the cgroup. Each target's `/proc/<pid>/stat` start time is recorded and re-checked before every signal so recycled PIDs cannot be targeted; PID 1 and `rootd` itself are excluded. Targets receive `SIGTERM`, then `SIGKILL` after a short grace period; empty `/sys/fs/cgroup/docker/*` directories are removed (populated directories are left alone). The same routine is invoked by stale-dockerd startup cleanup, normal `stopDockerd`, legacy-runtime stop/migration, and `cleanupAppStorage`. `unmountUnder()` lazy-detaches any lingering mounts below the runtime directories before removal.
 
 ### Docker daemon (`runtime.go`)
 
 `startDockerd()` runs:
 
 ```text
-/data/local/tmp/dockerdroid/bin/dockerd \
-  --data-root /data/local/tmp/dockerdroid/data \
-  --exec-root /data/local/tmp/dockerdroid/exec \
-  --pidfile /data/local/tmp/dockerdroid/dockerd.pid \
-  --host unix:///data/local/tmp/dockerdroid/docker.sock \
+<runtimeDir>/bin/dockerd \
+  --data-root <runtimeDir>/data \
+  --exec-root <runtimeDir>/exec \
+  --pidfile <runtimeDir>/dockerd.pid \
+  --host unix://<runtimeDir>/docker.sock \
   --storage-driver=overlay2 \
   --bridge=docker0 \
   --iptables=false --ip6tables=false \
@@ -138,9 +184,9 @@ Arguments are shell-quoted for `su`. `su` comes from the device's root manager:
   --seccomp-profile=unconfined
 ```
 
-`dockerd` receives a sanitized environment: `PATH` with runtime `/system/bin` dirs, `HOME=/data/local/tmp/dockerdroid`, `TMPDIR=/data/local/tmp/dockerdroid/tmp`, `DOCKER_RAMDISK=1`, `SSL_CERT_FILE=/data/local/tmp/dockerdroid/cacerts.pem`, `DOCKERDROID_PLUGIN_ROOT=/data/local/tmp/dockerdroid/plugins`, and `DOCKERDROID_RESOLV_CONF=/data/resolv.cfg`. It runs in its own process group.
+`<runtimeDir>` is the app-private `<filesDir>/docker-engine` (for example `/data/user/0/io.dockerdroid.ai/files/docker-engine`), mode `0700`, owned by root. `dockerd` receives a sanitized environment: `PATH` with runtime `/system/bin` dirs, `HOME=<runtimeDir>`, `TMPDIR=<runtimeDir>/tmp`, `DOCKER_RAMDISK=1`, `SSL_CERT_FILE=<runtimeDir>/cacerts.pem`, `DOCKERDROID_PLUGIN_ROOT=<runtimeDir>/plugins`, and `DOCKERDROID_RESOLV_CONF=/data/resolv.cfg`. It runs in its own process group. Its stdout/stderr are connected to an internal pipe drained by `rootd` (not directly to the app's pipe), so loss of the app process cannot deliver `SIGPIPE` to `dockerd`.
 
-`dockerd` manages `containerd` as a child (`containerd --config /data/local/tmp/dockerdroid/exec/containerd/containerd.toml`, configuration generated by dockerd). The upstream containerd/shim 2.4.4 binaries are byte-patched so every `/run/containerd` path becomes `/data/local/tmp`, because Android has no writable `/run`. Container cgroups live under `/sys/fs/cgroup/docker/<id>`, also outside the app cgroup.
+`dockerd` manages `containerd` as a child (`containerd --config <runtimeDir>/exec/containerd/containerd.toml`, configuration generated by dockerd). The upstream containerd/shim 2.4.4 binaries are byte-patched so every `/run/containerd` literal becomes `/data/local/tmp` (same-length replacement), because Android has no writable `/run`; the daemon's actual data/exec/socket/plugin paths are passed at runtime under `<runtimeDir>`. Container cgroups live under `/sys/fs/cgroup/docker/<id>`, also outside the app cgroup; empty cgroup directories left by dead shims are removed during orphan cleanup.
 
 The Moby source patch (`scripts/patches/moby.patch`) makes three behavioral changes:
 
@@ -172,7 +218,7 @@ Because the device's iptables lacks `addrtype`, `dockerd` runs with `--iptables=
 
 ### DNS and CA certificates
 
-`applyDNS()` writes `nameserver` lines to `/data/resolv.cfg` (mode 0644, atomic rename). The patched Go resolver and patched dockerd read it; dockerd copies it into container `/etc/resolv.conf`. `/v1/dns` rewrites the same file for new/restarted containers. TLS pulls trust the assembled Android system CA bundle via `SSL_CERT_FILE` and `/etc/ssl/certs` as appropriate.
+`applyDNS()` writes `nameserver` lines to `/data/resolv.cfg` (mode 0644, atomic rename). The patched Go resolver and patched dockerd read it; dockerd copies it into container `/etc/resolv.conf`. `/v1/dns` rewrites the same file for new/restarted containers. `/data/resolv.cfg` is the one hardcoded path outside app storage; `rootd` removes it on normal stop and on uninstall/clear-storage cleanup. TLS pulls trust the assembled Android system CA bundle via `SSL_CERT_FILE` and `/etc/ssl/certs` as appropriate.
 
 ### API bridge (`bridge.go`, `handlers.go`)
 
@@ -186,8 +232,8 @@ Handshake JSON (`engine-data/engine.json`, mode 0600, owned by app UID):
   "apiVersion": "1.58",
   "listenAddr": "127.0.0.1:<ephemeral>",
   "token": "<64 hex chars>",
-  "unixSocket": "/data/local/tmp/dockerdroid/docker.sock",
-  "dataDir": "/data/local/tmp/dockerdroid/data",
+  "unixSocket": "/data/user/0/io.dockerdroid.ai/files/docker-engine/docker.sock",
+  "dataDir": "/data/user/0/io.dockerdroid.ai/files/docker-engine/data",
   "pid": 12345,
   "startedAt": "2026-12-28T11:40:59Z"
 }
@@ -205,8 +251,18 @@ Routes:
 - `POST /v1/containers/{ref}/exec` — creates a Docker exec instance, records an in-memory session (`id`, `containerId`, `title`, `command`, `tty`, `running`, `exitCode`) and returns it. Exec start/attach happens when a WebSocket connects.
 - `GET /v1/sessions`, `GET /v1/sessions/{id}`, `DELETE /v1/sessions/{id}` (kills active exec process), `GET /v1/sessions/{id}/attach`.
 - `POST /v1/dns` — rewrites `/data/resolv.cfg`.
-- `POST /v1/auth` — saves/removes registry credentials in `/data/local/tmp/dockerdroid/auth.json` (mode 0600, JSON list `{registry, username, password}`), normalizing Docker Hub aliases.
+- `POST /v1/auth` — saves/removes registry credentials in `<runtimeDir>/auth.json` (mode 0600, JSON list `{registry, username, password}`), normalizing Docker Hub aliases.
+- `GET /v1/files/roots` — `{"roots":[{id,title,summary,documentId}]}` for `/volumes`, `/containers` and (when configured and present) `/workspace`.
+- `GET /v1/files/list?path=<virtual>` — `{"path":..., "entries":[{name,path,isDir,size,mtime}]}` for roots, named volumes, running containers, workspace and directories inside them. `?path=/` lists the roots.
+- `GET /v1/files/stat?path=<virtual>` — `{"document":{...}}` metadata for a root or file.
+- `GET /v1/files/content?path=<virtual>` — file bytes with HTTP `Content-Type: application/octet-stream`, `Last-Modified`, `Accept-Ranges`/`Range` support via `http.ServeContent`; directories are rejected.
+- `PUT /v1/files/content?path=<virtual>` — streams request body into a temp file in the destination directory, preserves existing mode or uses `0644`, and atomically renames into place. Parent must exist; root directories and directory targets are rejected.
+- `DELETE /v1/files/content?path=<virtual>` — recursive delete of a path; shared roots (`/`, `/volumes`, `/containers`, `/workspace`, individual volume/container roots) are protected.
+- `POST /v1/files/mkdir?path=<virtual>` — creates a directory (`0755`) under an existing root; roots are protected.
+- `POST /v1/files/rename` — body `{"from":...,"to":...}` renames/moves within the same storage root; cross-root moves and shared roots are rejected.
 - `POST /v1/shutdown` — replies `{"ok":true}` and signals `rootd` with SIGTERM after 150 ms.
+
+File API virtual paths map as follows: `/volumes/<volume>/...` → `<dataRoot>/volumes/<volume>/_data/...`; `/containers/<name>/...` → the running container's graph-driver `MergedDir` (resolved from Docker inspect; non-running containers are rejected); `/workspace/...` → the configured workspace root. `cleanVirtualPath()` rejects NUL and `..`; `secureJoin()` evaluates symlinks and verifies the resolved path stays within the selected physical root, including for new-file parents. Volume/container names are validated with a strict name regex. Listing `/volumes` exposes only each volume's `_data` directory, not Docker's volume metadata.
 
 The bridge translates between the app's simplified JSON and the real Docker Engine API (`dockerd` HTTP API v1.51 on the Unix socket). Exec attach uses a raw HTTP Upgrade/hijack-style connection to `/exec/{id}/start`, strips Docker's 8-byte stream multiplexing headers for non-TTY output, and resizes TTY execs via `/exec/{id}/resize`.
 
@@ -223,7 +279,7 @@ Server → client JSON messages:
 - `{"type":"exit","code":N}` (also emitted when the client disconnects, killing the exec process)
 - `{"type":"error","message":"..."}`
 
-The app's `EngineApi` builds the attach URL with the session token; the WebView bootstraps xterm.js and exposes input/resize/reconnect/clear to Kotlin through `AndroidTerminal`.
+The app's `EngineApi` builds the attach URL with the session token; the WebView bootstraps xterm.js and exposes input/resize/reconnect/clear plus clipboard/modifier/selection reporting to Kotlin through `AndroidTerminal`. `terminal.html` translates touch input into left clicks, long-press drag mouse events/selection, and wheel or scrollback scrolling without focusing the hidden textarea or requesting the IME; the toolbar **Keyboard** button is the only path that calls `focusTerminalInput()` and `showSoftInput()` to raise the soft keyboard. It registers an OSC 52 handler for OpenCode's copy action and applies one-shot sticky Ctrl/Alt/Shift modifiers to soft-keyboard input and special-key sequences. Fullscreen is coordinated through `TerminalController.fullscreen`.
 
 ## Containers, binds and OpenCode
 
@@ -232,7 +288,7 @@ Containers are real OCI containers executed by `runc` under `containerd` with `o
 - Bind mounts are host paths (e.g. `/storage/emulated/0/...` or the default app external files workspace root). Named volumes are managed by Docker under the data root.
 - Because containers share the host `docker.sock`, container-to-`dockerd` operations are sibling-container operations against the same daemon, not a nested daemon. The injected real `docker` CLI and Compose plugin use `DOCKER_HOST=unix:///var/run/docker.sock`.
 - Mounting the workspace at the same absolute path inside a container makes nested bind mounts like `-v "$PWD:/data"` resolve to the same host path; rootd does not need path translation.
-- Host-side Docker Compose works with `HOME=/data/local/tmp/dockerdroid` because `rootd` creates `.docker/cli-plugins/docker-compose` relative to that runtime directory.
+- Host-side Docker Compose works with `HOME=<runtimeDir>` (for example `/data/user/0/io.dockerdroid.ai/files/docker-engine`) because `rootd` creates `.docker/cli-plugins/docker-compose` relative to that runtime directory; `DOCKER_HOST` points at `<runtimeDir>/docker.sock`.
 
 ### Managed OpenCode container (`AgentScreen.kt`)
 
@@ -241,9 +297,9 @@ The Agent tab provisions:
 - Image: `ghcr.io/anomalyco/opencode:2.6.7` by default (configurable; must be native arm64). Stored legacy `ghcr.io/anomalyco/opencode:latest` preferences are migrated to the pinned tag because GHCR's `latest` still resolves to OpenCode 1.19.6.
 - Name: `opencode` by default.
 - Workspace: default `<workspaceRoot>/opencode`; UI shows it as an absolute host path.
-- Request: `entrypoint: []`, `overrideEntrypoint: true`, `cmd: ["sh","-c","while true; do sleep 3600; done"]`, `overrideCmd: true`, `workdir: <workspace>`, env `HOME=/root`, `TERM=xterm-256color`, `COLORTERM=truecolor` plus user env, binds `<workspace>:<workspace>` and `opencode-root:/root`, label/agent `opencode`, `pullIfMissing: true`.
+- Request: `entrypoint: []`, `overrideEntrypoint: true`, `cmd: ["sh","-c","while true; do sleep 3600; done"]`, `overrideCmd: true`, `workdir: <workspace>`, env `HOME=/root`, `TERM=xterm-256color`, `COLORTERM=truecolor`, binds `<workspace>:<workspace>` and `opencode-root:/root`, label/agent `opencode`, `pullIfMissing: true`.
 - Provisioning removes an existing container of the same name (without deleting volumes), creates the workspace directory if needed, creates and starts the container.
-- **OpenCode TUI** creates a TTY exec session `["opencode"]` in `<workspace>` and attaches the Terminal tab; **Shell** execs `["/bin/sh"]`.
+- **OpenCode TUI** creates a TTY exec session `["opencode"]` in `<workspace>` and attaches the Terminal tab; **Connect providers** execs `["opencode", "auth", "login"]`; **Container shell** execs `["/bin/sh"]`.
 - Because `rootd` injects the Docker CLI, Compose plugin and socket, OpenCode can manage sibling containers and run Compose projects from the workspace directly.
 
 ## Asset build pipeline
@@ -273,4 +329,6 @@ The Agent tab provisions:
 
 - Host build checks: `scripts/build-docker-assets.sh` verifies input checksums and reproduces deterministic asset outputs; `scripts/build-rootd.sh`, `go test ./...` and `./gradlew :app:assembleRelease` compile and test the helper and APK.
 - On-device verification ran on a rooted physical ARM64 Android device (LineageOS 24 / Android 17, APatch/KernelPatch, arm64) with the app-launched engine. End-to-end scripts exercised the token-protected API and the real Docker CLI/Compose: `/v1/info` diagnostics, auth save/clear, arm64 pull and amd64 rejection, container create/start/stop/restart/kill/remove, logs, TTY/non-TTY exec with WebSocket attach/resize/kill, workspace writes, published port reachability through `docker-proxy`, bridge DNS/https, `docker build`, host Compose up/logs/down, nested `docker run`/Compose inside containers, same-path workspace binds, and the OpenCode 2.6.7 container with copied host auth, injected CLI/Compose/socket and nested Docker.
+- Storage/cleanup verification: app-private runtime operation (`filesDir/docker-engine`), legacy `/data/local/tmp/dockerdroid` migration/removal, and `pm clear io.dockerdroid.ai` recovery. After clear-storage, device checks confirmed no `rootd`, `dockerd`, `containerd`, shim or container processes, no `/docker/` cgroup processes, no runtime mounts or overlay entries left in `/sys/fs/cgroup/docker`, no `files/docker-engine`, app `files/`, legacy runtime or `/data/resolv.cfg`, and the app recreated its data directory cleanly.
+- SAF verification on device with `content query`/`content read`/`content write`: `queryRoots` returned volumes/containers/workspace, workspace children listed with correct `_display_name`/`_size`/MIME type, `saf-test.txt` read and write round-trip persisted through the proxy file descriptor upload path, and nested `opencode/demo/index.html` was visible.
 - There is no Android emulator path or host-side fake guest runtime: real container tests require a rooted arm64 device with Docker binaries installed.

@@ -24,10 +24,22 @@ sealed interface EngineStatus {
  */
 object EngineController {
     val status = MutableStateFlow<EngineStatus>(EngineStatus.Stopped)
+    val stopConfirmation = MutableStateFlow(false)
+
+    fun requestStopConfirmation() {
+        stopConfirmation.value = true
+    }
+
+    fun clearStopConfirmation() {
+        stopConfirmation.value = false
+    }
 
     @Volatile
     var lastLog: String = ""
         private set
+
+    @Volatile
+    var cachedInfo: EngineInfo? = null
 
     @Volatile
     private var process: Process? = null
@@ -47,6 +59,12 @@ object EngineController {
     private fun requireContext(): Context =
         appContext ?: throw IllegalStateException("EngineController.init() was not called")
 
+    private fun setStatus(value: EngineStatus) {
+        if (value !is EngineStatus.Running) cachedInfo = null
+        status.value = value
+        appContext?.let { EngineIntegrations.notifyStatusChanged(it) }
+    }
+
     fun startAsync() {
         Thread({ runCatching { startBlocking() } }, "engine-start").start()
     }
@@ -62,7 +80,7 @@ object EngineController {
             if (existing != null && existing.isAlive && status.value is EngineStatus.Running) {
                 return
             }
-            status.value = EngineStatus.Starting
+            setStatus(EngineStatus.Starting)
             lastLog = ""
             var started: Process? = null
             try {
@@ -77,6 +95,9 @@ object EngineController {
                 val rootdArgs = mutableListOf(
                     paths.rootdBinary.absolutePath,
                     "--app-dir", paths.filesDir.absolutePath,
+                    "--runtime-dir", paths.engineDir.absolutePath,
+                    "--workspace", AppPrefs.workspaceRoot(ctx),
+                    "--package", ctx.packageName,
                     "--handshake", handshakeFile.absolutePath,
                     "--pid-file", pidFile.absolutePath,
                     "--uid", android.os.Process.myUid().toString(),
@@ -114,11 +135,11 @@ object EngineController {
                             // A graceful /v1/shutdown or external SIGTERM makes rootd
                             // exit 0. Report Stopped instead of a misleading root error.
                             code == 0 && current is EngineStatus.Running -> {
-                                status.value = EngineStatus.Stopped
+                                setStatus(EngineStatus.Stopped)
                             }
                             else -> {
                                 val tail = lastLog.takeLast(1500)
-                                status.value = EngineStatus.Error(startFailureMessage(code, tail))
+                                setStatus(EngineStatus.Error(startFailureMessage(code, tail)))
                             }
                         }
                     }
@@ -157,7 +178,8 @@ object EngineController {
                 if (info.architecture.isBlank() || !info.nativeDockerSupported) {
                     throw IOException("rootd returned unexpected diagnostics payload")
                 }
-                status.value = EngineStatus.Running(handshake)
+                cachedInfo = info
+                setStatus(EngineStatus.Running(handshake))
             } catch (t: Throwable) {
                 val activeHandshake = runCatching {
                     val paths = RuntimeInstaller.ensure(ctx)
@@ -184,8 +206,10 @@ object EngineController {
                         "Grant superuser permission to DockerDroid AI and retry. On APatch, enable the app in the APatch Superuser package list (APatch does not show a prompt)."
                 }
                 val tail = lastLog.takeLast(900)
-                status.value = EngineStatus.Error(
-                    if (tail.isNotBlank() && !message.contains(tail)) "$message\n\nLast engine output:\n$tail" else message
+                setStatus(
+                    EngineStatus.Error(
+                        if (tail.isNotBlank() && !message.contains(tail)) "$message\n\nLast engine output:\n$tail" else message
+                    )
                 )
             }
         }
@@ -193,7 +217,7 @@ object EngineController {
 
     fun stopBlocking() {
         synchronized(lifecycleLock) {
-            status.value = EngineStatus.Stopping
+            setStatus(EngineStatus.Stopping)
             val ctx = requireContext()
             val hsFile = File(ctx.filesDir, "engine-data/$HANDSHAKE_NAME")
             val pidFile = File(ctx.filesDir, "engine-data/$PID_NAME")
@@ -233,7 +257,7 @@ object EngineController {
             killProcessLocked()
             hsFile.delete()
             pidFile.delete()
-            status.value = EngineStatus.Stopped
+            setStatus(EngineStatus.Stopped)
         }
     }
 
@@ -241,7 +265,7 @@ object EngineController {
     fun stopFast() {
         val current = status.value
         if (process == null && current !is EngineStatus.Running && current !is EngineStatus.Starting) {
-            status.value = EngineStatus.Stopped
+            setStatus(EngineStatus.Stopped)
             return
         }
         Thread({ runCatching { stopBlocking() } }, "engine-stop-fast").start()

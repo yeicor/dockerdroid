@@ -11,6 +11,7 @@ data class RuntimePaths(
     val dataDir: File,
     val runtimeDir: File,
     val assetsDir: File,
+    val engineDir: File,
     val rootdBinary: File,
 )
 
@@ -18,8 +19,9 @@ data class RuntimePaths(
  * Extracts the bundled rootd helper and gzip-compressed real Docker binaries
  * (source-patched Moby dockerd, containerd, shim, runc, Docker CLI/plugins,
  * docker-proxy and docker-init) into the app-private files directory. rootd is
- * launched through root su (Magisk, KernelSU or APatch) and stages the compressed assets into
- * /data/local/tmp/dockerdroid.
+ * launched through root su (Magisk, KernelSU or APatch) and stages the Docker
+ * binaries, images, containers and volumes inside
+ * filesDir/docker-engine, so uninstall or clear-storage removes everything.
  *
  * The app targets API 28 (untrusted_app_27 SELinux domain / W^X exemption)
  * so the extracted helper can be executed from the app files directory.
@@ -47,6 +49,7 @@ object RuntimeInstaller {
         val dataDir = File(filesDir, "engine-data")
         val runtimeDir = File(filesDir, "docker-runtime")
         val assetsDir = File(runtimeDir, "assets")
+        val engineDir = File(filesDir, "docker-engine")
         val rootdBinary = File(binDir, "rootd")
 
         for (dir in listOf(binDir, dataDir, runtimeDir, assetsDir)) {
@@ -71,7 +74,7 @@ object RuntimeInstaller {
             runCatching { stampFile.readText().trim() == stamp }.getOrDefault(false) &&
             required.all { it.exists() && it.length() > 0 }
         if (upToDate) {
-            return RuntimePaths(filesDir, dataDir, runtimeDir, assetsDir, rootdBinary)
+            return RuntimePaths(filesDir, dataDir, runtimeDir, assetsDir, engineDir, rootdBinary)
         }
 
         // Remove leftovers from the superseded userspace engine build.
@@ -95,7 +98,7 @@ object RuntimeInstaller {
         }
         stampFile.writeText(stamp)
         chmod(stampFile, MODE_FILE)
-        return RuntimePaths(filesDir, dataDir, runtimeDir, assetsDir, rootdBinary)
+        return RuntimePaths(filesDir, dataDir, runtimeDir, assetsDir, engineDir, rootdBinary)
     }
 
     private fun copyOptional(ctx: Context, asset: String, dest: File) {

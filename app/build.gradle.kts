@@ -17,8 +17,8 @@ android {
         // app is sideloaded and requires root via su (Magisk, KernelSU or
         // APatch) for the Docker daemon.
         targetSdk = 28
-        versionCode = 4
-        versionName = "2.1.0"
+        versionCode = 5
+        versionName = "2.2.0"
     }
 
     compileOptions {

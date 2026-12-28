@@ -63,6 +63,21 @@ data class DiagnosticCheck(
     val fix: String,
 )
 
+data class DockerFileRoot(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val documentId: String,
+)
+
+data class DockerFileEntry(
+    val name: String,
+    val path: String,
+    val isDir: Boolean,
+    val size: Long,
+    val mtime: Long,
+)
+
 data class SecureSessionStatus(
     val configured: Boolean,
     val enabled: Boolean,
@@ -71,6 +86,7 @@ data class SecureSessionStatus(
     val ref: String,
     val container: String,
     val ghUser: String,
+    val proxyId: String,
     val proxyPort: Int,
     val hasGithubToken: Boolean,
     val hasVaultKey: Boolean,
@@ -187,6 +203,21 @@ private fun parseSession(o: JSONObject): SessionInfo = SessionInfo(
     exitCode = o.optInt("exitCode", 0),
 )
 
+private fun parseFileRoot(o: JSONObject): DockerFileRoot = DockerFileRoot(
+    id = o.str("id"),
+    title = o.str("title"),
+    summary = o.str("summary"),
+    documentId = o.str("documentId"),
+)
+
+private fun parseFileEntry(o: JSONObject): DockerFileEntry = DockerFileEntry(
+    name = o.str("name"),
+    path = o.str("path"),
+    isDir = o.boolVal("isDir"),
+    size = o.longVal("size"),
+    mtime = o.longVal("mtime"),
+)
+
 private fun parseSecureSessionStatus(text: String): SecureSessionStatus {
     val o = JSONObject(text)
     return SecureSessionStatus(
@@ -197,6 +228,7 @@ private fun parseSecureSessionStatus(text: String): SecureSessionStatus {
         ref = o.str("ref"),
         container = o.str("container"),
         ghUser = o.str("ghUser"),
+        proxyId = o.str("proxyId"),
         proxyPort = o.optInt("proxyPort", 18080),
         hasGithubToken = o.boolVal("hasGithubToken"),
         hasVaultKey = o.boolVal("hasVaultKey"),
@@ -446,6 +478,152 @@ class EngineApi(val handshake: Handshake) {
 
     fun restartSecureSession(): SecureSessionStatus =
         parseSecureSessionStatus(request("POST", "/v1/secure-session/restart", JSONObject(), timeoutMs = 15_000))
+
+    fun fileRoots(): List<DockerFileRoot> {
+        val arr = JSONObject(request("GET", "/v1/files/roots")).arrayVal("roots")
+        val out = ArrayList<DockerFileRoot>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(parseFileRoot(it)) }
+        return out
+    }
+
+    fun listFiles(filePath: String): List<DockerFileEntry> {
+        val arr = JSONObject(
+            request("GET", "/v1/files/list?path=${seg(filePath)}", timeoutMs = 30_000)
+        ).arrayVal("entries")
+        val out = ArrayList<DockerFileEntry>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(parseFileEntry(it)) }
+        return out
+    }
+
+    fun statFile(filePath: String): DockerFileEntry {
+        val o = JSONObject(request("GET", "/v1/files/stat?path=${seg(filePath)}"))
+        return parseFileEntry(o.getJSONObject("document"))
+    }
+
+    fun makeDirectory(filePath: String): DockerFileEntry {
+        val o = JSONObject(request("POST", "/v1/files/mkdir?path=${seg(filePath)}", JSONObject()))
+        return parseFileEntry(o.getJSONObject("document"))
+    }
+
+    fun deleteFile(filePath: String) {
+        request("DELETE", "/v1/files/content?path=${seg(filePath)}")
+    }
+
+    fun renameFile(fromPath: String, toPath: String): DockerFileEntry {
+        val body = JSONObject().put("from", fromPath).put("to", toPath)
+        val o = JSONObject(request("POST", "/v1/files/rename", body, timeoutMs = 60_000))
+        return parseFileEntry(o.getJSONObject("document"))
+    }
+
+    private fun openFileContent(method: String, filePath: String, timeoutMs: Int): HttpURLConnection {
+        val conn = URL(
+            "http://${handshake.listenAddr}/v1/files/content?path=${seg(filePath)}"
+        ).openConnection() as HttpURLConnection
+        conn.requestMethod = method
+        conn.connectTimeout = 15_000
+        conn.readTimeout = timeoutMs
+        conn.setRequestProperty("Authorization", "Bearer ${handshake.token}")
+        conn.setRequestProperty("Accept", "application/json, application/octet-stream")
+        conn.instanceFollowRedirects = false
+        return conn
+    }
+
+    private fun fileContentError(conn: HttpURLConnection, code: Int): EngineApiException {
+        val text = try {
+            conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        val msg = try {
+            JSONObject(text).optString("error", "")
+        } catch (_: Exception) {
+            ""
+        }
+        return EngineApiException(msg.ifBlank { text.ifBlank { "HTTP $code" } }, code)
+    }
+
+    fun downloadFile(filePath: String, dest: java.io.File) {
+        val conn = openFileContent("GET", filePath, 600_000)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw fileContentError(conn, code)
+            conn.inputStream.use { input ->
+                dest.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+            }
+        } catch (e: EngineApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw e
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Reads up to [size] bytes starting at [offset] using an HTTP Range request. */
+    fun readFileRange(filePath: String, offset: Long, size: Int, buffer: ByteArray): Int {
+        if (size <= 0 || offset < 0) return 0
+        val end = offset + size - 1
+        val conn = openFileContent("GET", filePath, 120_000)
+        conn.setRequestProperty("Range", "bytes=$offset-$end")
+        try {
+            val code = conn.responseCode
+            if (code == 416) return 0
+            if (code !in 200..299) throw fileContentError(conn, code)
+            conn.inputStream.use { input ->
+                if (code == 200 && offset > 0) {
+                    var remaining = offset
+                    val skipBuf = ByteArray(8 * 1024)
+                    while (remaining > 0) {
+                        val n = input.read(skipBuf, 0, minOf(skipBuf.size.toLong(), remaining).toInt())
+                        if (n < 0) return 0
+                        remaining -= n
+                    }
+                }
+                var total = 0
+                while (total < size) {
+                    val n = input.read(buffer, total, size - total)
+                    if (n < 0) break
+                    total += n
+                }
+                return total
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun putFileContent(filePath: String, source: java.io.File?): DockerFileEntry {
+        val conn = openFileContent("PUT", filePath, 600_000)
+        try {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/octet-stream")
+            val length = source?.length() ?: 0L
+            conn.setFixedLengthStreamingMode(length)
+            if (source != null) {
+                source.inputStream().use { input ->
+                    conn.outputStream.use { out -> input.copyTo(out, 64 * 1024) }
+                }
+            } else {
+                conn.outputStream.use { }
+            }
+            val text = finish(conn)
+            return parseFileEntry(JSONObject(text).getJSONObject("document"))
+        } catch (e: EngineApiException) {
+            throw e
+        } catch (e: IOException) {
+            try {
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+            throw e
+        }
+    }
+
+    fun uploadFile(filePath: String, source: java.io.File): DockerFileEntry =
+        putFileContent(filePath, source)
+
+    fun createEmptyFile(filePath: String): DockerFileEntry =
+        putFileContent(filePath, null)
 
     fun shutdown() {
         request("POST", "/v1/shutdown", null, timeoutMs = 5_000)

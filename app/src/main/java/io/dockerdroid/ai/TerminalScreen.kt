@@ -1,25 +1,34 @@
 package io.dockerdroid.ai
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,68 +38,182 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+private data class SpecialKey(val id: String, val label: String)
+
+private val specialKeys = listOf(
+    SpecialKey("esc", "ESC"),
+    SpecialKey("tab", "TAB"),
+    SpecialKey("up", "↑"),
+    SpecialKey("down", "↓"),
+    SpecialKey("left", "←"),
+    SpecialKey("right", "→"),
+    SpecialKey("home", "HOME"),
+    SpecialKey("end", "END"),
+    SpecialKey("pageup", "PGUP"),
+    SpecialKey("pagedown", "PGDN"),
+    SpecialKey("delete", "DEL"),
+)
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun TerminalScreen() {
+    val context = LocalContext.current
     val request by TerminalController.request.collectAsState()
     val connectionStatus by TerminalController.connectionStatus.collectAsState()
+    val fullscreen by TerminalController.fullscreen.collectAsState()
+
     var pageReady by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var hasSelection by remember { mutableStateOf(false) }
+    var modCtrl by remember { mutableStateOf(false) }
+    var modAlt by remember { mutableStateOf(false) }
+    var modShift by remember { mutableStateOf(false) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
-    val extraKeys = listOf(
-        "ESC" to "\u001b",
-        "TAB" to "\t",
-        "CTRL-C" to "\u0003",
-        "CTRL-D" to "\u0004",
-        "CTRL-L" to "\u000c",
-        "CTRL-R" to "\u0012",
-        "↑" to "\u001b[A",
-        "↓" to "\u001b[B",
-        "←" to "\u001b[D",
-        "→" to "\u001b[C",
-        "ENTER" to "\r",
-        "CTRL-Z" to "\u001a",
-    )
+    fun copyClipboardText(text: String) {
+        try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("DockerDroid terminal", text))
+            Toast.makeText(context, "Copied ${text.length} character(s)", Toast.LENGTH_SHORT).show()
+        } catch (_: Throwable) {
+            Toast.makeText(context, "Could not access clipboard", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun pasteFromClipboard() {
+        val text = try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cm.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0).coerceToText(context)?.toString() ?: ""
+            } else {
+                ""
+            }
+        } catch (_: Throwable) {
+            ""
+        }
+        if (text.isEmpty()) {
+            Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+        } else {
+            webViewRef?.evaluateJavascript(
+                "window.pasteTerminalText(${JSONObject.quote(text)})",
+                null,
+            )
+        }
+    }
+
+    fun syncModifiers(ctrl: Boolean, alt: Boolean, shift: Boolean) {
+        webViewRef?.evaluateJavascript(
+            "window.setTerminalModifiers($ctrl,$alt,$shift)",
+            null,
+        )
+    }
+
+    fun showTerminalKeyboard(view: WebView?) {
+        if (view == null) return
+        try {
+            if (!view.isFocused) view.requestFocus()
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            view.evaluateJavascript(
+                "(function(){ if (window.focusTerminalInput) window.focusTerminalInput(); })()",
+            ) {
+                try {
+                    imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+                } catch (_: Throwable) {
+                }
+            }
+            imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+            view.postDelayed({
+                try {
+                    if (view.isFocused) {
+                        (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                            ?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+                    }
+                } catch (_: Throwable) {
+                }
+            }, 150)
+        } catch (_: Throwable) {
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = request?.label ?: "Terminal",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = connectionStatus,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        if (!fullscreen) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = request?.label ?: "Terminal",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = connectionStatus,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    CompactAction(
+                        text = "⛶ Fullscreen",
+                        onClick = { TerminalController.setFullscreen(true) },
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CompactAction(
+                        text = "Keyboard",
+                        enabled = request != null,
+                        onClick = { showTerminalKeyboard(webViewRef) },
+                    )
+                    CompactAction(
+                        text = "Copy",
+                        enabled = request != null && hasSelection,
+                        onClick = { webViewRef?.evaluateJavascript("window.copySelection()", null) },
+                    )
+                    CompactAction(
+                        text = "Paste",
+                        enabled = request != null,
+                        onClick = { pasteFromClipboard() },
+                    )
+                    CompactAction(
+                        text = "Select all",
+                        enabled = request != null,
+                        onClick = { webViewRef?.evaluateJavascript("window.selectAllTerminal()", null) },
+                    )
+                    CompactAction(
+                        text = "Clear",
+                        enabled = request != null,
+                        onClick = { webViewRef?.evaluateJavascript("window.clearTerminal()", null) },
+                    )
+                    CompactAction(
+                        text = "Reconnect",
+                        enabled = request != null,
+                        onClick = { webViewRef?.evaluateJavascript("window.reconnectSession()", null) },
+                    )
+                }
             }
-            TextButton(
-                onClick = {
-                    webViewRef?.evaluateJavascript("window.reconnectSession()", null)
-                },
-                enabled = request != null,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            ) { Text("Reconnect", fontSize = 12.sp) }
-            TextButton(
-                onClick = {
-                    webViewRef?.evaluateJavascript("window.clearTerminal()", null)
-                },
-                enabled = request != null,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            ) { Text("Clear", fontSize = 12.sp) }
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -98,6 +221,9 @@ fun TerminalScreen() {
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        val self = this
+                        isFocusable = true
+                        isFocusableInTouchMode = true
                         settings.javaScriptEnabled = true
                         // Ignore system font scale in the terminal: xterm.js measures
                         // glyphs in CSS pixels, so WebView font boosting otherwise
@@ -107,6 +233,9 @@ fun TerminalScreen() {
                         settings.allowFileAccess = true
                         settings.allowContentAccess = false
                         settings.javaScriptCanOpenWindowsAutomatically = false
+                        settings.setSupportZoom(false)
+                        settings.builtInZoomControls = false
+                        settings.displayZoomControls = false
                         @Suppress("DEPRECATION")
                         settings.allowFileAccessFromFileURLs = false
                         @Suppress("DEPRECATION")
@@ -139,8 +268,57 @@ fun TerminalScreen() {
                                 fun reportError(message: String) {
                                     TerminalController.reportError(message)
                                 }
+
+                                @JavascriptInterface
+                                fun reportSelection(has: Boolean) {
+                                    mainHandler.post { hasSelection = has }
+                                }
+
+                                @JavascriptInterface
+                                fun reportModifiers(ctrl: Boolean, alt: Boolean, shift: Boolean) {
+                                    mainHandler.post {
+                                        modCtrl = ctrl
+                                        modAlt = alt
+                                        modShift = shift
+                                    }
+                                }
+
+                                @JavascriptInterface
+                                fun copyToClipboard(text: String) {
+                                    mainHandler.post { copyClipboardText(text) }
+                                }
+
+                                @JavascriptInterface
+                                fun readClipboard(): String {
+                                    var result = ""
+                                    val latch = CountDownLatch(1)
+                                    mainHandler.post {
+                                        try {
+                                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            val clip = cm.primaryClip
+                                            if (clip != null && clip.itemCount > 0) {
+                                                val item = clip.getItemAt(0)
+                                                result = (item.coerceToText(ctx) ?: item.text)?.toString() ?: ""
+                                            }
+                                        } catch (_: Throwable) {
+                                        }
+                                        latch.countDown()
+                                    }
+                                    try {
+                                        latch.await(500, TimeUnit.MILLISECONDS)
+                                    } catch (_: InterruptedException) {
+                                    }
+                                    return result
+                                }
+
+                                @JavascriptInterface
+                                fun showMessage(message: String) {
+                                    mainHandler.post {
+                                        Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                             },
-                            "AndroidTerminal"
+                            "AndroidTerminal",
                         )
                         loadUrl("file:///android_asset/terminal.html")
                         webViewRef = this
@@ -156,9 +334,28 @@ fun TerminalScreen() {
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "No terminal session yet.\nOpen the Agent tab and tap “OpenCode TUI”, or start a shell from a running container.",
+                        text = "No session.\nOpen one from OpenCode or Containers.",
                         color = DimText,
                         fontSize = 13.sp,
+                    )
+                }
+            }
+            if (fullscreen) {
+                Surface(
+                    onClick = { TerminalController.setFullscreen(false) },
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp),
+                ) {
+                    Text(
+                        text = "Exit fullscreen",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -168,21 +365,42 @@ fun TerminalScreen() {
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            extraKeys.forEach { (label, sequence) ->
-                OutlinedButton(
-                    onClick = {
-                        webViewRef?.evaluateJavascript(
-                            "window.terminalInput(${JSONObject.quote(sequence)})",
-                            null,
-                        )
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(34.dp),
-                ) {
-                    Text(label, fontSize = 11.sp)
+            TerminalChip("Ctrl", active = modCtrl) {
+                val next = !modCtrl
+                modCtrl = next
+                syncModifiers(next, modAlt, modShift)
+            }
+            TerminalChip("Alt", active = modAlt) {
+                val next = !modAlt
+                modAlt = next
+                syncModifiers(modCtrl, next, modShift)
+            }
+            TerminalChip("Shift", active = modShift) {
+                val next = !modShift
+                modShift = next
+                syncModifiers(modCtrl, modAlt, next)
+            }
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 2.dp)
+                    .size(width = 1.dp, height = 22.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    content = {},
+                )
+            }
+            specialKeys.forEach { key ->
+                TerminalChip(key.label, active = false, mono = true) {
+                    webViewRef?.evaluateJavascript(
+                        "window.terminalSpecialKey(${JSONObject.quote(key.id)})",
+                        null,
+                    )
                 }
             }
         }
@@ -201,6 +419,42 @@ fun TerminalScreen() {
     LaunchedEffect(request) {
         if (request == null) {
             webViewRef?.evaluateJavascript("window.closeSession()", null)
+        }
+    }
+}
+
+@Composable
+private fun TerminalChip(
+    label: String,
+    active: Boolean,
+    mono: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = MaterialTheme.shapes.small
+    val bg = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    Surface(
+        shape = shape,
+        color = bg,
+        border = BorderStroke(
+            1.dp,
+            if (active) ComposeColor.Transparent
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
+        ),
+        modifier = Modifier
+            .height(34.dp)
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = if (mono) 9.dp else 11.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = fg,
+            )
         }
     }
 }

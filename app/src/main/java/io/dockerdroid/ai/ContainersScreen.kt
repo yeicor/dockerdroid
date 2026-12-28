@@ -1,5 +1,6 @@
 package io.dockerdroid.ai
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,8 +32,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -46,6 +49,7 @@ import org.json.JSONObject
 
 @Composable
 fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
+    val context = LocalContext.current
     val running = status as? EngineStatus.Running
     val api = running?.let { EngineApi(it.handshake) }
     val scope = rememberCoroutineScope()
@@ -56,7 +60,9 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     var busyId by remember { mutableStateOf<String?>(null) }
     var logsFor by remember { mutableStateOf<ContainerInfo?>(null) }
     var logsText by remember { mutableStateOf("") }
+    var logsError by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
+    var pendingRemove by remember { mutableStateOf<ContainerInfo?>(null) }
 
     LaunchedEffect(status, refreshTick) {
         if (api == null) {
@@ -114,85 +120,102 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = if (api == null) "Engine stopped" else "${containers.size} container(s)",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = { showCreate = true }, enabled = api != null) {
-                Text("New container")
+        ScreenHeader("Containers") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (api != null) {
+                    Text(
+                        "${containers.size}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Button(onClick = { showCreate = true }, enabled = api != null) {
+                    Text("New")
+                }
             }
         }
-        error?.let { Text(it, color = ErrRed, fontSize = 12.sp) }
+        error?.let { Text(it, color = ErrRed, fontSize = 11.sp) }
         if (api == null) {
             Text(
-                "Start the engine from the Dashboard to create or manage containers.",
+                "Engine is stopped.",
                 color = DimText,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(top = 12.dp),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 6.dp),
             )
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 if (containers.isEmpty()) {
                     item {
                         Text(
-                            "No containers yet. Use New container, or provision the OpenCode agent.",
+                            "No containers yet.",
                             color = DimText,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                         )
                     }
                 }
                 items(containers, key = { it.id }) { c ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.medium,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Text(
                                     text = c.name,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text(
-                                    text = c.state + if (c.state == "exited") " (${c.exitCode})" else "",
+                                SmallTag(
+                                    text = c.state + if (c.state == "exited") " ${c.exitCode}" else "",
                                     color = stateColor(c.state),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
                                 )
                             }
                             Text(
-                                text = "Image: ${c.image}",
-                                fontSize = 12.sp,
+                                text = c.image,
+                                fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             if (c.command.isNotBlank()) {
                                 Text(
-                                    text = "Command: ${c.command}",
-                                    fontSize = 11.sp,
+                                    text = c.command,
+                                    fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Text(
-                                text = "ID ${c.shortId}" + if (c.agent.isNotBlank()) " · agent ${c.agent}" else "",
-                                fontSize = 11.sp,
+                                text = "ID ${c.shortId}" + if (c.agent.isNotBlank()) " · ${c.agent}" else "",
+                                fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 if (!c.isRunning) {
-                                    TextButton(
+                                    CompactAction(
+                                        text = "Start",
+                                        enabled = busyId == null,
                                         onClick = {
                                             scope.launch {
                                                 busyId = c.id
@@ -209,11 +232,12 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                                 }
                                             }
                                         },
-                                        enabled = busyId == null,
-                                    ) { Text("Start", fontSize = 12.sp) }
+                                    )
                                 }
                                 if (c.isRunning) {
-                                    TextButton(
+                                    CompactAction(
+                                        text = "Stop",
+                                        enabled = busyId == null,
                                         onClick = {
                                             scope.launch {
                                                 busyId = c.id
@@ -230,10 +254,11 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                                 }
                                             }
                                         },
-                                        enabled = busyId == null,
-                                    ) { Text("Stop", fontSize = 12.sp) }
+                                    )
                                 }
-                                TextButton(
+                                CompactAction(
+                                    text = "Restart",
+                                    enabled = busyId == null,
                                     onClick = {
                                         scope.launch {
                                             busyId = c.id
@@ -250,10 +275,10 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                             }
                                         }
                                     },
+                                )
+                                CompactAction(
+                                    text = "Logs",
                                     enabled = busyId == null,
-                                ) { Text("Restart", fontSize = 12.sp) }
-
-                                TextButton(
                                     onClick = {
                                         scope.launch {
                                             busyId = c.id
@@ -262,6 +287,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                                 val text = withContext(Dispatchers.IO) { api.logs(c.id, 300) }
                                                 logsFor = c
                                                 logsText = text
+                                                logsError = null
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (e: Exception) {
@@ -271,37 +297,20 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                             }
                                         }
                                     },
-                                    enabled = busyId == null,
-                                ) { Text("Logs", fontSize = 12.sp) }
-
+                                )
                                 if (c.isRunning) {
-                                    TextButton(
-                                        onClick = { openShell(c) },
+                                    CompactAction(
+                                        text = "Shell",
                                         enabled = busyId == null,
-                                    ) { Text("Shell", fontSize = 12.sp) }
+                                        onClick = { openShell(c) },
+                                    )
                                 }
-
-                                TextButton(
-                                    onClick = {
-                                        scope.launch {
-                                            busyId = c.id
-                                            error = null
-                                            try {
-                                                withContext(Dispatchers.IO) {
-                                                    api.removeContainer(c.id, force = true, volumes = false)
-                                                }
-                                                refresh()
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (e: Exception) {
-                                                error = e.message ?: e.toString()
-                                            } finally {
-                                                busyId = null
-                                            }
-                                        }
-                                    },
+                                CompactAction(
+                                    text = "Remove",
+                                    color = ErrRed,
                                     enabled = busyId == null,
-                                ) { Text("Remove", fontSize = 12.sp, color = ErrRed) }
+                                    onClick = { pendingRemove = c },
+                                )
                             }
                         }
                     }
@@ -324,24 +333,97 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     logsFor?.let { target ->
         AlertDialog(
             onDismissRequest = { logsFor = null },
-            title = { Text("Logs · ${target.name}") },
+            title = { Text("Logs · ${target.name}", style = MaterialTheme.typography.titleMedium) },
             text = {
-                SelectionContainer {
-                    Column(
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
                         modifier = Modifier
-                            .heightIn(max = 420.dp)
-                            .verticalScroll(rememberScrollState()),
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = logsText.ifBlank { "(no logs yet)" },
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
+                        CompactAction(
+                            text = "Copy",
+                            onClick = { copyTextToClipboard(context, "Docker logs", logsText) },
                         )
+                        CompactAction(
+                            text = "Share",
+                            onClick = { shareText(context, "Logs · ${target.name}", logsText) },
+                        )
+                        CompactAction(
+                            text = "Refresh",
+                            enabled = busyId == null,
+                            onClick = {
+                                if (api == null) {
+                                    logsError = "Engine is stopped"
+                                } else {
+                                    scope.launch {
+                                        busyId = target.id
+                                        logsError = null
+                                        try {
+                                            logsText = withContext(Dispatchers.IO) { api.logs(target.id, 300) }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            logsError = e.message ?: e.toString()
+                                        } finally {
+                                            busyId = null
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    logsError?.let { Text(it, color = ErrRed, fontSize = 11.sp) }
+                    SelectionContainer {
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(
+                                text = logsText.ifBlank { "(no logs yet)" },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { logsFor = null }) { Text("Close") }
+            },
+        )
+    }
+
+    pendingRemove?.let { target ->
+        ConfirmActionDialog(
+            title = "Remove container?",
+            message = "Force-removes '${target.name}'. Volumes are kept.",
+            confirmLabel = "Remove",
+            onDismiss = { pendingRemove = null },
+            onConfirm = {
+                pendingRemove = null
+                if (api == null) {
+                    error = "Engine is stopped"
+                } else {
+                    scope.launch {
+                        busyId = target.id
+                        error = null
+                        try {
+                            withContext(Dispatchers.IO) {
+                                api.removeContainer(target.id, force = true, volumes = false)
+                            }
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busyId = null
+                        }
+                    }
+                }
             },
         )
     }
@@ -367,7 +449,7 @@ private fun CreateContainerDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("New container") },
+        title = { Text("New container", style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(
                 modifier = Modifier
@@ -378,7 +460,7 @@ private fun CreateContainerDialog(
                 OutlinedTextField(
                     value = image,
                     onValueChange = { image = it },
-                    label = { Text("Image (native linux/arm64)") },
+                    label = { Text("Image") },
                     placeholder = { Text("alpine:latest") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -393,20 +475,20 @@ private fun CreateContainerDialog(
                 OutlinedTextField(
                     value = command,
                     onValueChange = { command = it },
-                    label = { Text("Command (runs via /bin/sh -c, optional)") },
+                    label = { Text("Command (optional)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = binds,
                     onValueChange = { binds = it },
-                    label = { Text("Binds (one per line: host:guest[:ro])") },
+                    label = { Text("Binds (host:guest[:ro])") },
                     placeholder = { Text("/path/on/device:/data\nmyvol:/workspace") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = env,
                     onValueChange = { env = it },
-                    label = { Text("Env (KEY=VALUE per line)") },
+                    label = { Text("Environment (KEY=VALUE)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -418,18 +500,13 @@ private fun CreateContainerDialog(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = tty, onCheckedChange = { tty = it })
-                    Text("Allocate TTY", fontSize = 13.sp)
+                    Text("Allocate TTY", fontSize = 12.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = startNow, onCheckedChange = { startNow = it })
-                    Text("Start after create", fontSize = 13.sp)
+                    Text("Start after create", fontSize = 12.sp)
                 }
-                error?.let { Text(it, color = ErrRed, fontSize = 12.sp) }
-                Text(
-                    "pullIfMissing is enabled: if the image is absent dockerd pulls the native arm64 manifest from the registry. Non-arm64 images are rejected.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                error?.let { Text(it, color = ErrRed, fontSize = 11.sp) }
             }
         },
         confirmButton = {

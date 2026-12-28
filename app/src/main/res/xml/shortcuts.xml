@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:exported="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutId="start_engine"
+        android:shortcutLongLabel="@string/shortcut_start_engine_long"
+        android:shortcutShortLabel="@string/shortcut_start_engine">
+        <intent
+            android:action="io.dockerdroid.ai.action.SHORTCUT_START_ENGINE"
+            android:targetClass="io.dockerdroid.ai.MainActivity"
+            android:targetPackage="io.dockerdroid.ai" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:exported="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutId="opencode"
+        android:shortcutLongLabel="@string/shortcut_opencode_long"
+        android:shortcutShortLabel="@string/shortcut_opencode">
+        <intent
+            android:action="io.dockerdroid.ai.action.SHORTCUT_OPENCODE"
+            android:targetClass="io.dockerdroid.ai.MainActivity"
+            android:targetPackage="io.dockerdroid.ai" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:exported="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutId="containers"
+        android:shortcutLongLabel="@string/shortcut_containers_long"
+        android:shortcutShortLabel="@string/shortcut_containers">
+        <intent
+            android:action="io.dockerdroid.ai.action.SHORTCUT_CONTAINERS"
+            android:targetClass="io.dockerdroid.ai.MainActivity"
+            android:targetPackage="io.dockerdroid.ai" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:exported="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutId="browse_files"
+        android:shortcutLongLabel="@string/shortcut_browse_files_long"
+        android:shortcutShortLabel="@string/shortcut_browse_files">
+        <intent
+            android:action="io.dockerdroid.ai.action.SHORTCUT_BROWSE_FILES"
+            android:targetClass="io.dockerdroid.ai.MainActivity"
+            android:targetPackage="io.dockerdroid.ai" />
+    </shortcut>
+</shortcuts>

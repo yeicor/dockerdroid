@@ -1,5 +1,6 @@
 package io.dockerdroid.ai
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,11 +11,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -38,32 +40,16 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
-private fun parseEnvLines(text: String): List<String> {
-    val out = ArrayList<String>()
-    text.lines().forEachIndexed { index, raw ->
-        val line = raw.trim()
-        if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
-        val eq = line.indexOf('=')
-        if (eq <= 0) {
-            throw IllegalArgumentException("Invalid env line ${index + 1} (expected KEY=VALUE): $line")
-        }
-        out.add(line)
-    }
-    return out
-}
-
 private fun buildOpenCodeRequest(
     image: String,
     name: String,
     workspace: String,
-    envText: String,
 ): JSONObject {
-    val env = mutableListOf(
+    val env = listOf(
         "HOME=/root",
         "TERM=xterm-256color",
         "COLORTERM=truecolor",
     )
-    env.addAll(parseEnvLines(envText))
     return JSONObject()
         .put("image", image)
         .put("name", name)
@@ -88,12 +74,13 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     var image by remember { mutableStateOf(AppPrefs.openCodeImage(context)) }
     var name by remember { mutableStateOf(AppPrefs.openCodeName(context)) }
     var workspace by remember { mutableStateOf(AppPrefs.openCodeWorkspace(context)) }
-    var envText by remember { mutableStateOf(AppPrefs.openCodeEnv(context)) }
 
     var containers by remember { mutableStateOf<List<ContainerInfo>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    var confirmReprovision by remember { mutableStateOf(false) }
 
     LaunchedEffect(status) {
         if (running == null) {
@@ -113,12 +100,17 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     }
 
     val container = containers.firstOrNull { it.name == name.trim() }
+    val headerTag = when {
+        running == null -> "Stopped" to DimText
+        container == null -> "Not created" to DimText
+        container.isRunning -> "Running" to OkGreen
+        else -> container.state.replaceFirstChar { it.uppercase() } to stateColor(container.state)
+    }
 
     fun persist() {
         AppPrefs.setOpenCodeImage(context, image)
         AppPrefs.setOpenCodeName(context, name)
         AppPrefs.setOpenCodeWorkspace(context, workspace)
-        AppPrefs.setOpenCodeEnv(context, envText)
     }
 
     fun launchTask(block: suspend (EngineApi) -> Unit) {
@@ -152,8 +144,8 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             if (ws.isEmpty() || !ws.startsWith("/")) {
                 throw IllegalArgumentException("Workspace must be an absolute host path")
             }
-            val req = buildOpenCodeRequest(img, cname, ws, envText)
-            message = "Pulling $img if needed and creating container '$cname'… (first pull can take minutes)"
+            val req = buildOpenCodeRequest(img, cname, ws)
+            message = "Pulling $img if needed and creating container '$cname'…"
             withContext(Dispatchers.IO) {
                 val dir = File(ws)
                 if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create workspace directory $ws")
@@ -166,66 +158,91 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 val created = api.createContainer(req)
                 api.startContainer(created.id)
             }
-            message = "Container '$cname' is running. Tap “OpenCode TUI” to attach."
+            message = "Container '$cname' is running."
         }
+    }
+
+    suspend fun openExecInContainer(
+        api: EngineApi,
+        cmd: List<String>,
+        label: String,
+        openedMessage: String,
+    ) {
+        val cname = name.trim()
+        if (cname.isEmpty()) throw IllegalArgumentException("Container name is required")
+        val session = withContext(Dispatchers.IO) {
+            val c = api.listContainers(true).firstOrNull { it.name == cname }
+                ?: throw IllegalStateException("Container '$cname' not found. Provision it first.")
+            if (!c.isRunning) {
+                throw IllegalStateException("Container '$cname' is ${c.state}. Provision and start it first.")
+            }
+            val stale = api.listSessions().filter { it.containerId == c.id && !it.running }
+            stale.forEach { runCatching { api.killSession(it.id) } }
+            api.exec(
+                containerId = c.id,
+                cmd = cmd,
+                tty = true,
+                openStdin = true,
+                workdir = workspace.trim(),
+            )
+        }
+        TerminalController.open(
+            wsUrl = api.buildSessionWebSocketUrl(session.id),
+            label = label,
+            sessionId = session.id,
+        )
+        message = openedMessage
+        onOpenTerminal()
     }
 
     fun openTui() {
         persist()
         launchTask { api ->
-            val cname = name.trim()
-            if (cname.isEmpty()) throw IllegalArgumentException("Container name is required")
-            val session = withContext(Dispatchers.IO) {
-                val c = api.listContainers(true).firstOrNull { it.name == cname }
-                    ?: throw IllegalStateException("Container '$cname' not found. Provision and start it first.")
-                if (!c.isRunning) {
-                    throw IllegalStateException("Container '$cname' is ${c.state}. Provision and start it first.")
-                }
-                val stale = api.listSessions().filter { it.containerId == c.id && !it.running }
-                stale.forEach { runCatching { api.killSession(it.id) } }
-                api.exec(
-                    containerId = c.id,
-                    cmd = listOf("opencode"),
-                    tty = true,
-                    openStdin = true,
-                    workdir = workspace.trim(),
-                )
-            }
-            TerminalController.open(
-                wsUrl = api.buildSessionWebSocketUrl(session.id),
-                label = "OpenCode TUI",
-                sessionId = session.id,
+            openExecInContainer(api, listOf("opencode"), "OpenCode TUI", "Opened OpenCode TUI")
+        }
+    }
+
+    fun openConnect() {
+        persist()
+        launchTask { api ->
+            openExecInContainer(
+                api,
+                listOf("opencode", "auth", "login"),
+                "OpenCode connect",
+                "Opened OpenCode connect",
             )
-            message = "Opened OpenCode TUI session ${session.id.take(8)}"
-            onOpenTerminal()
         }
     }
 
     fun openShell() {
         persist()
         launchTask { api ->
-            val cname = name.trim()
-            val session = withContext(Dispatchers.IO) {
-                val c = api.listContainers(true).firstOrNull { it.name == cname }
-                    ?: throw IllegalStateException("Container '$cname' not found. Provision and start it first.")
-                if (!c.isRunning) {
-                    throw IllegalStateException("Container '$cname' is ${c.state}. Provision and start it first.")
-                }
-                api.exec(
-                    containerId = c.id,
-                    cmd = listOf("/bin/sh"),
-                    tty = true,
-                    openStdin = true,
-                    workdir = workspace.trim(),
-                )
-            }
-            TerminalController.open(
-                wsUrl = api.buildSessionWebSocketUrl(session.id),
-                label = "shell · $cname",
-                sessionId = session.id,
+            openExecInContainer(
+                api,
+                listOf("/bin/sh"),
+                "shell · ${name.trim()}",
+                "Opened container shell",
             )
-            message = "Opened shell session in '$cname'"
-            onOpenTerminal()
+        }
+    }
+
+    fun stopContainer() {
+        persist()
+        launchTask { api ->
+            val cname = name.trim()
+            withContext(Dispatchers.IO) { api.stopContainer(cname, timeoutSeconds = 8) }
+            message = "Stopped '$cname'"
+        }
+    }
+
+    fun removeContainer() {
+        persist()
+        launchTask { api ->
+            val cname = name.trim()
+            withContext(Dispatchers.IO) {
+                api.removeContainer(cname, force = true, volumes = false)
+            }
+            message = "Removed '$cname' (volume opencode-root kept)"
         }
     }
 
@@ -236,29 +253,96 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SectionCard("Managed OpenCode container") {
-            Text(
-                "Runs ${AppPrefs.DEFAULT_OPENCODE_IMAGE} (native linux/arm64 alternative tags can be configured) as a real long-lived Docker container. " +
-                    "The image's default entrypoint is cleared and replaced by a small sleep loop so the TUI can be attached with Docker exec sessions.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "Inside this container:\n" +
-                    "• /usr/local/bin/docker is the real static ARM64 Docker CLI bind-mounted by rootd.\n" +
-                    "• /var/run/docker.sock is bind-mounted from the host Docker Engine socket (root-only 0600; containers run as root).\n" +
-                    "• DOCKER_HOST=unix:///var/run/docker.sock is set automatically, so `docker ps`, `docker run`, `docker compose up -d` and nested builds work naturally.\n" +
-                    "• The host workspace is mounted at the same absolute path inside the container, so nested bind mounts like -v \"\$PWD:/data\" resolve back to the same host paths. The persistent named volume opencode-root is mounted at /root.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        ScreenHeader("OpenCode") {
+            SmallTag(headerTag.first, headerTag.second)
         }
 
-        SectionCard("Configuration") {
+        SectionCard("Session") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (container?.isRunning == true) {
+                    Button(onClick = { openTui() }, enabled = !busy) {
+                        Text("OpenCode TUI")
+                    }
+                } else {
+                    Button(onClick = { provision() }, enabled = !busy) {
+                        Text("Provision & start")
+                    }
+                }
+                OutlinedButton(onClick = { openConnect() }, enabled = !busy) {
+                    Text("Connect")
+                }
+                OutlinedButton(onClick = { openShell() }, enabled = !busy) {
+                    Text("Shell")
+                }
+            }
+            if (container != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CompactAction(
+                        text = "Re-provision",
+                        enabled = !busy,
+                        onClick = { confirmReprovision = true },
+                    )
+                    if (container.isRunning) {
+                        CompactAction(
+                            text = "Stop",
+                            enabled = !busy,
+                            onClick = { stopContainer() },
+                        )
+                    }
+                    CompactAction(
+                        text = "Remove",
+                        color = ErrRed,
+                        enabled = !busy,
+                        onClick = { confirmRemove = true },
+                    )
+                }
+            } else {
+                Text(
+                    if (running == null) "Start the engine first."
+                    else "Container '${name.trim()}' is not created yet.",
+                    fontSize = 11.sp,
+                    color = DimText,
+                )
+            }
+            if (busy) {
+                LinearProgressSpinnerRow()
+            }
+            message?.let {
+                Text(it, fontSize = 11.sp, color = OkGreen)
+            }
+            error?.let {
+                Text(it, fontSize = 11.sp, color = ErrRed)
+            }
+        }
+
+        SectionCard(
+            title = "Configuration",
+            trailing = {
+                CompactAction(
+                    text = "Save",
+                    enabled = !busy,
+                    onClick = {
+                        persist()
+                        message = "Saved OpenCode settings"
+                        error = null
+                    },
+                )
+            },
+        ) {
             OutlinedTextField(
                 value = image,
                 onValueChange = { image = it },
-                label = { Text("OpenCode image (native arm64)") },
+                label = { Text("Image") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -272,113 +356,84 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             OutlinedTextField(
                 value = workspace,
                 onValueChange = { workspace = it },
-                label = { Text("Host workspace directory (mounted at the same absolute path)") },
+                label = { Text("Workspace path") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
-                value = envText,
-                onValueChange = { envText = it },
-                label = { Text("Environment (KEY=VALUE per line, optional)") },
-                placeholder = { Text("OPENAI_API_KEY=...\nANTHROPIC_API_KEY=...") },
-                minLines = 4,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        persist()
-                        message = "Saved OpenCode settings"
-                        error = null
-                    },
-                    enabled = !busy,
-                ) { Text("Save settings") }
-            }
-            Text(
-                "Provider keys and other environment variables are stored in app-private SharedPreferences (not hardware-backed encryption) and written into the container environment. They are never sent anywhere except the configured container.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
-        SectionCard("Status") {
-            if (container == null) {
-                Text(
-                    if (running == null) "Engine is stopped. Start it from the Dashboard."
-                    else "Container '${name.trim()}' does not exist yet.",
-                    fontSize = 13.sp,
-                    color = DimText,
-                )
-            } else {
+        if (container != null) {
+            CollapsibleCard(
+                title = "Container details",
+                trailing = {
+                    SmallTag(
+                        text = container.state + if (container.state == "exited") " ${container.exitCode}" else "",
+                        color = stateColor(container.state),
+                    )
+                },
+            ) {
                 KV("Name", container.name)
-                KV("State", container.state + if (container.state == "exited") " (code ${container.exitCode})" else "")
                 KV("ID", container.shortId)
                 KV("Image", container.image)
                 if (container.command.isNotBlank()) KV("Command", container.command)
             }
-            if (busy) {
-                LinearProgressSpinnerRow()
-            }
-            message?.let { Text(it, fontSize = 12.sp, color = OkGreen) }
-            error?.let { Text(it, fontSize = 12.sp, color = ErrRed) }
         }
 
-        SectionCard("Actions") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { provision() }, enabled = !busy) {
-                    Text(if (container == null) "Provision & start" else "Re-provision")
-                }
-                Button(onClick = { openTui() }, enabled = !busy) {
-                    Text("OpenCode TUI")
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { openShell() }, enabled = !busy) {
-                    Text("Shell in container")
-                }
-                OutlinedButton(
-                    onClick = {
-                        persist()
-                        launchTask { api ->
-                            val cname = name.trim()
-                            withContext(Dispatchers.IO) { api.stopContainer(cname, timeoutSeconds = 8) }
-                            message = "Stopped '$cname'"
-                        }
-                    },
-                    enabled = !busy,
-                ) { Text("Stop") }
-                OutlinedButton(
-                    onClick = {
-                        persist()
-                        launchTask { api ->
-                            val cname = name.trim()
-                            withContext(Dispatchers.IO) {
-                                api.removeContainer(cname, force = true, volumes = false)
-                            }
-                            message = "Removed '$cname' (volume opencode-root kept)"
-                        }
-                    },
-                    enabled = !busy,
-                ) { Text("Remove") }
-            }
-            TextButton(
-                onClick = {
-                    message = null
-                    error = null
-                },
-                enabled = !busy,
-            ) { Text("Clear message", fontSize = 12.sp) }
+        CollapsibleCard("How it works") {
+            Text(
+                "Long-lived container with a sleep entrypoint; the TUI attaches through Docker exec. " +
+                    "/root is stored in volume opencode-root and the workspace is bind-mounted at the same host path. " +
+                    "Docker CLI and the host Docker socket are available inside the container.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Providers authenticate through Connect (`opencode auth login`) or the TUI. Credentials live under /root " +
+                    "in the persistent volume; remove one with `opencode auth logout` from the shell.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
+    }
+
+    if (confirmReprovision) {
+        ConfirmActionDialog(
+            title = "Re-provision?",
+            message = "Recreates '${container?.name ?: name.trim()}'. Workspace and volume are kept.",
+            confirmLabel = "Re-provision",
+            onDismiss = { confirmReprovision = false },
+            onConfirm = {
+                confirmReprovision = false
+                provision()
+            },
+        )
+    }
+    if (confirmRemove) {
+        ConfirmActionDialog(
+            title = "Remove container?",
+            message = "Removes '${container?.name ?: name.trim()}'. Volume opencode-root is kept.",
+            confirmLabel = "Remove",
+            onDismiss = { confirmRemove = false },
+            onConfirm = {
+                confirmRemove = false
+                removeContainer()
+            },
+        )
     }
 }
 
 @Composable
 private fun LinearProgressSpinnerRow() {
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        androidx.compose.material3.CircularProgressIndicator(
-            modifier = Modifier.padding(end = 8.dp).size(18.dp),
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(
+            modifier = Modifier.padding(end = 8.dp).size(16.dp),
             strokeWidth = 2.dp,
         )
-        Text("Working…", fontSize = 12.sp, color = WarnAmber, fontWeight = FontWeight.Medium)
+        Text(
+            "Working…",
+            style = MaterialTheme.typography.bodySmall,
+            color = WarnAmber,
+            fontWeight = FontWeight.Medium,
+        )
     }
 }

@@ -1,5 +1,9 @@
 package io.dockerdroid.ai
 
+import android.app.NotificationManager
+import android.content.Context
+import android.os.PowerManager
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,8 +19,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,8 +32,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -38,10 +46,33 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private fun notificationsEnabled(context: Context): Boolean =
+    (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+        ?.areNotificationsEnabled() ?: true
+
+private fun isBatteryUnrestricted(context: Context): Boolean =
+    (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+        ?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+
 @Composable
 fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val running = status as? EngineStatus.Running
+
+    var notificationsOn by remember { mutableStateOf(notificationsEnabled(context)) }
+    var batteryOk by remember { mutableStateOf(isBatteryUnrestricted(context)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsOn = notificationsEnabled(context)
+                batteryOk = isBatteryUnrestricted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var workspaceRoot by remember { mutableStateOf(AppPrefs.workspaceRoot(context)) }
     var dns by remember { mutableStateOf(AppPrefs.dns(context)) }
@@ -66,13 +97,13 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
     var secureVaultKey by remember { mutableStateOf("") }
 
     LaunchedEffect(status) {
-        val running = status as? EngineStatus.Running
-        if (running == null) {
+        val active = status as? EngineStatus.Running
+        if (active == null) {
             secureStatus = null
             secureFieldsLoaded = false
             return@LaunchedEffect
         }
-        val api = EngineApi(running.handshake)
+        val api = EngineApi(active.handshake)
         while (isActive) {
             try {
                 val st = withContext(Dispatchers.IO) { api.secureSessionStatus() }
@@ -94,6 +125,14 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
     }
 
+    val secureTag = when {
+        secureEnabled && secureStatus?.state == "active" -> "active" to OkGreen
+        secureEnabled && running == null -> "stopped" to DimText
+        secureEnabled -> (secureStatus?.state?.ifBlank { "starting" } ?: "starting") to WarnAmber
+        secureStatus?.configured == true -> "disabled" to DimText
+        else -> "off" to DimText
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -101,13 +140,18 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SectionCard("Engine service") {
+        ScreenHeader("Settings")
+
+        message?.let { Text(it, color = OkGreen, fontSize = 11.sp) }
+        error?.let { Text(it, color = ErrRed, fontSize = 11.sp) }
+
+        SectionCard("Engine") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Start engine automatically with the app", fontSize = 13.sp)
+                    Text("Auto-start with app", fontSize = 12.sp)
                     Text(
-                        "Runs rootd, real dockerd and containerd as root (via su: Magisk, KernelSU or APatch) in a foreground service with a persistent notification.",
-                        fontSize = 11.sp,
+                        "Keep rootd and dockerd running.",
+                        fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -120,20 +164,26 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { EngineService.start(context) }) { Text("Start engine") }
-                OutlinedButton(onClick = { EngineService.stop(context) }) { Text("Stop engine") }
+                Button(onClick = { EngineService.start(context) }) { Text("Start") }
+                OutlinedButton(onClick = { EngineController.requestStopConfirmation() }) { Text("Stop") }
             }
         }
 
-        SectionCard("Storage & workspaces") {
+        SectionCard("Workspace") {
             OutlinedTextField(
                 value = workspaceRoot,
                 onValueChange = { workspaceRoot = it },
-                label = { Text("Default workspace root (host path)") },
+                label = { Text("Workspace root") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Button(
                     enabled = !busy,
                     onClick = {
@@ -154,128 +204,100 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                             }
                         }
                     },
-                ) { Text("Save workspace root") }
-                OutlinedButton(onClick = { activity.requestStoragePermissions() }) {
-                    Text("Request storage permission")
-                }
-            }
-            OutlinedButton(onClick = { activity.openAllFilesAccessSettings() }) {
-                Text("All-files access settings")
+                ) { Text("Save") }
+                CompactAction(
+                    text = "Storage permission",
+                    onClick = { activity.requestStoragePermissions() },
+                )
+                CompactAction(
+                    text = "All-files access",
+                    onClick = { activity.openAllFilesAccessSettings() },
+                )
             }
             Text(
-                "Default workspace: ${AppPrefs.workspaceRoot(context)}\n" +
-                    "The default lives under Android/data/<package>/files so it is accessible over USB/adb without extra permissions. " +
-                    "To create or pick arbitrary /storage/emulated/0 paths, grant storage / all-files access. Workspaces are real host bind mounts; containers run as root in the host user namespace and share the host PID/IPC context, so they are not a hostile-code sandbox.",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "Saved: ${AppPrefs.workspaceRoot(context)}",
+                fontSize = 10.sp,
+                color = DimText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
-        SectionCard("DNS") {
-            OutlinedTextField(
-                value = dns,
-                onValueChange = { dns = it },
-                label = { Text("Nameservers (comma or space separated)") },
-                placeholder = { Text("1.1.1.1, 9.9.9.9") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Button(
-                enabled = !busy,
-                onClick = {
-                    val servers = dns.split(',', ' ', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
-                    if (servers.isEmpty()) {
-                        error = "Enter at least one DNS server"
-                    } else {
-                        AppPrefs.setDns(context, servers.joinToString(","))
-                        val running = status as? EngineStatus.Running
-                        if (running != null) {
-                            scope.launch {
-                                busy = true
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        EngineApi(running.handshake).setDns(servers)
-                                    }
-                                    message = "DNS saved; new or restarted containers use the updated nameservers"
-                                    error = null
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    error = e.message ?: e.toString()
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        } else {
-                            message = "Saved DNS for next engine start"
-                            error = null
-                        }
-                    }
-                },
-            ) { Text("Apply DNS") }
+        SectionCard("System") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(onClick = { activity.openDockerFiles() }) { Text("Browse files") }
+                CompactAction(
+                    text = "Pin widget",
+                    onClick = { activity.pinEngineWidget() },
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CompactAction(
+                    text = "Notifications",
+                    onClick = { activity.openNotificationSettings() },
+                )
+                CompactAction(
+                    text = "Battery",
+                    onClick = { activity.openBatterySettings() },
+                )
+                CompactAction(
+                    text = "App info",
+                    onClick = { activity.openAppInfo() },
+                )
+            }
             Text(
-                "If left empty, rootd reads Android net.dns* properties (or falls back to 1.1.1.1 / 8.8.8.8) and writes /data/resolv.cfg, which the patched dockerd/Go resolver and container /etc/resolv.conf use.",
-                fontSize = 11.sp,
+                "${if (notificationsOn) "Notifications on" else "Notifications off"} · " +
+                    if (batteryOk) "Battery unrestricted" else "Battery optimized",
+                fontSize = 10.sp,
+                color = if (notificationsOn && batteryOk) DimText else WarnAmber,
+            )
+        }
+
+        CollapsibleCard("Native integrations", initiallyExpanded = false) {
+            Text(
+                "Files provider: volumes, running containers and workspace on demand.",
+                fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                "Widget and Quick Settings tile: start; stop asks for confirmation.",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Launcher shortcuts: Start engine, OpenCode, Containers, Browse files.",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Notification: persistent status with Stop confirmation.",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Docker data stays in private app storage (filesDir/docker-engine).",
+                fontSize = 10.sp,
+                color = DimText,
+            )
         }
 
-        SectionCard("Registry authentication") {
-            OutlinedTextField(
-                value = registry,
-                onValueChange = { registry = it },
-                label = { Text("Registry host") },
-                placeholder = { Text("ghcr.io or docker.io") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = username,
-                onValueChange = { username = it },
-                label = { Text("Username") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text("Password / token (leave both blank to remove)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Button(
-                enabled = !busy,
-                onClick = {
-                    val running = status as? EngineStatus.Running
-                    if (running == null) {
-                        error = "Start the engine before changing registry credentials"
-                    } else if (registry.isBlank()) {
-                        error = "Registry host is required"
-                    } else {
-                        scope.launch {
-                            busy = true
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    EngineApi(running.handshake).setAuth(registry.trim(), username, password)
-                                }
-                                password = ""
-                                message = "Saved registry credentials for rootd (root-only storage in /data/local/tmp/dockerdroid/auth.json)"
-                                error = null
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                error = e.message ?: e.toString()
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }
-                },
-            ) { Text("Save credentials") }
-        }
-
-        SectionCard("Dev session") {
-            val running = status as? EngineStatus.Running
+        CollapsibleCard(
+            title = "Dev session",
+            initiallyExpanded = false,
+            trailing = { SmallTag(secureTag.first, secureTag.second) },
+        ) {
             val st = secureStatus
             OutlinedTextField(
                 value = secureRepo,
@@ -293,7 +315,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(
                     value = secureWorkflow,
                     onValueChange = { secureWorkflow = it },
@@ -346,7 +368,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Enabled", fontSize = 13.sp)
+                    Text("Enabled", fontSize = 12.sp)
                 }
                 Switch(
                     checked = secureEnabled,
@@ -354,7 +376,12 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                     enabled = !busy,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Button(
                     enabled = !busy,
                     onClick = {
@@ -510,7 +537,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             if (running == null) {
                 Text(
                     "Start the engine to load status.",
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     color = DimText,
                 )
             }
@@ -519,61 +546,171 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                     "${current.state.ifBlank { "unknown" }}${if (current.enabled) " · enabled" else " · disabled"} · " +
                         "token ${if (current.hasGithubToken) "yes" else "no"} · vault ${if (current.hasVaultKey) "yes" else "no"} · " +
                         "${current.container.ifBlank { "opencode" }}${if (current.containerRunning) " (running)" else ""}" +
-                    fontSize = 12.sp,
+                        (if (current.proxyId.isNotBlank()) " · ${current.proxyId}" else ""),
+                    fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (current.detail.isNotBlank()) {
-                    Text(current.detail, fontSize = 11.sp, color = WarnAmber)
+                    Text(current.detail, fontSize = 10.sp, color = WarnAmber)
                 }
                 Text(
-                    text = current.log.ifBlank { "(no output)" },
+                    text = current.log.ifBlank { "(no client log yet)" },
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
+                    lineHeight = 13.sp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 240.dp)
+                        .heightIn(max = 170.dp)
                         .verticalScroll(rememberScrollState()),
                 )
             }
         }
 
-        SectionCard("Engine log") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Last rootd/dockerd output (tail). Full log: engine-data/engine.log",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+        CollapsibleCard("DNS", initiallyExpanded = false) {
+            OutlinedTextField(
+                value = dns,
+                onValueChange = { dns = it },
+                label = { Text("Nameservers") },
+                placeholder = { Text("1.1.1.1, 9.9.9.9") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        val servers = dns.split(',', ' ', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                        if (servers.isEmpty()) {
+                            error = "Enter at least one DNS server"
+                        } else {
+                            AppPrefs.setDns(context, servers.joinToString(","))
+                            if (running != null) {
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            EngineApi(running.handshake).setDns(servers)
+                                        }
+                                        message = "DNS applied to new containers"
+                                        error = null
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        error = e.message ?: e.toString()
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            } else {
+                                message = "Saved DNS for next engine start"
+                                error = null
+                            }
+                        }
+                    },
+                ) { Text("Apply") }
+                Text("Empty = system DNS", fontSize = 10.sp, color = DimText)
+            }
+        }
+
+        CollapsibleCard("Registry auth", initiallyExpanded = false) {
+            OutlinedTextField(
+                value = registry,
+                onValueChange = { registry = it },
+                label = { Text("Registry host") },
+                placeholder = { Text("ghcr.io or docker.io") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = username,
+                onValueChange = { username = it },
+                label = { Text("Username") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("Password / token") },
+                placeholder = { Text("Leave username and password blank to remove") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                enabled = !busy,
+                onClick = {
+                    if (running == null) {
+                        error = "Start the engine before changing registry credentials"
+                    } else if (registry.isBlank()) {
+                        error = "Registry host is required"
+                    } else {
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    EngineApi(running.handshake).setAuth(registry.trim(), username, password)
+                                }
+                                password = ""
+                                message = "Saved registry credentials"
+                                error = null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = e.message ?: e.toString()
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                },
+            ) { Text("Save credentials") }
+        }
+
+        CollapsibleCard("Engine log", initiallyExpanded = false) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CompactAction(
+                    text = "Reload",
+                    onClick = { logText = EngineController.lastLog },
                 )
-                TextButton(onClick = { logText = EngineController.lastLog }) { Text("Reload") }
+                CompactAction(
+                    text = "Copy",
+                    onClick = { copyTextToClipboard(context, "DockerDroid engine log", logText) },
+                )
+                CompactAction(
+                    text = "Share",
+                    onClick = { shareText(context, "DockerDroid engine log", logText) },
+                )
             }
             Text(
                 text = logText.ifBlank { "(no engine output captured yet)" },
                 fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
+                fontSize = 9.5.sp,
+                lineHeight = 13.sp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 220.dp)
+                    .heightIn(max = 180.dp)
                     .verticalScroll(rememberScrollState()),
             )
         }
 
-        message?.let { Text(it, color = OkGreen, fontSize = 12.sp) }
-        error?.let { Text(it, color = ErrRed, fontSize = 12.sp) }
-
-        SectionCard("About & runtime provenance") {
+        CollapsibleCard("About", initiallyExpanded = false) {
             Text(
-                "DockerDroid AI bundles real ARM64 Docker/Linux userspace: a source-patched Moby dockerd, containerd, containerd-shim-runc-v2, runc, Docker CLI, Docker Compose v5, docker-proxy, docker-init and the rootd helper. " +
-                    "Binaries are gzip-compressed in the APK and extracted by rootd to /data/local/tmp/dockerdroid/bin; no CPU emulation is included. " +
-                    "Third-party notices and checksums are under assets/docker in the APK and repo; xterm.js (MIT) is bundled offline for the terminal UI.",
-                fontSize = 12.sp,
+                "Bundled userspace: patched Moby dockerd, containerd, runc, Docker CLI/Compose, docker-proxy, docker-init and rootd. Docker binaries and engine data live under app-private filesDir/docker-engine; xterm.js (MIT) and bundled assets live in the same app-private storage. Legacy /data/local/tmp/dockerdroid data is migrated on first start.",
+                fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "This app requires root via su (Magisk, KernelSU or APatch). Magisk/KernelSU prompt for access; on APatch enable DockerDroid AI in the APatch Superuser package list (APatch has no interactive prompt). " +
-                    "Tested on a rooted ARM64 Android device running LineageOS; the stock kernel lacks PID/IPC namespaces and container seccomp profiles are disabled with --seccomp-profile=unconfined, so containers share the host PID/IPC context and are not a security sandbox. " +
-                    "Images/containers are stored under /data/local/tmp/dockerdroid and persist across engine restarts; stopping the engine kills running containers and removes its networking rules.",
-                fontSize = 12.sp,
+                "Requires root via su (Magisk, KernelSU or APatch). Containers run as root and share the host PID/IPC context, so they are not a security boundary. Uninstall or clear storage is detected by rootd, which stops Docker and removes runtime data, credentials and /data/resolv.cfg. Stopping the engine stops containers and removes its network rules.",
+                fontSize = 10.sp,
                 color = WarnAmber,
             )
         }

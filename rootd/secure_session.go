@@ -26,22 +26,20 @@ import (
 var secureSessionAssets embed.FS
 
 const (
-	secureSessionDir        = runtimeDir + "/secure-session"
-	secureSessionConfigPath = secureSessionDir + "/config.json"
-	secureSessionStageDir   = secureSessionDir + "/stage"
-	secureSessionContDir    = "/root/.dockerdroid-secure-session"
-	secureSessionMarker     = secureSessionContDir + "/"
-	secureSessionLogPath    = secureSessionContDir + "/client.log"
-	secureSessionAutoDeps   = "bash python3 openssl curl github-cli"
-	secureSessionDefaultPt  = 18080
+	secureSessionContDir   = "/root/.dockerdroid-secure-session"
+	secureSessionMarker    = secureSessionContDir + "/"
+	secureSessionLogPath   = secureSessionContDir + "/client.log"
+	secureSessionAutoDeps  = "bash python3 openssl curl github-cli"
+	secureSessionDefaultPt = 18080
 )
 
 var (
-	secureSessionRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-	secureSessionNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-	secureSessionRefRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
-	secureSessionURLRe  = regexp.MustCompile(`(?i)(?:https?|wss?)://[^\s"'<>]+`)
-	secureSessionTokRe  = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b`)
+	secureSessionRepoRe    = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	secureSessionNameRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	secureSessionRefRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
+	secureSessionProxyIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	secureSessionURLRe     = regexp.MustCompile(`(?i)(?:https?|wss?)://[^\s"'<>]+`)
+	secureSessionTokRe     = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b`)
 )
 
 type secureSessionConfig struct {
@@ -54,6 +52,7 @@ type secureSessionConfig struct {
 	GHToken    string `json:"ghToken,omitempty"`
 	VaultKey   string `json:"vaultKey,omitempty"`
 	ProxyPort  int    `json:"proxyPort"`
+	ProxyID    string `json:"proxyId,omitempty"`
 }
 
 func (c secureSessionConfig) complete() bool {
@@ -61,7 +60,19 @@ func (c secureSessionConfig) complete() bool {
 		secureSessionWorkflowRe.MatchString(c.Workflow) &&
 		secureSessionRefRe.MatchString(c.Ref) &&
 		secureSessionNameRe.MatchString(c.Container) &&
+		secureSessionProxyIDRe.MatchString(c.ProxyID) &&
 		c.GHToken != "" && c.VaultKey != "" && c.ProxyPort >= 1024 && c.ProxyPort <= 65535
+}
+
+func generateSecureSessionProxyID() string {
+	id := randomToken()
+	if len(id) > 12 {
+		id = id[:12]
+	}
+	for len(id) < 2 {
+		id += "0"
+	}
+	return "droid-" + id
 }
 
 var secureSessionWorkflowRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
@@ -74,6 +85,7 @@ func normalizeSecureSessionConfig(cfg secureSessionConfig) secureSessionConfig {
 	cfg.GHUser = strings.TrimSpace(cfg.GHUser)
 	cfg.GHToken = strings.TrimSpace(cfg.GHToken)
 	cfg.VaultKey = strings.TrimSpace(cfg.VaultKey)
+	cfg.ProxyID = strings.TrimSpace(cfg.ProxyID)
 	if cfg.Workflow == "" {
 		cfg.Workflow = "session.yml"
 	}
@@ -136,6 +148,9 @@ func validateSecureSessionConfig(cfg secureSessionConfig, requireComplete bool) 
 	}
 	if cfg.ProxyPort < 1024 || cfg.ProxyPort > 65535 {
 		return errors.New("proxy port must be between 1024 and 65535")
+	}
+	if cfg.ProxyID != "" && !secureSessionProxyIDRe.MatchString(cfg.ProxyID) {
+		return errors.New("proxy identifier is invalid")
 	}
 	if cfg.GHUser != "" && strings.ContainsAny(cfg.GHUser, " \t\r\n") {
 		return errors.New("GitHub username is invalid")
@@ -257,6 +272,7 @@ func stageSecureSessionAssets(cfg secureSessionConfig) error {
 		"gh_token":   cfg.GHToken,
 		"vault_key":  cfg.VaultKey,
 		"proxy_port": cfg.ProxyPort,
+		"proxy_id":   cfg.ProxyID,
 	}
 	data, err := json.MarshalIndent(containerCfg, "", "  ")
 	if err != nil {
@@ -343,6 +359,12 @@ func newSecureSessionManager(b *bridge) *secureSessionManager {
 		log.Printf("secure-session: %s", m.detail)
 	} else if loaded {
 		m.cfg = normalizeSecureSessionConfig(cfg)
+		if !secureSessionProxyIDRe.MatchString(m.cfg.ProxyID) {
+			m.cfg.ProxyID = generateSecureSessionProxyID()
+			if err := writeSecureSessionConfigFile(secureSessionConfigPath, m.cfg); err != nil {
+				log.Printf("secure-session: could not persist proxy identifier: %v", err)
+			}
+		}
 		m.loaded = true
 		m.restartPending = true
 		if m.cfg.Enabled {
@@ -887,6 +909,9 @@ func (m *secureSessionManager) updateConfig(req secureSessionConfigureRequest) e
 	cfg.GHUser = strings.TrimSpace(req.GHUser)
 	cfg.ProxyPort = req.ProxyPort
 	cfg = normalizeSecureSessionConfig(cfg)
+	if !secureSessionProxyIDRe.MatchString(cfg.ProxyID) {
+		cfg.ProxyID = generateSecureSessionProxyID()
+	}
 	if req.ClearCredentials {
 		cfg.GHToken = ""
 		cfg.VaultKey = ""
@@ -941,6 +966,7 @@ type secureSessionStatusPayload struct {
 	Container        string `json:"container"`
 	GHUser           string `json:"ghUser"`
 	ProxyPort        int    `json:"proxyPort"`
+	ProxyID          string `json:"proxyId,omitempty"`
 	HasGithubToken   bool   `json:"hasGithubToken"`
 	HasVaultKey      bool   `json:"hasVaultKey"`
 	State            string `json:"state"`
@@ -971,6 +997,7 @@ func (m *secureSessionManager) publicStatus(includeLog bool) secureSessionStatus
 		Container:        cfg.Container,
 		GHUser:           cfg.GHUser,
 		ProxyPort:        cfg.ProxyPort,
+		ProxyID:          cfg.ProxyID,
 		HasGithubToken:   cfg.GHToken != "",
 		HasVaultKey:      cfg.VaultKey != "",
 		State:            state,

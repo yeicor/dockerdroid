@@ -249,6 +249,7 @@ if [[ -n "${SESSION_VAULT_KEY:-}" && -n "${SESSION_REPOSITORY:-}" && -f "$HERE/w
           --workflow "${SESSION_WORKFLOW:-session.yml}" \
           --ref "${SESSION_REF:-main}" \
           --run-id "${SESSION_RUN_ID:-}" \
+          --proxy "${SESSION_PROXY:-}" \
           --gh-user "${SESSION_GH_USER:-${SESSION_REPOSITORY%%/*}}" \
           --log-file "$watch_log" \
           --parent-pid "$$" &

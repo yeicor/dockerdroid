@@ -34,6 +34,7 @@ def main() -> int:
     gh_user = str(config.get("gh_user") or "").strip() or repository.split("/", 1)[0]
     gh_token = str(config.get("gh_token") or "").strip()
     vault_key_text = str(config.get("vault_key") or "").strip()
+    proxy_id = str(config.get("proxy_id") or "").strip()
     try:
         proxy_port = int(config.get("proxy_port") or 18080)
     except (TypeError, ValueError):
@@ -44,6 +45,9 @@ def main() -> int:
         return 2
     if not vault_key_text:
         print("secure-session bootstrap: repository vault key is not configured", flush=True)
+        return 2
+    if proxy_id and not watch.PROXY_RE.fullmatch(proxy_id):
+        print("secure-session bootstrap: proxy identifier is invalid", flush=True)
         return 2
 
     try:
@@ -63,6 +67,7 @@ def main() -> int:
             workflow=workflow,
             ref=ref,
             run_id=str(config.get("run_id") or ""),
+            proxy=proxy_id,
             vault_key=vault_key,
             gh_token=gh_token,
         )
@@ -78,6 +83,11 @@ def main() -> int:
     if not isinstance(ws, str) or not isinstance(token, str):
         print("secure-session bootstrap: session command did not include a relay endpoint", flush=True)
         return 1
+    returned_proxy = meta.get("proxy")
+    if isinstance(returned_proxy, str) and watch.PROXY_RE.fullmatch(returned_proxy):
+        proxy_id = returned_proxy
+    if not proxy_id:
+        proxy_id = watch.proxy_identity("", str(meta.get("run_id") or ""))
 
     env = os.environ.copy()
     for name in (
@@ -99,6 +109,7 @@ def main() -> int:
             "SESSION_GH_TOKEN": gh_token,
             "SESSION_REPOSITORY": repository,
             "SESSION_RUN_ID": str(meta.get("run_id") or ""),
+            "SESSION_PROXY": proxy_id,
             "SESSION_REF": str(meta.get("ref") or ref),
             "SESSION_GH_USER": gh_user,
             "SESSION_WORKFLOW": workflow,

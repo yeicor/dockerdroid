@@ -64,6 +64,7 @@ LEGACY_SESSION_ID_RE = re.compile(r"^ses_[0-9a-f]{64}$")
 NATIVE_SESSION_ID_RE = re.compile(r"^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$")
 MESSAGE_ID_RE = re.compile(r"^msg_[A-Za-z0-9_-]+$")
 SESSION_ID_RE = re.compile(r"^ses_[A-Za-z0-9_-]+$")
+PROXY_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 EXPORT_HEADER_RE = re.compile(
     r"\A\s*#[^\n]*\r?\n[ \t]*\r?\n"
     r"\*\*Session ID:\*\*[ \t]*(ses_[A-Za-z0-9_-]+)[ \t]*\r?\n"
@@ -181,7 +182,20 @@ def watch_lock_path(proxy_port: int) -> Path:
         if state
         else Path.home() / ".local" / "state" / "opencode"
     )
-    return directory / "secure-session-watch.lock"
+    if int(proxy_port) == 18080:
+        return directory / "secure-session-watch.lock"
+    return directory / f"secure-session-watch-{int(proxy_port)}.lock"
+
+
+def proxy_identity(value: str, run_id: str = "") -> str:
+    text = (value or "").strip()
+    if PROXY_RE.fullmatch(text):
+        return text
+    if run_id and run_id.isdigit():
+        candidate = f"r{run_id}"
+        if PROXY_RE.fullmatch(candidate):
+            return candidate
+    return "p" + secrets.token_hex(12)
 
 
 def acquire_watch_lock(proxy_port: int) -> Any:
@@ -2112,6 +2126,88 @@ def interrupt_old_session(old_session_id: str, rec: dict[str, Any], persist: Any
     persist()
 
 
+def is_compaction_unavailable_text(value: Any) -> bool:
+    text = error_text(value).lower()
+    return (
+        "compaction.unavailable" in text
+        or "nothing to compact yet" in text
+    )
+
+
+def latest_completed_compaction_summary(session_id: str) -> str | None:
+    try:
+        response = api_with_retry(
+            "GET",
+            f"/api/session/{session_id}/message",
+            params={"type": "compaction", "limit": "100", "order": "desc"},
+            timeout=60,
+            label="session compaction lookup",
+        )
+    except WatchError as exc:
+        if is_not_found(str(exc)):
+            return None
+        raise
+    rows = response.get("data") if isinstance(response, dict) else None
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        row_type = row.get("type")
+        if isinstance(row_type, str) and row_type and row_type != "compaction":
+            continue
+        if row.get("status") != "completed":
+            continue
+        summary = row.get("summary")
+        if isinstance(summary, str) and summary.strip():
+            return summary
+    return None
+
+
+def recover_unavailable_compaction(
+    old_session_id: str,
+    rec: dict[str, Any],
+    persist: Any,
+) -> bool:
+    try:
+        summary = latest_completed_compaction_summary(old_session_id)
+    except WatchError as exc:
+        log(
+            f"Could not look up an earlier compaction summary for "
+            f"{old_session_id}: {exc}"
+        )
+        summary = None
+    if not isinstance(summary, str) or not summary.strip():
+        return False
+    rec["summary"] = summary
+    rec["phase"] = "compacted"
+    rec.pop("compactionStartedAt", None)
+    persist()
+    log(
+        f"Compaction for {old_session_id} had nothing new to summarize; "
+        "reusing its completed compaction summary."
+    )
+    return True
+
+
+def handle_unavailable_compaction(
+    old_session_id: str,
+    rec: dict[str, Any],
+    persist: Any,
+    detail: str,
+) -> None:
+    if recover_unavailable_compaction(old_session_id, rec, persist):
+        return
+    advance_compaction_attempt(old_session_id, rec)
+    rec["phase"] = "interrupted"
+    rec.pop("compactionStartedAt", None)
+    persist()
+    raise RecoveryIncomplete(
+        "Compaction had nothing to summarize and no completed summary is "
+        f"available: {error_text(detail)[:240]}"
+    )
+
+
 def handle_failed_compaction(
     old_session_id: str,
     rec: dict[str, Any],
@@ -2119,6 +2215,9 @@ def handle_failed_compaction(
     detail: str,
     failures: int,
 ) -> None:
+    if is_compaction_unavailable_text(detail):
+        handle_unavailable_compaction(old_session_id, rec, persist, detail)
+        return
     if is_limit_error_text(detail):
         advance_compaction_attempt(old_session_id, rec)
         rec["phase"] = "interrupted"
@@ -2173,6 +2272,11 @@ def compact_session(
                     raise SessionDropped(old_session_id) from exc
                 if is_limit_error_text(detail):
                     raise RecoveryLimitActive(detail) from exc
+                if is_compaction_unavailable_text(detail):
+                    handle_unavailable_compaction(
+                        old_session_id, rec, persist, detail
+                    )
+                    return
                 if is_conflict(detail):
                     existing = get_session_message(old_session_id, request_id)
                     if existing is not None and existing.get("type") == "compaction":
@@ -3354,25 +3458,10 @@ def resolve_gh_token(user: str, explicit: str = "") -> str:
 
 
 def cancel_session_run(repository: str, workflow: str, run_id: str, token: str) -> None:
-    ids: list[str] = []
-    if run_id:
-        ids.append(run_id)
-    else:
-        try:
-            rows = gh_json(
-                [
-                    "run", "list", "--repo", repository, "--workflow", workflow,
-                    "--status", "in_progress", "--limit", "5",
-                    "--json", "databaseId,status",
-                ],
-                token=token,
-            )
-        except WatchError as exc:
-            log(f"could not list the running session: {exc}")
-            rows = []
-        for row in rows if isinstance(rows, list) else []:
-            if isinstance(row, dict) and row.get("databaseId"):
-                ids.append(str(row["databaseId"]))
+    if not run_id:
+        log("No workflow run id is known; leaving other session jobs untouched.")
+        return
+    ids: list[str] = [run_id]
     for value in dict.fromkeys(ids):
         log(f"Cancelling workflow run {value}.")
         result = gh(["run", "cancel", value, "--repo", repository], token=token, timeout=60)
@@ -3397,14 +3486,15 @@ def find_dispatched_run(
     started: float,
     token: str,
     exclude_run: str = "",
+    nonce: str = "",
 ) -> str:
     deadline = time.time() + 60
     while time.time() < deadline:
         rows = gh_json(
             [
                 "run", "list", "--repo", repository, "--workflow", workflow,
-                "--event", "workflow_dispatch", "--limit", "10",
-                "--json", "databaseId,createdAt,headBranch,status",
+                "--event", "workflow_dispatch", "--limit", "20",
+                "--json", "databaseId,createdAt,headBranch,status,displayTitle",
             ],
             token=token,
         )
@@ -3418,6 +3508,10 @@ def find_dispatched_run(
                 continue
             if row.get("headBranch") != ref:
                 continue
+            if nonce:
+                title = row.get("displayTitle")
+                if not isinstance(title, str) or nonce not in title:
+                    continue
             created = github_time(row.get("createdAt"))
             if created and created + 60 < started:
                 continue
@@ -3434,22 +3528,25 @@ def dispatch_session_run(
     nonce: str,
     token: str,
     exclude_run: str = "",
+    proxy: str = "",
 ) -> str:
     started = time.time()
-    result = gh(
-        [
-            "workflow", "run", workflow, "--repo", repository, "--ref", ref,
-            "-f", f"topic={topic}", "-f", f"nonce={nonce}",
-        ],
-        token=token,
-    )
+    command = [
+        "workflow", "run", workflow, "--repo", repository, "--ref", ref,
+        "-f", f"topic={topic}", "-f", f"nonce={nonce}",
+    ]
+    if proxy:
+        command.extend(["-f", f"proxy={proxy}"])
+    result = gh(command, token=token)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()[:400]
         raise WatchError(f"could not start the session workflow: {detail}. {LOGIN_HINT}")
     match = RUN_URL_RE.search(result.stdout)
     if match:
         return match.group(1)
-    return find_dispatched_run(repository, workflow, ref, started, token, exclude_run)
+    return find_dispatched_run(
+        repository, workflow, ref, started, token, exclude_run, nonce=nonce
+    )
 
 
 def download_handshake(
@@ -3736,6 +3833,7 @@ def restart_session(
     workflow: str,
     ref: str,
     run_id: str,
+    proxy: str = "",
     vault_key: bytes,
     gh_token: str,
 ) -> dict[str, Any]:
@@ -3744,7 +3842,8 @@ def restart_session(
     log("Requesting a fresh session...")
     cancel_session_run(repository, workflow, run_id, gh_token)
     new_run = dispatch_session_run(
-        repository, workflow, ref, topic, nonce, gh_token, exclude_run=run_id
+        repository, workflow, ref, topic, nonce, gh_token,
+        exclude_run=run_id, proxy=proxy,
     )
     log(f"Started workflow run {new_run}: https://github.com/{repository}/actions/runs/{new_run}")
     try:
@@ -3775,6 +3874,8 @@ def restart_session(
         raise
     meta.setdefault("run_id", new_run)
     meta.setdefault("topic", topic)
+    if proxy and not PROXY_RE.fullmatch(str(meta.get("proxy") or "")):
+        meta["proxy"] = proxy
     return meta
 
 
@@ -4108,6 +4209,7 @@ def watch(args: argparse.Namespace) -> int:
         log("Waiting for OpenCode's event API; the log remains a fallback.")
 
     current_run = args.run_id
+    current_proxy = proxy_identity(getattr(args, "proxy", ""), current_run)
     pending: set[str] | None = None
     next_try = 0.0
     cooldown_until = 0.0
@@ -4352,10 +4454,14 @@ def watch(args: argparse.Namespace) -> int:
                 workflow=args.workflow,
                 ref=args.ref,
                 run_id=current_run,
+                proxy=current_proxy,
                 vault_key=vault_key,
                 gh_token=gh_token,
             )
             current_run = str(meta.get("run_id") or current_run)
+            returned_proxy = meta.get("proxy")
+            if isinstance(returned_proxy, str) and PROXY_RE.fullmatch(returned_proxy):
+                current_proxy = returned_proxy
             started = time.time()
             if not test_upstream(meta["ws"], meta["token"], args.proxy_port):
                 raise WatchError("the replacement relay did not pass the egress check")
@@ -4407,6 +4513,7 @@ def build_parser() -> argparse.ArgumentParser:
     monitor.add_argument("--workflow", default=WORKFLOW)
     monitor.add_argument("--ref", default="main")
     monitor.add_argument("--run-id", default="")
+    monitor.add_argument("--proxy", default="")
     monitor.add_argument("--gh-user", default="")
     monitor.add_argument("--log-file", default="")
     monitor.add_argument("--parent-pid", type=int, default=0)

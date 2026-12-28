@@ -37,6 +37,7 @@ func TestValidateSecureSessionConfig(t *testing.T) {
 		GHToken:    "github_pat_example_token",
 		VaultKey:   base64.RawURLEncoding.EncodeToString(rawKey),
 		ProxyPort:  18080,
+		ProxyID:    "droid-test-id",
 	})
 	if err := validateSecureSessionConfig(valid, true); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
@@ -50,6 +51,7 @@ func TestValidateSecureSessionConfig(t *testing.T) {
 		{"ref", func(c *secureSessionConfig) { c.Ref = "main..dev" }},
 		{"container", func(c *secureSessionConfig) { c.Container = "-bad" }},
 		{"port", func(c *secureSessionConfig) { c.ProxyPort = 80 }},
+		{"proxy id", func(c *secureSessionConfig) { c.ProxyID = "short" }},
 		{"token", func(c *secureSessionConfig) { c.GHToken = "" }},
 		{"vault key", func(c *secureSessionConfig) { c.VaultKey = "" }},
 		{"whitespace token", func(c *secureSessionConfig) { c.GHToken = "github_pat_bad token" }},

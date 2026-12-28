@@ -66,8 +66,22 @@ object AppPrefs {
     fun setOpenCodeWorkspace(ctx: Context, value: String) =
         prefs(ctx).edit().putString("opencode_workspace", value.trim()).apply()
 
-    fun openCodeEnv(ctx: Context): String = prefs(ctx).getString("opencode_env", "") ?: ""
-    fun setOpenCodeEnv(ctx: Context, value: String) = prefs(ctx).edit().putString("opencode_env", value).apply()
+    /**
+     * Older app versions stored raw provider API keys in SharedPreferences and
+     * injected them into the container. OpenCode now owns provider auth via
+     * its normal connect/login flow, so wipe any legacy environment secrets.
+     */
+    fun clearLegacyOpenCodeEnv(ctx: Context) {
+        val p = prefs(ctx)
+        if (p.contains("opencode_env")) {
+            p.edit().remove("opencode_env").apply()
+        }
+    }
+
+    fun notificationPrompted(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("notification_prompted", false)
+    fun setNotificationPrompted(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("notification_prompted", value).apply()
 
     fun secureSessionEnabled(ctx: Context): Boolean =
         prefs(ctx).getBoolean("secure_session_enabled", false)

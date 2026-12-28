@@ -1,13 +1,17 @@
 package io.dockerdroid.ai
 
 import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
+import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 
@@ -15,6 +19,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         EngineController.init(applicationContext)
+        AppPrefs.clearLegacyOpenCodeEnv(applicationContext)
+        handleIntent(intent)
         if (AppPrefs.autoStart(this)) {
             EngineService.start(this)
         }
@@ -23,6 +29,61 @@ class MainActivity : ComponentActivity() {
                 AppRoot(this)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        maybeRequestNotificationPermission()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        EngineWidgetProvider.requestRefresh(this)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            EngineService.ACTION_CONFIRM_STOP -> {
+                EngineController.requestStopConfirmation()
+                intent.removeExtra(EngineService.EXTRA_CONFIRM_STOP)
+            }
+            ACTION_SHORTCUT_START_ENGINE -> {
+                EngineService.start(this)
+                AppNavigation.requestTab(AppTab.Engine)
+                intent.action = null
+            }
+            ACTION_SHORTCUT_OPENCODE -> {
+                AppNavigation.requestTab(AppTab.OpenCode)
+                intent.action = null
+            }
+            ACTION_SHORTCUT_CONTAINERS -> {
+                AppNavigation.requestTab(AppTab.Containers)
+                intent.action = null
+            }
+            ACTION_SHORTCUT_BROWSE_FILES -> {
+                openDockerFiles()
+                intent.action = null
+            }
+        }
+        if (intent.getBooleanExtra(EngineService.EXTRA_CONFIRM_STOP, false)) {
+            EngineController.requestStopConfirmation()
+            intent.removeExtra(EngineService.EXTRA_CONFIRM_STOP)
+        }
+    }
+
+    private fun maybeRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        if (AppPrefs.notificationPrompted(this)) return
+        AppPrefs.setNotificationPrompted(this, true)
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
     }
 
     fun requestStoragePermissions() {
@@ -58,7 +119,134 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Opens Android's Storage Access Framework browser on this app's
+     * DocumentsProvider so Docker volumes, running container filesystems and
+     * the workspace can be browsed in Files on demand.
+     */
+    fun openDockerFiles() {
+        val authority = "$packageName.documents"
+        val open = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildRootUri(authority, "volumes"))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        try {
+            startActivity(open)
+            return
+        } catch (_: Throwable) {
+        }
+        val view = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(DocumentsContract.buildRootsUri(authority), "vnd.android.document/root")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            startActivity(view)
+            return
+        } catch (_: Throwable) {
+        }
+        Toast.makeText(
+            this,
+            "Open the Files app and choose DockerDroid AI",
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+
+    fun pinEngineWidget() {
+        val manager = AppWidgetManager.getInstance(this)
+        if (!manager.isRequestPinAppWidgetSupported) {
+            Toast.makeText(this, "Home screen does not support widgets", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val ok = manager.requestPinAppWidget(
+            ComponentName(this, EngineWidgetProvider::class.java),
+            null,
+            null,
+        )
+        if (!ok) Toast.makeText(this, "Could not pin widget", Toast.LENGTH_SHORT).show()
+    }
+
+    fun openAppInfo() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName"),
+                )
+            )
+        } catch (_: Throwable) {
+            Toast.makeText(this, "Could not open app info", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openNotificationSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_NOTIFICATIONS_SETTINGS,
+            )
+            return
+        }
+        openNotificationSettingsPage()
+    }
+
+    private fun openNotificationSettingsPage() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            )
+        } catch (_: Throwable) {
+            openAppInfo()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS_SETTINGS &&
+            grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED
+        ) {
+            openNotificationSettingsPage()
+        }
+    }
+
+    fun openBatterySettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val power = getSystemService(PowerManager::class.java)
+            if (power?.isIgnoringBatteryOptimizations(packageName) != true) {
+                try {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:$packageName"),
+                        )
+                    )
+                    return
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        } catch (_: Throwable) {
+            openAppInfo()
+        }
+    }
+
     companion object {
         private const val REQUEST_STORAGE = 41
+        private const val REQUEST_NOTIFICATIONS = 42
+        private const val REQUEST_NOTIFICATIONS_SETTINGS = 43
+        const val ACTION_SHORTCUT_START_ENGINE = "io.dockerdroid.ai.action.SHORTCUT_START_ENGINE"
+        const val ACTION_SHORTCUT_OPENCODE = "io.dockerdroid.ai.action.SHORTCUT_OPENCODE"
+        const val ACTION_SHORTCUT_CONTAINERS = "io.dockerdroid.ai.action.SHORTCUT_CONTAINERS"
+        const val ACTION_SHORTCUT_BROWSE_FILES = "io.dockerdroid.ai.action.SHORTCUT_BROWSE_FILES"
     }
 }

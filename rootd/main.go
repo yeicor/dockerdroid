@@ -21,27 +21,18 @@ import (
 	"time"
 )
 
-const (
-	runtimeDir = "/data/local/tmp/dockerdroid"
-	binDir     = runtimeDir + "/bin"
-	dataRoot   = runtimeDir + "/data"
-	execRoot   = runtimeDir + "/exec"
-	pluginRoot = runtimeDir + "/plugins"
-	sockPath   = runtimeDir + "/docker.sock"
-	dockerdPID = runtimeDir + "/dockerd.pid"
-	rootdPID   = runtimeDir + "/rootd.pid"
-	resolvPath = "/data/resolv.cfg"
-)
-
 var version = "2.1.0"
 
 type config struct {
-	appDir    string
-	handshake string
-	pidFile   string
-	uid       int
-	dns       string
-	assetsDir string
+	appDir      string
+	handshake   string
+	pidFile     string
+	uid         int
+	dns         string
+	assetsDir   string
+	runtimePath string
+	workspace   string
+	packageName string
 }
 
 func main() {
@@ -117,23 +108,46 @@ func escapeAppCgroup() {
 	log.Printf("moved out of app cgroup %s to /sys/fs/cgroup (Android phantom-process killer will not see Docker processes)", appPath)
 }
 
+// ignoreSIGPIPE keeps rootd alive after the app process that reads its
+// stdout/stderr exits (uninstall, clear-storage, force-stop). The watchdog can
+// then stop containers and remove app-private Docker storage.
+func ignoreSIGPIPE() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGPIPE)
+	go func() {
+		for range ch {
+		}
+	}()
+}
+
 func run() int {
 	if err := ensureHostMountNamespace(); err != nil {
 		fmt.Fprintln(os.Stderr, "rootd: host mount namespace:", err)
 		return 1
 	}
+	ignoreSIGPIPE()
 	var cfg config
 	flag.StringVar(&cfg.appDir, "app-dir", "", "app private files directory (contains docker-runtime/assets)")
 	flag.StringVar(&cfg.handshake, "handshake", "", "path to write the API handshake JSON")
 	flag.StringVar(&cfg.pidFile, "pid-file", "", "optional path to write rootd's PID (owned by --uid)")
 	flag.IntVar(&cfg.uid, "uid", -1, "Android app uid to own generated handshake files")
 	flag.StringVar(&cfg.dns, "dns", "", "comma/space separated nameservers (optional)")
+	flag.StringVar(&cfg.runtimePath, "runtime-dir", "", "runtime/data directory (default <app-dir>/docker-engine)")
+	flag.StringVar(&cfg.workspace, "workspace", "", "workspace root exposed through the SAF file API")
+	flag.StringVar(&cfg.packageName, "package", "", "Android package name for uninstall/data-clear cleanup")
 	flag.Parse()
 	if cfg.appDir == "" || cfg.handshake == "" {
-		fmt.Fprintln(os.Stderr, "usage: rootd --app-dir <filesDir> --handshake <engine.json> [--uid <uid>] [--dns <servers>]")
+		fmt.Fprintln(os.Stderr, "usage: rootd --app-dir <filesDir> --handshake <engine.json> [--pid-file <file>] [--uid <uid>] [--dns <servers>] [--runtime-dir <dir>] [--workspace <dir>] [--package <pkg>]")
 		return 2
 	}
 	cfg.assetsDir = filepath.Join(cfg.appDir, "docker-runtime", "assets")
+	if cfg.runtimePath == "" {
+		cfg.runtimePath = filepath.Join(cfg.appDir, "docker-engine")
+	}
+	cfg.runtimePath = filepath.Clean(cfg.runtimePath)
+	if cfg.workspace != "" {
+		workspaceDir = filepath.Clean(cfg.workspace)
+	}
 
 	log.SetPrefix("[rootd] ")
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
@@ -143,6 +157,32 @@ func run() int {
 		return 1
 	}
 	escapeAppCgroup()
+	// Refresh the app-visible PID marker before stopping and migrating a legacy
+	// runtime: a newer rootd running from the old location watches this file to
+	// detect clear-storage, and must not mistake this restart for an app reset
+	// while its data is being moved. It is rewritten after migration because
+	// the outgoing rootd removes this path while shutting down.
+	pidFileWritten := false
+	writeAppPIDFile := func() {
+		if cfg.pidFile == "" {
+			return
+		}
+		if err := writeOwnedFile(cfg.pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), cfg.uid); err != nil {
+			log.Printf("warning: write pid file: %v", err)
+		} else {
+			pidFileWritten = true
+		}
+	}
+	writeAppPIDFile()
+	if pidFileWritten {
+		defer os.Remove(cfg.pidFile)
+	}
+	_ = os.Remove(cfg.handshake)
+	if err := migrateLegacyRuntime(cfg.runtimePath); err != nil {
+		log.Printf("error: migrate legacy runtime: %v", err)
+		return 1
+	}
+	setRuntimePaths(cfg.runtimePath)
 	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
 		log.Printf("error: create runtime dir: %v", err)
 		return 1
@@ -160,14 +200,9 @@ func run() int {
 	stopStaleRootd()
 	_ = os.WriteFile(rootdPID, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o600)
 	defer os.Remove(rootdPID)
-	if cfg.pidFile != "" {
-		if err := writeOwnedFile(cfg.pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), cfg.uid); err != nil {
-			log.Printf("warning: write pid file: %v", err)
-		} else {
-			defer os.Remove(cfg.pidFile)
-		}
-	}
-	_ = os.Remove(cfg.handshake)
+	// Re-write the PID marker: a legacy rootd shut down during migration removes
+	// this shared path on exit.
+	writeAppPIDFile()
 
 	if err := stageAssets(cfg.assetsDir); err != nil {
 		log.Printf("error: stage Docker binaries: %v", err)
@@ -187,6 +222,7 @@ func run() int {
 	go networkWatchdog(netCtx)
 
 	stopStaleDockerd()
+	rewriteLegacyContainerPaths(dataRoot, runtimeDir)
 	_ = os.Remove(sockPath)
 	dockerdCmd, dockerdDone, err := startDockerd(cfg)
 	if err != nil {
@@ -200,6 +236,7 @@ func run() int {
 		return 1
 	}
 	log.Printf("dockerd is ready on %s", sockPath)
+	restartPendingContainers(d, cfg.runtimePath)
 
 	bridge, err := startBridge(d, cfg.uid)
 	if err != nil {
@@ -217,6 +254,14 @@ func run() int {
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	watchCtx, watchCancel := context.WithCancel(context.Background())
+	defer watchCancel()
+	watchCfg := cfg
+	if !pidFileWritten {
+		watchCfg.pidFile = ""
+	}
+	appGone := watchAppPresence(watchCtx, watchCfg)
+	appDetached := false
 	exitCode := 0
 	select {
 	case sig := <-sigCh:
@@ -224,11 +269,33 @@ func run() int {
 	case err := <-dockerdDone:
 		log.Printf("error: dockerd exited unexpectedly: %v", err)
 		exitCode = 1
+	case reason := <-appGone:
+		log.Printf("app removed (%s), shutting down and cleaning up", reason)
+		appDetached = true
 	}
+	if !appDetached {
+		// A clear-storage or uninstall can also race with a graceful shutdown
+		// signal from the Android process. Re-check the app markers so storage
+		// cleanup is never skipped just because SIGTERM won the select.
+		if reason := appDataRemovedReason(cfg); reason != "" {
+			log.Printf("app removed (%s), cleaning up runtime", reason)
+			appDetached = true
+		} else if pidFileWritten && cfg.pidFile != "" {
+			if _, err := os.Stat(cfg.pidFile); err != nil && os.IsNotExist(err) {
+				log.Printf("app PID marker removed, cleaning up runtime")
+				appDetached = true
+			}
+		}
+	}
+	watchCancel()
 	netCancel()
 	shutdownBridge(bridge)
 	stopDockerd(dockerdCmd, dockerdDone)
+	_ = os.Remove(resolvPath)
 	cleanupNetworkRules()
+	if appDetached {
+		cleanupAppStorage(cfg)
+	}
 	_ = os.Remove(cfg.handshake)
 	_ = os.Remove(sockPath)
 	log.Printf("rootd stopped")

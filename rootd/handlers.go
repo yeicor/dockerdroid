@@ -49,6 +49,7 @@ func (b *bridge) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/secure-session/configure", b.handleSecureSessionConfigure)
 	mux.HandleFunc("POST /v1/secure-session/restart", b.handleSecureSessionRestart)
 	mux.HandleFunc("POST /v1/shutdown", b.handleShutdown)
+	b.registerFileRoutes(mux)
 }
 
 func encodeBase64(b []byte) string {
