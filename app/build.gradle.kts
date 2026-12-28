@@ -12,11 +12,13 @@ android {
         applicationId = "io.dockerdroid.ai"
         minSdk = 26
         // targetSdk 28 keeps the untrusted_app_27 SELinux domain and W^X
-        // exemption needed to execute the extracted PRoot/engine binaries on
-        // modern Android/LineageOS versions. This app is sideloaded.
+        // exemption needed to execute the extracted rootd helper binary from
+        // the app private files directory on modern Android/LineageOS. This
+        // app is sideloaded and requires root via su (Magisk, KernelSU or
+        // APatch) for the Docker daemon.
         targetSdk = 28
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
     }
 
     compileOptions {

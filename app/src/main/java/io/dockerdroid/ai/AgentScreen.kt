@@ -71,9 +71,9 @@ private fun buildOpenCodeRequest(
         .put("overrideEntrypoint", true)
         .put("cmd", JSONArray(listOf("sh", "-c", "while true; do sleep 3600; done")))
         .put("overrideCmd", true)
-        .put("workdir", "/workspace")
+        .put("workdir", workspace)
         .put("env", JSONArray(env))
-        .put("binds", JSONArray(listOf("$workspace:/workspace", "opencode-root:/root")))
+        .put("binds", JSONArray(listOf("$workspace:$workspace", "opencode-root:/root")))
         .put("labels", JSONObject().put("dockerdroid.agent", "opencode"))
         .put("agent", "opencode")
         .put("pullIfMissing", true)
@@ -188,7 +188,7 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     cmd = listOf("opencode"),
                     tty = true,
                     openStdin = true,
-                    workdir = "/workspace",
+                    workdir = workspace.trim(),
                 )
             }
             TerminalController.open(
@@ -216,7 +216,7 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     cmd = listOf("/bin/sh"),
                     tty = true,
                     openStdin = true,
-                    workdir = "/workspace",
+                    workdir = workspace.trim(),
                 )
             }
             TerminalController.open(
@@ -238,17 +238,17 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     ) {
         SectionCard("Managed OpenCode container") {
             Text(
-                "Runs ghcr.io/anomalyco/opencode:latest (native linux/arm64 alternative tags can be configured) as a long-lived container. " +
-                    "The image's default entrypoint is replaced by a small sleep loop so the TUI can be attached with docker exec-style sessions.",
+                "Runs ghcr.io/anomalyco/opencode:latest (native linux/arm64 alternative tags can be configured) as a real long-lived Docker container. " +
+                    "The image's default entrypoint is cleared and replaced by a small sleep loop so the TUI can be attached with Docker exec sessions.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 "Inside this container:\n" +
-                    "• /usr/local/bin/docker is the same static ARM64 CLI shim injected by the engine.\n" +
-                    "• /var/run/docker.sock is bind-mounted to the engine's Unix socket (no token needed inside containers).\n" +
-                    "• DOCKER_HOST and DOCKERDROID_PARENT_CONTAINER are set automatically, so `docker ps`, `docker run`, `docker compose up -d` work naturally and container bind paths are translated from this container's mounts.\n" +
-                    "• The host workspace is mounted at /workspace and the persistent named volume opencode-root is mounted at /root.",
+                    "• /usr/local/bin/docker is the real static ARM64 Docker CLI bind-mounted by rootd.\n" +
+                    "• /var/run/docker.sock is bind-mounted from the host Docker Engine socket (root-only 0600; containers run as root).\n" +
+                    "• DOCKER_HOST=unix:///var/run/docker.sock is set automatically, so `docker ps`, `docker run`, `docker compose up -d` and nested builds work naturally.\n" +
+                    "• The host workspace is mounted at the same absolute path inside the container, so nested bind mounts like -v \"\$PWD:/data\" resolve back to the same host paths. The persistent named volume opencode-root is mounted at /root.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -272,7 +272,7 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             OutlinedTextField(
                 value = workspace,
                 onValueChange = { workspace = it },
-                label = { Text("Host workspace directory (/workspace bind)") },
+                label = { Text("Host workspace directory (mounted at the same absolute path)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )

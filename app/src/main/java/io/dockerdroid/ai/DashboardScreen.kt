@@ -74,16 +74,16 @@ fun DashboardScreen(status: EngineStatus) {
                 )
                 is EngineStatus.Starting -> Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text("  Extracting runtime assets and starting daemon…", fontSize = 13.sp)
+                    Text("  Extracting Docker binaries and starting rootd + dockerd via su…", fontSize = 13.sp)
                 }
-                is EngineStatus.Stopping -> Text("Stopping engine and container processes…", fontSize = 13.sp)
+                is EngineStatus.Stopping -> Text("Stopping containers, dockerd and rootd…", fontSize = 13.sp)
                 is EngineStatus.Error -> Text(
                     status.message,
                     color = ErrRed,
                     fontSize = 12.sp,
                 )
                 EngineStatus.Stopped -> Text(
-                    "Engine is stopped. Starting it extracts the bundled PRoot runtime and launches the native ARM64 daemon in a foreground service.",
+                    "Engine is stopped. Starting it extracts the bundled real Docker binaries, then launches the privileged rootd helper through su (Magisk, KernelSU or APatch) to run source-patched Moby dockerd in a foreground service. Root access is required. On APatch, enable DockerDroid AI in the APatch Superuser package list before starting (APatch has no interactive prompt).",
                     fontSize = 13.sp,
                 )
             }
@@ -118,7 +118,7 @@ fun DashboardScreen(status: EngineStatus) {
                 KV("Architecture", i.architecture)
                 KV("Platform", i.operatingSystem)
                 KV("Emulation", if (i.emulation) "ENABLED (unexpected)" else "disabled · native ARM64 only")
-                KV("Networking", if (i.hostNetworking) "host network (-p recorded, not remapped)" else "disabled")
+                KV("Networking", if (i.hostNetworking) "host network" else "bridge docker0 + policy routing + docker-proxy ports")
                 KV("Containers", "${i.runningContainers} running / ${i.stoppedContainers} stopped")
                 KV("Images", i.images.toString())
                 KV("Volumes", i.volumes.toString())
@@ -126,7 +126,7 @@ fun DashboardScreen(status: EngineStatus) {
                 if (i.pidNamespace.isNotBlank()) KV("Kernel PID namespace", i.pidNamespace)
             }
 
-            SectionCard("Native Docker feasibility") {
+            SectionCard("Real Docker engine") {
                 Text(i.nativeDockerReason, fontSize = 12.sp)
             }
 
@@ -174,10 +174,12 @@ fun DashboardScreen(status: EngineStatus) {
         SectionCard("Constraints & honest limitations") {
             Text(
                 "• Native linux/arm64 only. Every image layer must match the device CPU architecture; non-arm64 manifests are rejected with a clear error. There is no x86/x86_64 translation layer and no QEMU anywhere in this app.\n" +
-                    "• Host networking only. Port mappings such as -p 8080:80 are parsed and stored for Docker CLI compatibility, but PRoot cannot remap ports; services listen directly on the Android host network.\n" +
-                    "• PRoot is user-space path translation, not a security sandbox. Read-only bind mounts (ro) are not enforced as read-only.\n" +
-                    "• Native Docker needs kernel PID namespaces. Stock LineageOS ARM64 (ARM64 Android device) kernels have CONFIG_PID_NS disabled; APatch/KernelPatch cannot add compiled-out namespaces, and this project intentionally avoids kernel rebuilds so weekly LineageOS OTA updates keep working.\n" +
-                    "• This build environment had no physical ARM64 Android device or Android emulator attached. Host-side engine tests and the APK build pass, but on-device PRoot behavior is unverified here; check these diagnostics on the device.",
+                    "• Root required. rootd, dockerd, containerd and runc run as root via su (Magisk, KernelSU or APatch); without superuser access the engine cannot start. Magisk/KernelSU prompt for access; on APatch you must enable DockerDroid AI in the APatch Superuser package list (no interactive prompt).\n" +
+                    "• Shared host PID/IPC. The stock LineageOS ARM64 (ARM64 Android device) kernel lacks CONFIG_PID_NS, CONFIG_IPC_NS, CONFIG_SYSVIPC, CONFIG_POSIX_MQUEUE and user namespaces. The source-patched dockerd omits PID and IPC namespaces and /dev/mqueue mounts, so containers share the Android host PID/IPC context and run as root in the host user namespace. Containers are root-equivalent and are NOT a security boundary for hostile code.\n" +
+                    "• Android iptables workaround. The device iptables lacks addrtype, so dockerd runs with --iptables=false. rootd installs the bridge forwarding/NAT rules and Android policy routing (ip rule) itself, and published ports use Docker's userland docker-proxy. Rules are cleaned up when rootd stops.\n" +
+                    "• Container seccomp disabled. dockerd runs with --seccomp-profile=unconfined because APatch/KernelPatch su clears the seccomp mode of app-spawned root processes but leaves the app's filter chain attached; installing an OCI seccomp profile would re-enable that stale filter and crash runc init with SIGSYS on setgroups.\n" +
+                    "• Storage and paths. Images/containers live under root-owned /data/local/tmp/dockerdroid (outside app-private storage). Bind mounts use paths on the Android host; mounting a workspace at the same absolute path inside a container makes nested Docker/Compose -v paths resolve back to the host. Stopping the engine kills running containers (their data remains) and removes rootd's network rules.\n" +
+                    "• Kernel rebuilds are intentionally avoided so weekly LineageOS OTA updates keep working; namespace isolation cannot be restored without a custom kernel.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

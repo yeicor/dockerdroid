@@ -1,0 +1,100 @@
+diff --git a/daemon/container_operations_unix.go b/daemon/container_operations_unix.go
+index cad3088..a34054a 100644
+--- a/daemon/container_operations_unix.go
++++ b/daemon/container_operations_unix.go
+@@ -537,7 +537,7 @@ func buildSandboxPlatformOptions(ctr *container.Container, cfg *config.Config) (
+ 		// namespace, so both `/etc/hosts` and `/etc/resolv.conf` should be the same
+ 		// as on the host itself. The container gets a copy of these files.
+ 		sboxOptions = append(sboxOptions, libnetwork.OptionOriginHostsPath("/etc/hosts"))
+-		originResolvConfPath = "/etc/resolv.conf"
++		originResolvConfPath = cfg.GetResolvConf()
+ 	case ctr.HostConfig.NetworkMode.IsUserDefined():
+ 		// The container uses a user-defined network. We use the embedded DNS
+ 		// server for container name resolution and to act as a DNS forwarder
+@@ -550,7 +550,7 @@ func buildSandboxPlatformOptions(ctr *container.Container, cfg *config.Config) (
+ 		// If systemd-resolvd is used, the "upstream" DNS servers can be found in
+ 		// /run/systemd/resolve/resolv.conf. We do not query those DNS servers
+ 		// directly, as they can be dynamically reconfigured.
+-		originResolvConfPath = "/etc/resolv.conf"
++		originResolvConfPath = cfg.GetResolvConf()
+ 	default:
+ 		// For other situations, such as the default bridge network, container
+ 		// discovery / name resolution is handled through /etc/hosts, and no
+diff --git a/daemon/daemon_linux.go b/daemon/daemon_linux.go
+index 3a1e65e..3f6932b 100644
+--- a/daemon/daemon_linux.go
++++ b/daemon/daemon_linux.go
+@@ -28,6 +28,9 @@
+ // plugin socket files are created here and they cannot exceed max
+ // path length of 108 bytes.
+ func getPluginExecRoot(_ *config.Config) string {
++	if root := os.Getenv("DOCKERDROID_PLUGIN_ROOT"); root != "" {
++		return root
++	}
+ 	return "/run/docker/plugins"
+ }
+ 
+@@ -158,6 +161,10 @@ func setupResolvConf(config *config.Config) {
+ 	if config.ResolvConf != "" {
+ 		return
+ 	}
++	if p := os.Getenv("DOCKERDROID_RESOLV_CONF"); p != "" {
++		config.ResolvConf = p
++		return
++	}
+ 	// FIXME(thaJeztah): we can't use [github.com/moby/moby/v2/daemon/libnetwork/internal/resolvconf.Path] here, because it's internal to libnetwork.
+ 	config.ResolvConf = resolvconf.Path()
+ }
+diff --git a/daemon/oci_linux.go b/daemon/oci_linux.go
+index 460cbdc..5bbb796 100644
+--- a/daemon/oci_linux.go
++++ b/daemon/oci_linux.go
+@@ -306,14 +306,10 @@ func WithNamespaces(daemon *Daemon, c *container.Container) coci.SpecOpts {
+ 			}
+ 		case ipcMode.IsHost():
+ 			oci.RemoveNamespace(s, specs.IPCNamespace)
+-		case ipcMode.IsEmpty():
+-			// A container was created by an older version of the daemon.
+-			// The default behavior used to be what is now called "shareable".
+-			fallthrough
+-		case ipcMode.IsPrivate(), ipcMode.IsShareable(), ipcMode.IsNone():
+-			setNamespace(s, specs.LinuxNamespace{
+-				Type: specs.IPCNamespace,
+-			})
++		case ipcMode.IsEmpty(), ipcMode.IsPrivate(), ipcMode.IsShareable(), ipcMode.IsNone():
++			// The Android kernel has no IPC namespace or POSIX mqueue support;
++			// share the host IPC context instead of requesting a new namespace.
++			oci.RemoveNamespace(s, specs.IPCNamespace)
+ 		}
+ 
+ 		// pid
+@@ -343,9 +339,9 @@ func WithNamespaces(daemon *Daemon, c *container.Container) coci.SpecOpts {
+ 		case pidMode.IsHost():
+ 			oci.RemoveNamespace(s, specs.PIDNamespace)
+ 		default:
+-			setNamespace(s, specs.LinuxNamespace{
+-				Type: specs.PIDNamespace,
+-			})
++			// The Android kernel has no PID namespace support; fall back to
++			// sharing the host PID namespace (equivalent to --pid=host).
++			oci.RemoveNamespace(s, specs.PIDNamespace)
+ 		}
+ 
+ 		// uts
+diff --git a/daemon/pkg/oci/defaults.go b/daemon/pkg/oci/defaults.go
+index 15cf8ce..2022985 100644
+--- a/daemon/pkg/oci/defaults.go
++++ b/daemon/pkg/oci/defaults.go
+@@ -92,12 +92,6 @@ func DefaultLinuxSpec() specs.Spec {
+ 				Source:      "cgroup",
+ 				Options:     []string{"ro", "nosuid", "noexec", "nodev"},
+ 			},
+-			{
+-				Destination: "/dev/mqueue",
+-				Type:        "mqueue",
+-				Source:      "mqueue",
+-				Options:     []string{"nosuid", "noexec", "nodev"},
+-			},
+ 			{
+ 				Destination: "/dev/shm",
+ 				Type:        "tmpfs",

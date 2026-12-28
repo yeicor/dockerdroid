@@ -62,7 +62,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Start engine automatically with the app", fontSize = 13.sp)
                     Text(
-                        "Runs the daemon in a foreground service with a persistent notification.",
+                        "Runs rootd, real dockerd and containerd as root (via su: Magisk, KernelSU or APatch) in a foreground service with a persistent notification.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -121,7 +121,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             Text(
                 "Default workspace: ${AppPrefs.workspaceRoot(context)}\n" +
                     "The default lives under Android/data/<package>/files so it is accessible over USB/adb without extra permissions. " +
-                    "To bind arbitrary /storage/emulated/0 paths, grant storage / all-files access. Remember PRoot bind mounts are writable even when marked :ro and are not a security boundary.",
+                    "To create or pick arbitrary /storage/emulated/0 paths, grant storage / all-files access. Workspaces are real host bind mounts; containers run as root in the host user namespace and share the host PID/IPC context, so they are not a hostile-code sandbox.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -152,7 +152,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                                     withContext(Dispatchers.IO) {
                                         EngineApi(running.handshake).setDns(servers)
                                     }
-                                    message = "DNS applied to engine resolv.conf"
+                                    message = "DNS saved; new or restarted containers use the updated nameservers"
                                     error = null
                                 } catch (e: CancellationException) {
                                     throw e
@@ -170,7 +170,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 },
             ) { Text("Apply DNS") }
             Text(
-                "If left empty, the engine reads Android net.dns* properties (or falls back to 1.1.1.1 / 8.8.8.8) and writes container /etc/resolv.conf.",
+                "If left empty, rootd reads Android net.dns* properties (or falls back to 1.1.1.1 / 8.8.8.8) and writes /data/resolv.cfg, which the patched dockerd/Go resolver and container /etc/resolv.conf use.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -215,7 +215,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                                     EngineApi(running.handshake).setAuth(registry.trim(), username, password)
                                 }
                                 password = ""
-                                message = "Saved registry credentials in engine config.json (app-private)"
+                                message = "Saved registry credentials for rootd (root-only storage in /data/local/tmp/dockerdroid/auth.json)"
                                 error = null
                             } catch (e: CancellationException) {
                                 throw e
@@ -233,7 +233,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         SectionCard("Engine log") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Last daemon output (tail). Full log: engine-data/engine.log",
+                    "Last rootd/dockerd output (tail). Full log: engine-data/engine.log",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -254,16 +254,18 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         message?.let { Text(it, color = OkGreen, fontSize = 12.sp) }
         error?.let { Text(it, color = ErrRed, fontSize = 12.sp) }
 
-        SectionCard("About & verification status") {
+        SectionCard("About & runtime provenance") {
             Text(
-                "DockerDroid AI bundles a static Go ARM64 engine with the Termux PRoot runtime (GPL-2.0), libtalloc (GPL-3.0) and libandroid-shmem (BSD-3-Clause). " +
-                    "Third-party notices and checksums are extracted to the app's runtime directory; xterm.js (MIT) is bundled offline for the terminal UI.",
+                "DockerDroid AI bundles real ARM64 Docker/Linux userspace: a source-patched Moby dockerd, containerd, containerd-shim-runc-v2, runc, Docker CLI, Docker Compose v5, docker-proxy, docker-init and the rootd helper. " +
+                    "Binaries are gzip-compressed in the APK and extracted by rootd to /data/local/tmp/dockerdroid/bin; no CPU emulation is included. " +
+                    "Third-party notices and checksums are under assets/docker in the APK and repo; xterm.js (MIT) is bundled offline for the terminal UI.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "This environment could not run adb against a physical ARM64 Android device and had no Android emulator/system image installed. " +
-                    "Go unit/integration tests and the Gradle APK build were executed, but PRoot execution, registry networking and OpenCode TUI behavior on-device remain unverified until installed and checked on the phone.",
+                "This app requires root via su (Magisk, KernelSU or APatch). Magisk/KernelSU prompt for access; on APatch enable DockerDroid AI in the APatch Superuser package list (APatch has no interactive prompt). " +
+                    "Tested on a rooted ARM64 Android device running LineageOS; the stock kernel lacks PID/IPC namespaces and container seccomp profiles are disabled with --seccomp-profile=unconfined, so containers share the host PID/IPC context and are not a security sandbox. " +
+                    "Images/containers are stored under /data/local/tmp/dockerdroid and persist across engine restarts; stopping the engine kills running containers and removes its networking rules.",
                 fontSize = 12.sp,
                 color = WarnAmber,
             )

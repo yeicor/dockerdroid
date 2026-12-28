@@ -1,0 +1,1063 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+func (b *bridge) registerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/info", b.handleInfo)
+	mux.HandleFunc("GET /v1/images", b.handleImagesList)
+	mux.HandleFunc("POST /v1/images/pull", b.handleImagesPull)
+	mux.HandleFunc("POST /v1/images/remove", b.handleImagesRemove)
+	mux.HandleFunc("GET /v1/containers", b.handleContainersList)
+	mux.HandleFunc("POST /v1/containers", b.handleContainerCreate)
+	mux.HandleFunc("GET /v1/containers/{ref}", b.handleContainerGet)
+	mux.HandleFunc("POST /v1/containers/{ref}/start", b.handleContainerStart)
+	mux.HandleFunc("POST /v1/containers/{ref}/stop", b.handleContainerStop)
+	mux.HandleFunc("POST /v1/containers/{ref}/restart", b.handleContainerRestart)
+	mux.HandleFunc("POST /v1/containers/{ref}/kill", b.handleContainerKill)
+	mux.HandleFunc("DELETE /v1/containers/{ref}", b.handleContainerRemove)
+	mux.HandleFunc("GET /v1/containers/{ref}/logs", b.handleContainerLogs)
+	mux.HandleFunc("POST /v1/containers/{ref}/exec", b.handleContainerExec)
+	mux.HandleFunc("GET /v1/sessions", b.handleSessionsList)
+	mux.HandleFunc("GET /v1/sessions/{id}", b.handleSessionGet)
+	mux.HandleFunc("DELETE /v1/sessions/{id}", b.handleSessionKill)
+	mux.HandleFunc("GET /v1/sessions/{id}/attach", b.handleSessionAttach)
+	mux.HandleFunc("POST /v1/dns", b.handleDNS)
+	mux.HandleFunc("POST /v1/auth", b.handleAuth)
+	mux.HandleFunc("POST /v1/shutdown", b.handleShutdown)
+}
+
+func encodeBase64(b []byte) string {
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+func (b *bridge) handleInfo(w http.ResponseWriter, r *http.Request) {
+	var info, ver map[string]any
+	if _, _, err := b.d.doJSON(8*time.Second, "GET", "/info", nil, &info); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	_, _, _ = b.d.doJSON(5*time.Second, "GET", "/version", nil, &ver)
+	engineVersion := asString(ver["Version"])
+	if engineVersion == "" {
+		engineVersion = b.engineVersion
+	}
+	apiVersion := asString(ver["ApiVersion"])
+	if apiVersion == "" {
+		apiVersion = b.apiVersion
+	}
+	running := int(asNum(info["ContainersRunning"]))
+	stopped := int(asNum(info["ContainersStopped"]))
+	images := int(asNum(info["Images"]))
+	volumes := 0
+	var volResp struct {
+		Volumes []map[string]any `json:"Volumes"`
+	}
+	if _, _, err := b.d.doJSON(5*time.Second, "GET", "/volumes", nil, &volResp); err == nil {
+		volumes = len(volResp.Volumes)
+	}
+	free, total := storageStats(dataRoot)
+	arch := asString(info["Architecture"])
+	if arch == "" {
+		arch = "arm64"
+	}
+	osName := asString(info["OperatingSystem"])
+	if osName == "" {
+		osName = "Linux (Android)"
+	}
+	driver := asString(info["Driver"])
+	if driver == "" {
+		driver = "overlay2"
+	}
+	checks := []map[string]any{
+		{
+			"name":   "Root Docker daemon",
+			"ok":     true,
+			"detail": fmt.Sprintf("Patched Moby dockerd %s running as root as a child of rootd (pid %d).", engineVersion, os.Getpid()),
+			"fix":    "",
+		},
+		{
+			"name":   "Docker Engine API",
+			"ok":     true,
+			"detail": fmt.Sprintf("Docker Engine API %s on %s; bridge guarded by a per-start bearer token on %s.", apiVersion, sockPath, b.addr),
+			"fix":    "",
+		},
+		{
+			"name":   "Storage driver",
+			"ok":     true,
+			"detail": fmt.Sprintf("%s on %s", driver, asString(info["DockerRootDir"])),
+			"fix":    "",
+		},
+		{
+			"name":   "Bridge networking & port publishing",
+			"ok":     true,
+			"detail": "docker0 bridge, MASQUERADE + Android policy routing by rootd; published ports use docker-proxy because Android iptables lacks addrtype (dockerd --iptables=false).",
+			"fix":    "",
+		},
+		{
+			"name":   "Docker CLI, Compose and socket inside containers",
+			"ok":     true,
+			"detail": "Real docker CLI, Compose v5 plugin and /var/run/docker.sock are bind-mounted automatically by rootd.",
+			"fix":    "",
+		},
+		{
+			"name":   "PID/IPC namespace isolation",
+			"ok":     false,
+			"detail": "Stock LineageOS ARM64 has CONFIG_PID_NS/CONFIG_IPC_NS/CONFIG_SYSVIPC/CONFIG_POSIX_MQUEUE disabled. Patched dockerd omits PID and IPC namespaces, so containers share the host PID/IPC context.",
+			"fix":    "Requires a custom kernel to restore namespace isolation; Docker itself runs fine without them. Do not treat containers as a hostile-code sandbox.",
+		},
+		{
+			"name":   "Container seccomp profiles",
+			"ok":     false,
+			"detail": "Disabled with dockerd --seccomp-profile=unconfined. APatch/KernelPatch su clears the seccomp mode of app-spawned root processes but leaves the app's filter chain attached; installing any new OCI seccomp profile re-enables that stale filter and crashes runc init with SIGSYS on setgroups.",
+			"fix":    "Containers still use mount/UTS/net/cgroup namespaces and dropped capabilities, but they are not an untrusted-code sandbox. A custom kernel/root implementation that fully detaches seccomp filters would allow re-enabling profiles.",
+		},
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":               engineVersion,
+		"dataDir":               dataRoot,
+		"runtimeDir":            runtimeDir,
+		"operatingSystem":       osName,
+		"architecture":          arch,
+		"nativeDockerSupported": true,
+		"nativeDockerReason": "Real Docker Engine (source-patched Moby dockerd " + engineVersion + ") runs natively as root on ARM64 with overlay2 and bridge networking. " +
+			"Because the stock LineageOS kernel lacks CONFIG_PID_NS/CONFIG_IPC_NS/CONFIG_SYSVIPC/CONFIG_POSIX_MQUEUE, dockerd omits PID and IPC namespaces and /dev/mqueue mounts; containers share the host PID/IPC context. " +
+			"Android's iptables lacks addrtype, so dockerd runs with --iptables=false and rootd installs policy routing/NAT while docker-proxy publishes ports. " +
+			"Container seccomp profiles are disabled (--seccomp-profile=unconfined) because APatch/KernelPatch su leaves the app seccomp filter chain attached when clearing seccomp mode, so applying a new profile re-activates the stale app filter. No emulation is used.",
+		"hostNetworking":    false,
+		"emulation":         false,
+		"pidNamespace":      "shared with Android host (patched dockerd omits PID namespace)",
+		"runningContainers": running,
+		"stoppedContainers": stopped,
+		"images":            images,
+		"volumes":           volumes,
+		"storageFreeBytes":  free,
+		"storageTotalBytes": total,
+		"checks":            checks,
+		"features": []string{
+			"real Moby dockerd " + engineVersion,
+			"containerd + runc + overlay2",
+			"native linux/arm64 only",
+			"bridge networking + policy routing",
+			"docker-proxy published ports",
+			"docker CLI + Compose v5 in containers",
+			"nested Docker via /var/run/docker.sock",
+		},
+	})
+}
+
+func imagePath(ref string) string {
+	parts := strings.Split(ref, "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return strings.Join(parts, "/")
+}
+
+func (b *bridge) handleImagesList(w http.ResponseWriter, r *http.Request) {
+	var list []map[string]any
+	if _, _, err := b.d.doJSON(15*time.Second, "GET", "/images/json", nil, &list); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	arr := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		arr = append(arr, mapImageFromList(item))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"images": arr})
+}
+
+func splitRefForPull(ref string) (fromImage, tag string) {
+	r := strings.TrimSpace(ref)
+	if strings.Contains(r, "@") {
+		return r, ""
+	}
+	lastSlash := strings.LastIndex(r, "/")
+	lastColon := strings.LastIndex(r, ":")
+	if lastColon > lastSlash {
+		return r[:lastColon], r[lastColon+1:]
+	}
+	return r, ""
+}
+
+func (b *bridge) pullImage(ctx context.Context, ref, platform string) error {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return errors.New("image reference is required")
+	}
+	platform = strings.TrimSpace(platform)
+	if platform != "" && platform != "linux/arm64" && platform != "linux/aarch64" {
+		return fmt.Errorf("unsupported platform %s: DockerDroid only runs native linux/arm64 images (no emulation)", platform)
+	}
+	fromImage, tag := splitRefForPull(ref)
+	q := url.Values{}
+	q.Set("fromImage", fromImage)
+	if tag != "" {
+		q.Set("tag", tag)
+	}
+	q.Set("platform", "linux/arm64")
+	headers := map[string]string{}
+	if auth := b.auth.headerFor(ref); auth != "" {
+		headers["X-Registry-Auth"] = auth
+	}
+	resp, err := b.d.doRaw(ctx, "POST", "/images/create?"+q.Encode(), nil, headers)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+		return &dockerStatusError{Status: resp.StatusCode, Message: dockerErrorMessage(data, resp.StatusCode)}
+	}
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var ev map[string]any
+		if err := dec.Decode(&ev); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return fmt.Errorf("reading pull stream: %w", err)
+		}
+		if msg := asString(ev["error"]); msg != "" {
+			return errors.New(msg)
+		}
+		if ed := asMap(ev["errorDetail"]); ed != nil {
+			if msg := asString(ed["message"]); msg != "" {
+				return errors.New(msg)
+			}
+		}
+	}
+	return nil
+}
+
+func (b *bridge) imageInfo(ref string) map[string]any {
+	var inspect map[string]any
+	if _, _, err := b.d.doJSON(10*time.Second, "GET", "/images/"+imagePath(ref)+"/json", nil, &inspect); err == nil {
+		return mapImageFromInspect(inspect)
+	}
+	var list []map[string]any
+	if _, _, err := b.d.doJSON(10*time.Second, "GET", "/images/json", nil, &list); err == nil {
+		norm := normalizeImageRef(ref)
+		for _, item := range list {
+			for _, tag := range stringSlice(item["RepoTags"]) {
+				if tag == ref || tag == norm || normalizeImageRef(tag) == norm {
+					return mapImageFromList(item)
+				}
+			}
+		}
+	}
+	return map[string]any{
+		"id":       "",
+		"repoTags": []string{normalizeImageRef(ref)},
+		"platform": "linux/arm64",
+		"size":     int64(0),
+		"created":  time.Now().UTC().Format(time.RFC3339),
+		"source":   "registry",
+	}
+}
+
+func (b *bridge) handleImagesPull(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Ref      string `json:"ref"`
+		Platform string `json:"platform"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if err := b.pullImage(r.Context(), req.Ref, req.Platform); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"image":  b.imageInfo(req.Ref),
+		"status": "pulled",
+	})
+}
+
+func (b *bridge) handleImagesRemove(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Refs  []string `json:"refs"`
+		Force bool     `json:"force"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	removed := make([]string, 0, len(req.Refs))
+	for _, ref := range req.Refs {
+		ref = strings.TrimSpace(ref)
+		if ref == "" {
+			continue
+		}
+		q := "?force=0"
+		if req.Force {
+			q = "?force=1"
+		}
+		if _, _, err := b.d.doJSON(30*time.Second, "DELETE", "/images/"+imagePath(ref)+q, nil, nil); err != nil {
+			writeDockerErr(w, err)
+			return
+		}
+		removed = append(removed, ref)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"removed": removed})
+}
+
+func (b *bridge) handleContainersList(w http.ResponseWriter, r *http.Request) {
+	items, err := b.d.listContainers(true)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	arr := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		arr = append(arr, containerFromList(item))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"containers": arr})
+}
+
+func (b *bridge) inspectContainer(ref string) (map[string]any, error) {
+	var item map[string]any
+	if _, _, err := b.d.doJSON(10*time.Second, "GET", "/containers/"+url.PathEscape(ref)+"/json", nil, &item); err != nil {
+		return nil, err
+	}
+	return containerFromInspect(item), nil
+}
+
+func (b *bridge) handleContainerGet(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	c, err := b.inspectContainer(ref)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"container": c})
+}
+
+type createContainerRequest struct {
+	Image              string            `json:"image"`
+	Name               string            `json:"name"`
+	Entrypoint         []string          `json:"entrypoint"`
+	OverrideEntrypoint bool              `json:"overrideEntrypoint"`
+	Cmd                []string          `json:"cmd"`
+	OverrideCmd        bool              `json:"overrideCmd"`
+	Workdir            string            `json:"workdir"`
+	Env                []string          `json:"env"`
+	Binds              []string          `json:"binds"`
+	Labels             map[string]string `json:"labels"`
+	Agent              string            `json:"agent"`
+	PullIfMissing      bool              `json:"pullIfMissing"`
+	Tty                bool              `json:"tty"`
+	OpenStdin          bool              `json:"openStdin"`
+}
+
+func bindDestination(spec string) string {
+	parts := strings.Split(spec, ":")
+	if len(parts) >= 2 {
+		return parts[1]
+	}
+	return ""
+}
+
+func envHasKey(env []string, key string) bool {
+	prefix := key + "="
+	for _, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
+	var req createContainerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	req.Image = strings.TrimSpace(req.Image)
+	if req.Image == "" {
+		writeErr(w, http.StatusBadRequest, "image is required")
+		return
+	}
+	if req.PullIfMissing {
+		if _, _, err := b.d.doJSON(10*time.Second, "GET", "/images/"+imagePath(normalizeImageRef(req.Image))+"/json", nil, nil); err != nil {
+			if isDockerNotFound(err) {
+				if err := b.pullImage(r.Context(), req.Image, ""); err != nil {
+					writeDockerErr(w, err)
+					return
+				}
+			}
+		}
+	}
+	binds := append([]string{}, req.Binds...)
+	haveDest := map[string]bool{}
+	for _, spec := range binds {
+		if dest := bindDestination(spec); dest != "" {
+			haveDest[dest] = true
+		}
+	}
+	injected := []struct {
+		spec string
+		dest string
+	}{
+		{filepath.Join(binDir, "docker") + ":/usr/local/bin/docker:ro", "/usr/local/bin/docker"},
+		{filepath.Join(binDir, "docker-compose") + ":/usr/local/libexec/docker/cli-plugins/docker-compose:ro", "/usr/local/libexec/docker/cli-plugins/docker-compose"},
+		{sockPath + ":/var/run/docker.sock", "/var/run/docker.sock"},
+	}
+	for _, inj := range injected {
+		if !haveDest[inj.dest] {
+			binds = append(binds, inj.spec)
+		}
+	}
+	env := append([]string{}, req.Env...)
+	if !envHasKey(env, "DOCKER_HOST") {
+		env = append(env, "DOCKER_HOST=unix:///var/run/docker.sock")
+	}
+	labels := map[string]string{}
+	for k, v := range req.Labels {
+		labels[k] = v
+	}
+	if req.Agent != "" {
+		labels["dockerdroid.agent"] = req.Agent
+	}
+	body := map[string]any{
+		"Image":      req.Image,
+		"Tty":        req.Tty,
+		"OpenStdin":  req.OpenStdin,
+		"Env":        env,
+		"Labels":     labels,
+		"HostConfig": map[string]any{"Binds": binds},
+	}
+	if req.OverrideEntrypoint {
+		if req.Entrypoint == nil {
+			body["Entrypoint"] = []string{}
+		} else {
+			body["Entrypoint"] = req.Entrypoint
+		}
+	}
+	if req.OverrideCmd && req.Cmd != nil {
+		body["Cmd"] = req.Cmd
+	}
+	if req.Workdir != "" {
+		body["WorkingDir"] = req.Workdir
+	}
+	path := "/containers/create"
+	if strings.TrimSpace(req.Name) != "" {
+		path += "?name=" + url.QueryEscape(strings.TrimSpace(req.Name))
+	}
+	var resp struct {
+		Id       string   `json:"Id"`
+		Warnings []string `json:"Warnings"`
+	}
+	if _, _, err := b.d.doJSON(60*time.Second, "POST", path, body, &resp); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	c, err := b.inspectContainer(resp.Id)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"container": c})
+}
+
+func isDockerStatus(err error, status int) bool {
+	var de *dockerStatusError
+	return errors.As(err, &de) && de.Status == status
+}
+
+func (b *bridge) respondContainer(w http.ResponseWriter, ref string) {
+	c, err := b.inspectContainer(ref)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"container": c})
+}
+
+func (b *bridge) handleContainerStart(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	_, _, err := b.d.doJSON(90*time.Second, "POST", "/containers/"+url.PathEscape(ref)+"/start", nil, nil)
+	if err != nil && !isDockerStatus(err, http.StatusNotModified) {
+		writeDockerErr(w, err)
+		return
+	}
+	b.respondContainer(w, ref)
+}
+
+func (b *bridge) handleContainerStop(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	var req struct {
+		TimeoutSeconds int `json:"timeoutSeconds"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.TimeoutSeconds < 0 {
+		req.TimeoutSeconds = 10
+	}
+	path := fmt.Sprintf("/containers/%s/stop?t=%d", url.PathEscape(ref), req.TimeoutSeconds)
+	_, _, err := b.d.doJSON(90*time.Second, "POST", path, nil, nil)
+	if err != nil && !isDockerStatus(err, http.StatusNotModified) {
+		writeDockerErr(w, err)
+		return
+	}
+	b.respondContainer(w, ref)
+}
+
+func (b *bridge) handleContainerRestart(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	var req struct {
+		TimeoutSeconds int `json:"timeoutSeconds"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.TimeoutSeconds < 0 {
+		req.TimeoutSeconds = 10
+	}
+	path := fmt.Sprintf("/containers/%s/restart?t=%d", url.PathEscape(ref), req.TimeoutSeconds)
+	if _, _, err := b.d.doJSON(120*time.Second, "POST", path, nil, nil); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	b.respondContainer(w, ref)
+}
+
+func (b *bridge) handleContainerKill(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	path := "/containers/" + url.PathEscape(ref) + "/kill"
+	if signal := r.URL.Query().Get("signal"); signal != "" {
+		path += "?signal=" + url.QueryEscape(signal)
+	}
+	if _, _, err := b.d.doJSON(30*time.Second, "POST", path, nil, nil); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (b *bridge) handleContainerRemove(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	force := "0"
+	if r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true" {
+		force = "1"
+	}
+	vols := "0"
+	if r.URL.Query().Get("volumes") == "1" || r.URL.Query().Get("volumes") == "true" {
+		vols = "1"
+	}
+	path := fmt.Sprintf("/containers/%s?force=%s&v=%s", url.PathEscape(ref), force, vols)
+	if _, _, err := b.d.doJSON(90*time.Second, "DELETE", path, nil, nil); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func demuxDockerLogs(data []byte) string {
+	var out bytes.Buffer
+	i := 0
+	for i+8 <= len(data) {
+		if data[i] > 2 || data[i+1] != 0 || data[i+2] != 0 || data[i+3] != 0 {
+			return string(data)
+		}
+		size := int(binary.BigEndian.Uint32(data[i+4 : i+8]))
+		if size < 0 || i+8+size > len(data) {
+			return string(data)
+		}
+		out.Write(data[i+8 : i+8+size])
+		i += 8 + size
+	}
+	if i == len(data) {
+		return out.String()
+	}
+	return string(data)
+}
+
+func (b *bridge) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	tail := r.URL.Query().Get("tail")
+	if tail == "" {
+		tail = "200"
+	}
+	path := fmt.Sprintf("/containers/%s/logs?stdout=1&stderr=1&tail=%s", url.PathEscape(ref), url.QueryEscape(tail))
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	resp, err := b.d.doRaw(ctx, "GET", path, nil, nil)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		writeErr(w, resp.StatusCode, dockerErrorMessage(data, resp.StatusCode))
+		return
+	}
+	text := demuxDockerLogs(data)
+	var inspect struct {
+		Config struct {
+			Tty bool `json:"Tty"`
+		} `json:"Config"`
+	}
+	if _, _, err := b.d.doJSON(5*time.Second, "GET", "/containers/"+url.PathEscape(ref)+"/json", nil, &inspect); err == nil && inspect.Config.Tty {
+		text = string(data)
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, text)
+}
+
+type execRequest struct {
+	Cmd       []string `json:"cmd"`
+	Tty       bool     `json:"tty"`
+	OpenStdin bool     `json:"openStdin"`
+	Workdir   string   `json:"workdir"`
+	Env       []string `json:"env"`
+}
+
+func (b *bridge) handleContainerExec(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	var req execRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if len(req.Cmd) == 0 {
+		writeErr(w, http.StatusBadRequest, "cmd is required")
+		return
+	}
+	body := map[string]any{
+		"AttachStdin":  req.OpenStdin,
+		"AttachStdout": true,
+		"AttachStderr": true,
+		"Tty":          req.Tty,
+		"Cmd":          req.Cmd,
+	}
+	if req.Workdir != "" {
+		body["WorkingDir"] = req.Workdir
+	}
+	if len(req.Env) > 0 {
+		body["Env"] = req.Env
+	}
+	var resp struct {
+		Id string `json:"Id"`
+	}
+	if _, _, err := b.d.doJSON(20*time.Second, "POST", "/containers/"+url.PathEscape(ref)+"/exec", body, &resp); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	if resp.Id == "" {
+		writeErr(w, http.StatusInternalServerError, "Docker did not return an exec id")
+		return
+	}
+	sess := &execSession{
+		ID:          resp.Id,
+		ContainerID: ref,
+		Title:       strings.Join(req.Cmd, " "),
+		Command:     strings.Join(req.Cmd, " "),
+		Tty:         req.Tty,
+		Running:     false,
+		ExitCode:    0,
+	}
+	b.sessionsMu.Lock()
+	b.sessions[sess.ID] = sess
+	b.sessionsMu.Unlock()
+	writeJSON(w, http.StatusCreated, map[string]any{"session": sess.view()})
+}
+
+func (b *bridge) getSession(id string) *execSession {
+	b.sessionsMu.Lock()
+	defer b.sessionsMu.Unlock()
+	return b.sessions[id]
+}
+
+func (b *bridge) handleSessionsList(w http.ResponseWriter, r *http.Request) {
+	b.sessionsMu.Lock()
+	arr := make([]map[string]any, 0, len(b.sessions))
+	for _, s := range b.sessions {
+		arr = append(arr, s.view())
+	}
+	b.sessionsMu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": arr})
+}
+
+func (b *bridge) handleSessionGet(w http.ResponseWriter, r *http.Request) {
+	s := b.getSession(r.PathValue("id"))
+	if s == nil {
+		writeErr(w, http.StatusNotFound, "session not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session": s.view()})
+}
+
+type dockerExecInspect struct {
+	ID       string `json:"ID"`
+	Running  bool   `json:"Running"`
+	ExitCode int    `json:"ExitCode"`
+	Pid      int    `json:"Pid"`
+}
+
+func (b *bridge) inspectExec(id string) (dockerExecInspect, error) {
+	var out dockerExecInspect
+	_, _, err := b.d.doJSON(5*time.Second, "GET", "/exec/"+url.PathEscape(id)+"/json", nil, &out)
+	return out, err
+}
+
+func (b *bridge) killExecProcess(id string) {
+	info, err := b.inspectExec(id)
+	if err != nil {
+		return
+	}
+	if info.Pid > 1 {
+		_ = syscall.Kill(info.Pid, syscall.SIGKILL)
+	}
+}
+
+func (b *bridge) waitExecExit(id string, timeout time.Duration) int {
+	deadline := time.Now().Add(timeout)
+	code := -1
+	for {
+		info, err := b.inspectExec(id)
+		if err == nil {
+			if !info.Running {
+				return info.ExitCode
+			}
+			code = -1
+		}
+		if time.Now().After(deadline) {
+			return code
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+}
+
+func (b *bridge) handleSessionKill(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	b.sessionsMu.Lock()
+	sess := b.sessions[id]
+	delete(b.sessions, id)
+	b.sessionsMu.Unlock()
+	if sess != nil {
+		sess.mu.Lock()
+		raw := sess.raw
+		sess.mu.Unlock()
+		b.killExecProcess(id)
+		if raw != nil {
+			_ = raw.Close()
+		}
+		sess.mu.Lock()
+		sess.Running = false
+		sess.ExitCode = -1
+		sess.raw = nil
+		sess.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (b *bridge) handleContainerExecKillAlias(w http.ResponseWriter, r *http.Request) {
+	writeErr(w, http.StatusNotFound, "not found")
+}
+
+func (b *bridge) handleDNS(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Servers []string `json:"servers"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if err := writeResolvServers(req.Servers); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (b *bridge) handleAuth(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Registry string `json:"registry"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Registry) == "" {
+		writeErr(w, http.StatusBadRequest, "registry is required")
+		return
+	}
+	if err := b.auth.set(req.Registry, req.Username, req.Password); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (b *bridge) handleShutdown(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	}()
+}
+
+var wsUpgrader = websocket.Upgrader{
+	ReadBufferSize:  32 * 1024,
+	WriteBufferSize: 32 * 1024,
+	CheckOrigin:     wsUpgraderCheck,
+}
+
+type wsInMessage struct {
+	Type string `json:"type"`
+	Data string `json:"data"`
+	Cols int    `json:"cols"`
+	Rows int    `json:"rows"`
+}
+
+func (b *bridge) dialExecStart(id string, tty bool) (net.Conn, *bufio.Reader, error) {
+	raw, err := net.Dial("unix", sockPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	body := fmt.Sprintf(`{"Detach":false,"Tty":%t}`, tty)
+	req := fmt.Sprintf(
+		"POST %s/exec/%s/start HTTP/1.1\r\n"+
+			"Host: docker\r\n"+
+			"User-Agent: Docker-Client\r\n"+
+			"Content-Type: application/json\r\n"+
+			"Connection: Upgrade\r\n"+
+			"Upgrade: tcp\r\n"+
+			"Content-Length: %d\r\n\r\n%s",
+		dockerAPIPrefix, url.PathEscape(id), len(body), body,
+	)
+	if _, err := io.WriteString(raw, req); err != nil {
+		_ = raw.Close()
+		return nil, nil, err
+	}
+	br := bufio.NewReaderSize(raw, 32*1024)
+	statusLine, err := br.ReadString('\n')
+	if err != nil {
+		_ = raw.Close()
+		return nil, nil, err
+	}
+	statusLine = strings.TrimSpace(statusLine)
+	fields := strings.Fields(statusLine)
+	code := 0
+	if len(fields) >= 2 {
+		code, _ = strconv.Atoi(fields[1])
+	}
+	if code != http.StatusSwitchingProtocols && code != http.StatusOK {
+		// Drain headers and return the daemon error message.
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil || strings.TrimSpace(line) == "" {
+				break
+			}
+		}
+		data, _ := io.ReadAll(io.LimitReader(br, 4096))
+		_ = raw.Close()
+		return nil, nil, fmt.Errorf("Docker exec start failed (HTTP %d): %s", code, dockerErrorMessage(data, code))
+	}
+	// Consume response headers up to the blank line, preserving any bytes
+	// already buffered in br as the start of the exec stream.
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			_ = raw.Close()
+			return nil, nil, err
+		}
+		if strings.TrimSpace(line) == "" {
+			break
+		}
+	}
+	return raw, br, nil
+}
+
+func (b *bridge) resizeExec(id string, cols, rows int) {
+	if cols <= 0 || rows <= 0 {
+		return
+	}
+	q := url.Values{}
+	q.Set("h", strconv.Itoa(rows))
+	q.Set("w", strconv.Itoa(cols))
+	_, _, _ = b.d.doJSON(5*time.Second, "POST", "/exec/"+url.PathEscape(id)+"/resize?"+q.Encode(), nil, nil)
+}
+
+// dockerStreamReader strips Docker's 8-byte multiplexed stream headers from
+// non-TTY exec output.
+type dockerStreamReader struct {
+	r         *bufio.Reader
+	remaining int
+}
+
+func (d *dockerStreamReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for d.remaining == 0 {
+		var hdr [8]byte
+		if _, err := io.ReadFull(d.r, hdr[:]); err != nil {
+			return 0, err
+		}
+		d.remaining = int(binary.BigEndian.Uint32(hdr[4:8]))
+	}
+	if len(p) > d.remaining {
+		p = p[:d.remaining]
+	}
+	n, err := d.r.Read(p)
+	d.remaining -= n
+	return n, err
+}
+
+func (b *bridge) handleSessionAttach(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	sess := b.getSession(id)
+	if sess == nil {
+		writeErr(w, http.StatusNotFound, "session not found")
+		return
+	}
+	sess.mu.Lock()
+	already := sess.Running
+	tty := sess.Tty
+	sess.mu.Unlock()
+	if already {
+		writeErr(w, http.StatusConflict, "session is already attached")
+		return
+	}
+	conn, err := wsUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	var writeMu sync.Mutex
+	send := func(v any) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return conn.WriteJSON(v)
+	}
+	sendErr := func(msg string) {
+		_ = send(map[string]any{"type": "error", "message": msg})
+	}
+	raw, br, err := b.dialExecStart(id, tty)
+	if err != nil {
+		sendErr(err.Error())
+		return
+	}
+	sess.mu.Lock()
+	sess.Running = true
+	sess.ExitCode = 0
+	sess.raw = raw
+	sess.mu.Unlock()
+	var rawMu sync.Mutex
+	writeRaw := func(data []byte) error {
+		rawMu.Lock()
+		defer rawMu.Unlock()
+		_, err := raw.Write(data)
+		return err
+	}
+	closeRaw := func() {
+		rawMu.Lock()
+		_ = raw.Close()
+		rawMu.Unlock()
+	}
+	var stream io.Reader = br
+	if !tty {
+		stream = &dockerStreamReader{r: br}
+	}
+	dockerDone := make(chan struct{})
+	go func() {
+		defer close(dockerDone)
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := stream.Read(buf)
+			if n > 0 {
+				if send(map[string]any{
+					"type": "data",
+					"data": base64.StdEncoding.EncodeToString(buf[:n]),
+				}) != nil {
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	wsClosed := make(chan struct{})
+	go func() {
+		defer close(wsClosed)
+		for {
+			var msg wsInMessage
+			if err := conn.ReadJSON(&msg); err != nil {
+				return
+			}
+			switch msg.Type {
+			case "input":
+				data, err := base64.StdEncoding.DecodeString(msg.Data)
+				if err != nil || len(data) == 0 {
+					continue
+				}
+				if err := writeRaw(data); err != nil {
+					return
+				}
+			case "resize":
+				if msg.Cols > 0 && msg.Rows > 0 {
+					go b.resizeExec(id, msg.Cols, msg.Rows)
+				}
+			}
+		}
+	}()
+	finalCode := -1
+	select {
+	case <-dockerDone:
+		info, ierr := b.inspectExec(id)
+		if ierr == nil && info.Running {
+			b.killExecProcess(id)
+			finalCode = -1
+		} else if ierr == nil {
+			finalCode = info.ExitCode
+		}
+		_ = send(map[string]any{"type": "exit", "code": finalCode})
+	case <-wsClosed:
+		info, ierr := b.inspectExec(id)
+		if ierr == nil && info.Running {
+			b.killExecProcess(id)
+		}
+		closeRaw()
+		select {
+		case <-dockerDone:
+		case <-time.After(3 * time.Second):
+		}
+	}
+	sess.mu.Lock()
+	sess.Running = false
+	sess.ExitCode = finalCode
+	sess.raw = nil
+	sess.mu.Unlock()
+	closeRaw()
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+}

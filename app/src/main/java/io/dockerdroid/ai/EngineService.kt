@@ -54,7 +54,7 @@ class EngineService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, buildNotification("Starting native ARM64 container engine…"))
+        startForeground(NOTIFICATION_ID, buildNotification("Starting rootd + real Docker daemon via su…"))
         when (intent?.action) {
             ACTION_STOP -> {
                 executor.execute {
@@ -70,8 +70,8 @@ class EngineService : Service() {
                     EngineController.startBlocking()
                     val status = EngineController.status.value
                     val text = when (status) {
-                        is EngineStatus.Running -> "Running · API ${status.handshake.listenAddr}"
-                        is EngineStatus.Error -> "Engine failed to start · open the app for diagnostics"
+                        is EngineStatus.Running -> "Running · Docker ${status.handshake.version} · API ${status.handshake.listenAddr}"
+                        is EngineStatus.Error -> "Engine failed to start · check root access and diagnostics in the app"
                         else -> "Starting…"
                     }
                     mainHandler.post {
@@ -100,7 +100,7 @@ class EngineService : Service() {
                 "Container engine",
                 NotificationManager.IMPORTANCE_LOW
             )
-            ch.description = "Keeps the Dockerdroid PRoot container engine running"
+            ch.description = "Keeps rootd and the real Docker daemon (dockerd/containerd) running"
             nm.createNotificationChannel(ch)
         }
     }

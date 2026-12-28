@@ -1,0 +1,20 @@
+--- a/src/net/dnsclient_unix.go
++++ b/src/net/dnsclient_unix.go
+@@ -366,7 +366,7 @@
+ var resolvConf resolverConfig
+ 
+ func getSystemDNSConfig() *dnsConfig {
+-	return getSystemDNSConfigNamed("/etc/resolv.conf")
++	return getSystemDNSConfigNamed("/data/resolv.cfg")
+ }
+ 
+ func getSystemDNSConfigNamed(path string) *dnsConfig {
+@@ -378,7 +378,7 @@
+ func (conf *resolverConfig) init() {
+ 	// Set dnsConfig and lastChecked so we don't parse
+ 	// resolv.conf twice the first time.
+-	conf.dnsConfig.Store(dnsReadConfig("/etc/resolv.conf"))
++	conf.dnsConfig.Store(dnsReadConfig("/data/resolv.cfg"))
+ 	conf.lastChecked = time.Now()
+ 
+ 	// Prepare ch so that only one update of resolverConfig may

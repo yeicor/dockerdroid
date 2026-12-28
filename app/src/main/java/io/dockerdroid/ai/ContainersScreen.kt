@@ -400,7 +400,7 @@ private fun CreateContainerDialog(
                     value = binds,
                     onValueChange = { binds = it },
                     label = { Text("Binds (one per line: host:guest[:ro])") },
-                    placeholder = { Text("/path/on/device:/workspace\nmyvol:/data") },
+                    placeholder = { Text("/path/on/device:/data\nmyvol:/workspace") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -426,7 +426,7 @@ private fun CreateContainerDialog(
                 }
                 error?.let { Text(it, color = ErrRed, fontSize = 12.sp) }
                 Text(
-                    "pullIfMissing is enabled: if the image is absent the engine pulls the native arm64 manifest from the registry. Non-arm64 images are rejected.",
+                    "pullIfMissing is enabled: if the image is absent dockerd pulls the native arm64 manifest from the registry. Non-arm64 images are rejected.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

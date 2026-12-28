@@ -7,9 +7,8 @@ local.properties
 .idea/
 .kotlin/
 # Go
-engine/bin/
-engine/coverage.out
-# Downloaded source archives/debs used by scripts/fetch-assets.sh
+rootd/bin/
+# Downloaded source archives/toolchains/binaries used by scripts/build-*.sh
 .cache/
 # Local signing / test artifacts
 *.jks

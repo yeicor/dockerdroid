@@ -61,7 +61,7 @@ fun AppRoot(activity: MainActivity) {
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = "Native ARM64 PRoot engine · no emulation",
+                    text = "Real Docker Engine via su (Magisk/KernelSU/APatch) · native ARM64",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -1,147 +1,180 @@
 # DockerDroid AI
 
-DockerDroid AI is a single sideloaded Android app for the **ARM64 Android device on LineageOS** that provides a Docker-like container environment using a bundled, native **ARM64 PRoot** engine, plus a managed **OpenCode** container and terminal UI.
+DockerDroid AI is a sideloaded Android app for the rooted **ARM64 Android device on LineageOS** that runs the **real Docker Engine** natively on ARM64, plus a managed **OpenCode** container and terminal UI. There is no QEMU, no CPU emulation, no binary translation and no kernel recompile.
 
-> [!IMPORTANT]
-> Build-time verification only: this repository was developed in an environment with **no physical ARM64 Android device connected** (`adb devices` was empty) and **no Android emulator/system image installed**. The Go engine test suite, `go vet`, ARM64 cross-compilation, and the Gradle APK build pass, and the APK contents were inspected, but PRoot execution, registry networking, WebView terminal rendering, and OpenCode TUI behavior on a real device are **not yet verified**. Check the in-app Dashboard diagnostics after installing.
+The app launches a small privileged helper (`rootd`) through `su`. `rootd` stages the bundled Docker binaries, starts a source-patched Moby `dockerd` with stock `containerd`, `containerd-shim-runc-v2`, `runc`, `docker-proxy` and `docker-init`, configures Android networking, and exposes the real Docker Engine API on a root-only Unix socket plus a token-protected loopback API for the Android app.
+
+> Verified on a physical rooted ARM64 Android device running LineageOS 24 (Android 17) / arm64 with APatch/KernelPatch root: app-launched engine startup, diagnostics, image pull/arm64 enforcement, container lifecycle, non-TTY and TTY exec WebSocket sessions, logs, published ports, bridge DNS/internet, image builds, host Compose, nested Docker and Compose inside containers, and the OpenCode 1.19.6 container all pass. See [Verification status](#verification-status).
 
 ## What it does
 
-- Runs container root filesystems natively on `linux/arm64` under PRoot — **no QEMU, no x86 emulation, no binary translation**.
-- Pulls Docker/OCI images directly from registries by selecting the native `linux/arm64` manifest. Images that only publish other architectures are rejected with an explicit error.
-- Provides a Docker-compatible CLI shim (`/usr/local/bin/docker` inside containers, injected automatically) with common commands: `run`, `create`, `start`, `stop`, `restart`, `kill`, `rm`, `exec`, `attach`, `wait`, `logs`, `pull`, `tag`, `rmi`, `images`, `ps`, `inspect`, `version`, `info`, `build`, `login`, `logout`, `volume`, `network`, `system`, and a `compose` subset.
-- Supports a useful Dockerfile subset (multi-stage `FROM`, `ARG`, `RUN`, `COPY`/`ADD`, `ENV`, `WORKDIR`, `USER`, `CMD`, `ENTRYPOINT`, `EXPOSE`, `LABEL`, `VOLUME`, `STOPSIGNAL`, `SHELL`).
-- Supports a Docker Compose v2 subset: `up`, `down`, `ps`, `logs`, `build`, `pull`, `start`, `stop`, `restart`, `rm`, `config`.
-- Automatically injects the engine binary at `/usr/local/bin/docker` and bind-mounts the engine Unix socket at `/var/run/docker.sock` in every container, with `DOCKER_HOST=unix:///var/run/docker.sock` and `DOCKERDROID_PARENT_CONTAINER=<id>` set, so an agent inside a container can run normal `docker` and `docker compose` commands to create sibling containers.
-- Provisions a long-lived OpenCode container (`ghcr.io/anomalyco/opencode:latest` by default) with the workspace bind-mounted at `/workspace` and a persistent named volume `opencode-root` at `/root`, and attaches the OpenCode TUI over a WebSocket PTY rendered with vendored xterm.js.
-- Ships an offline, dark Material 3 Compose UI with tabs: **Dashboard**, **Images**, **Containers**, **Agent**, **Terminal**, and **Settings**, backed by a foreground service that keeps the engine alive.
+- Runs **real Docker Engine 29.10.2** (source-patched Moby `dockerd`), containerd 2.4.3, runc 1.5.3, Docker CLI 29.10.2, Docker Compose v5.8.1, docker-proxy and docker-init natively on `linux/arm64`. Only native ARM64 images are accepted; non-arm64 manifests are rejected (no emulation).
+- Provides the real Docker Engine API over `/data/local/tmp/dockerdroid/docker.sock`, so standard Docker tools including nested `docker` and `docker compose` work normally.
+- Automatically injects the real Docker CLI at `/usr/local/bin/docker`, the Compose plugin at `/usr/local/libexec/docker/cli-plugins/docker-compose`, the host socket at `/var/run/docker.sock`, and `DOCKER_HOST=unix:///var/run/docker.sock` into containers created through the app API.
+- Provisions a managed long-lived OpenCode container (`ghcr.io/anomalyco/opencode:latest` by default) with the host workspace mounted at the **same absolute path**, a persistent named volume `opencode-root` at `/root`, and an OpenCode TUI attached over a WebSocket PTY rendered with vendored xterm.js.
+- Ships a dark Material 3 Compose UI with **Dashboard**, **Images**, **Containers**, **Agent**, **Terminal** and **Settings**, backed by a foreground service that keeps `rootd` and `dockerd` alive.
 
-## Why not real Docker?
+## How real Docker runs on this kernel
 
-Native Docker cannot run on a stock LineageOS ARM64 kernel without recompiling it: the kernel is built with `# CONFIG_PID_NS is not set`, and PID namespaces cannot be added by APatch/KernelPatch at runtime. This project intentionally avoids kernel rebuilds so weekly LineageOS OTA updates continue to work. APatch root alone is therefore not sufficient.
+The stock LineageOS ARM64 kernel enables cgroup v2, overlayfs, FUSE, seccomp, bridge/veth/netfilter, and mount/UTS/net/cgroup namespaces, but it lacks `CONFIG_PID_NS`, `CONFIG_IPC_NS`, `CONFIG_SYSVIPC`, `CONFIG_POSIX_MQUEUE` and user namespaces. Instead of rebuilding the kernel (which would break weekly OTA updates), DockerDroid uses targeted patches and Android-specific plumbing:
 
-See [docs/docker-feasibility.md](docs/docker-feasibility.md) for the full analysis and the honest limitations of the PRoot fallback.
+- **Namespaces.** `scripts/patches/moby.patch` makes `dockerd` omit the PID namespace by default, omit the IPC namespace for non-host modes, and drop the default `/dev/mqueue` mount. Containers still get mount, UTS, network and cgroup namespaces, dropped capabilities and the normal OCI runtime, but they share the host PID and IPC context.
+- **Root user namespace.** Containers run as root in the host user namespace; there is no user-namespace isolation. The Docker daemon itself runs as root. Treat containers as trusted workloads, not as a hostile-code sandbox.
+- **Seccomp.** `dockerd` runs with `--seccomp-profile=unconfined`. With APatch/KernelPatch, `su` clears the seccomp mode of app-spawned root processes but leaves the app's filter chain attached; applying any OCI seccomp profile (even allow-all) re-activates that stale filter and crashes `runc` init with `SIGSYS` on `setgroups`. Leaving containers unconfined avoids this. This is another reason containers are not a security boundary.
+- **Networking.** Android's `iptables` lacks the `addrtype` match, so `dockerd` runs with `--iptables=false --ip6tables=false --ip-forward=true --ip-masq=true --userland-proxy=true`. `rootd` adds the minimal `MASQUERADE`, `FORWARD` and `PREROUTING` rules plus Android policy routing (`ip rule` preferences `8900`/`9000` and a watchdog for the upstream table). Published ports use Docker's userland `docker-proxy`, and bridge connectivity/DNS works normally.
+- **Android paths.** The containerd binaries are byte-patched from `/run/containerd` to `/data/local/tmp`; Go's resolver and the patched `dockerd` read DNS from `/data/resolv.cfg` instead of `/etc/resolv.conf`; `DOCKERDROID_PLUGIN_ROOT` and `DOCKERDROID_RESOLV_CONF` are honored. The app's `rootd` re-execs into PID 1's mount namespace with `nsenter -t 1 -m` when launched from the Android app, so containers see normal host mounts.
+- **Root managers.** `rootd` is launched with `su -c ...`. Magisk and KernelSU show a superuser prompt; **APatch does not show an interactive `su` prompt** and requires the app to be allowlisted in APatch's Superuser package list (enable **DockerDroid AI** in the APatch manager, or add its UID to `/data/adb/ap/package_config`) before starting the engine. Magisk, KernelSU and APatch/KernelPatch `su` all work with the same launch path.
+
+See [docs/docker-feasibility.md](docs/docker-feasibility.md) for the kernel analysis and patch rationale, and [docs/architecture.md](docs/architecture.md) for internals.
 
 ## Quick start (build from source)
 
 Prerequisites on the Linux build host:
 
-- Go 1.24+ (the project was built with Go 1.27.5) for the engine.
-- `patchelf` for rewriting the bundled Termux ELF `RUNPATH` entries.
-- `curl`, `tar`, `ar`, `xz`, `sha256sum` for asset fetching.
-- JDK 17+ and Android SDK with platform `android-37.1` / build-tools available.
-- Gradle is provided by the wrapper (`./gradlew`, Gradle 9.9.3).
+- `bash`, `curl`, `tar`, `gzip`, `sha256sum`, `python3`, `patch`, `git`, `file`.
+- Go 1.27.5 is fetched and patched automatically by `scripts/build-docker-assets.sh`; `scripts/build-rootd.sh` uses local Go or the cached toolchain.
+- JDK 17+ and an Android SDK with platform `android-37.1` and build-tools. Gradle is provided by the wrapper (`./gradlew`, Gradle 9.9.3).
 
 ```bash
-# 1. Cross-compile the static ARM64 engine into app assets
-./scripts/build-engine.sh
+# 1. Fetch pinned sources, apply patches, build dockerd + rootd, and
+#    generate compressed Docker assets, xterm.js, licenses and checksums.
+./scripts/build-docker-assets.sh
 
-# 2. Download, verify, patch and unpack PRoot runtime + xterm.js assets
-./scripts/fetch-assets.sh
-
-# 3. Build the debug APK
+# 2. Build the debug APK
 export ANDROID_HOME=/path/to/Android/Sdk
 ./gradlew :app:assembleDebug --console=plain
 
 # Output: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Install on a connected device with USB debugging enabled:
+Install on a connected rooted device with USB debugging enabled:
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The app is side-loaded and deliberately targets API 28 (`targetSdk = 28`) so it stays in the `untrusted_app_27` SELinux domain with the W^X exemption needed to execute the extracted engine/PRoot binaries on modern Android. It requires at least Android 8.0 (`minSdk = 26`).
+On APatch, enable **DockerDroid AI** in the APatch Superuser package list before tapping **Start engine**. Magisk/KernelSU users grant the prompt when the engine first starts.
+
+The app is side-loaded, `minSdk = 26`, `targetSdk = 28`. It deliberately keeps `targetSdk 28` to retain legacy storage behavior and the `untrusted_app_27` / W^X exemption used to execute the extracted `rootd` helper from app-private storage. It requires root via `su` (Magisk, KernelSU or APatch).
 
 ## Using the app
 
-1. **Start the engine** from **Dashboard** (auto-start is enabled by default). On first run the app extracts the bundled runtime and engine from APK assets into its private files directory and launches the daemon in a foreground service.
-2. **Pull images** from **Images** or enter a reference and tap **Pull image**. Only image layers whose manifest resolves to `linux/arm64` are accepted.
-3. **Create containers** from **Containers**, or use a shell inside any running container (opens in **Terminal**).
-4. **Provision OpenCode** from **Agent**:
-   - Default image: `ghcr.io/anomalyco/opencode:latest`
-   - Default container name: `opencode`
-   - Default workspace: `<default workspace root>/opencode`
-   - Optional `KEY=VALUE` environment lines (for provider API keys etc.) are added to `HOME=/root`, `TERM=xterm-256color`, `COLORTERM=truecolor`.
-   - **Provision & start** pulls if missing, recreates the container if it already exists (the `opencode-root` volume is preserved), and starts a long-lived sleep loop by overriding the image entrypoint.
-   - **OpenCode TUI** runs `opencode` via an exec session in the running container and attaches the xterm.js terminal over a WebSocket PTY. The toolbar provides ESC, TAB, CTRL-C/D/L/R/Z, arrows, and ENTER keys.
-   - **Open shell** opens `/bin/sh` inside the managed container.
-5. **Inside the OpenCode container**, normal commands work:
+1. **Start the engine** from **Dashboard** (auto-start is enabled by default). On first run the app extracts `rootd` and the gzip-compressed Docker binaries from APK assets into its private files directory; `rootd` then stages and starts `dockerd`.
+2. **Dashboard** shows engine state, handshake/API address, architecture, networking mode, container/image/volume counts, free storage, diagnostic checks, and the honest limitations. A failing start shows the root-manager hint and the tail of `rootd`/`dockerd` output.
+3. **Images** pulls only native `linux/arm64` image manifests and lists/removes images.
+4. **Containers** creates/starts/stops/restarts/removes containers, shows logs, and opens a terminal shell. Bind mounts use host absolute paths; the workspace is mounted at the same absolute path when you want nested Docker/Compose bind paths to resolve back to the host.
+5. **Agent** provisions OpenCode:
+   - Default image: `ghcr.io/anomalyco/opencode:latest` (configurable).
+   - Default container name: `opencode`.
+   - Default workspace: `<default workspace root>/opencode` (under `Android/data/io.dockerdroid.ai/files/workspaces`).
+   - Optional `KEY=VALUE` environment lines are added to `HOME=/root`, `TERM=xterm-256color`, `COLORTERM=truecolor`.
+   - The image entrypoint is cleared and replaced by `sh -c 'while true; do sleep 3600; done'` so the container stays alive for exec sessions. The workspace is mounted at the same absolute path and the named volume `opencode-root` is mounted at `/root`.
+   - **OpenCode TUI** runs `opencode` via an exec session and attaches xterm.js over a WebSocket PTY; **Shell in container** opens `/bin/sh`.
+6. **Terminal** renders the WebSocket PTY with an extra-key toolbar (ESC, TAB, CTRL-C/D/L/R/Z, arrows, ENTER).
+7. **Settings** configures workspace root, DNS servers, registry credentials, auto-start, storage/all-files permissions, and shows the engine log tail and bundled component notices.
 
-   ```sh
-   docker ps
-   docker run --rm alpine:3.20 uname -m        # -> aarch64
-   docker run -d --name web nginx:alpine
-   docker logs -f web
-   docker compose up -d
-   ```
+### Real Docker CLI and nested Docker
 
-   The CLI detects `DOCKERDROID_PARENT_CONTAINER` and asks the engine to translate bind paths as seen inside the parent container (`/workspace/...`, parent named volumes, or the parent rootfs) back to host paths before creating child containers.
-6. **Settings** configures the workspace root, DNS servers, registry credentials, auto-start, storage permissions, all-files access (for binding `/storage/emulated/0/...` paths), and shows the engine log and diagnostic checks.
+Inside containers created through the app (including OpenCode), normal Docker commands work directly:
 
-## Supported command surface
+```sh
+docker ps
+docker run --rm alpine:3.20 uname -m        # -> aarch64
+docker run -d --name web -p 8080:80 nginx:alpine
+docker logs -f web
+docker compose up -d
+```
 
-| Area | Supported | Notes / rejected |
-| --- | --- | --- |
-| Containers | `run`, `create`, `start`, `stop`, `restart`, `kill`, `rm`, `exec`, `attach`, `wait`, `logs`, `ps`, `inspect` | `pause`, `unpause`, `rename`, `update`, `stats`, `top`, `port` are rejected with clear errors |
-| Images | `pull`, `build`, `tag`, `rmi`, `images`, `inspect` | `push` rejected; registry auth supports login/logout/token config |
-| Compose | `up`, `down`, `ps`, `logs`, `build`, `pull`, `start`, `stop`, `restart`, `rm`, `config`, `version` | Basic v2 subset; one container per service, host networking, named volumes prefixed with project name; `deploy.replicas > 1` and tmpfs are rejected |
-| Volumes / networks | `volume create/ls/rm/inspect`, host network only | Non-host network creation/attachment not supported |
-| System | `version`, `info`, `system df`, `login`, `logout` | — |
+The container's `/var/run/docker.sock` is the host `dockerd` socket (`0600`, containers run as root), and `/usr/local/bin/docker` plus `/usr/local/libexec/docker/cli-plugins/docker-compose` are the real binaries. Nested Compose works using the same daemon; binding a workspace at its identical absolute host path makes relative binds and `-v "$PWD:..."` resolve to the host paths. Host-side CLI/Compose commands also work from a root shell:
 
-Container default commands are resolved against the guest rootfs `PATH` because PRoot executes commands by path and does not search a guest `PATH` itself.
+```sh
+export PATH=/data/local/tmp/dockerdroid/bin:$PATH
+export HOME=/data/local/tmp/dockerdroid
+export DOCKER_HOST=unix:///data/local/tmp/dockerdroid/docker.sock
+docker ps
+```
+
+`rootd` symlinks the Compose plugin into `/data/local/tmp/dockerdroid/.docker/cli-plugins/docker-compose` for that `HOME`.
 
 ## Honest limitations
 
-- **No emulation, native ARM64 only.** No QEMU binaries, assets, arguments, or docs are bundled or invoked. Multi-arch images are accepted only when a `linux/arm64` manifest exists; x86/x86_64 images fail with an error.
-- **Host networking only.** Containers share the Android host network namespace. `-p`/`--publish` mappings are parsed and recorded for CLI compatibility, but PRoot cannot remap ports or create network namespaces; services listen directly on the host network.
-- **PRoot is not a security sandbox.** It is a `ptrace`-based user-space path translation layer. Read-only bind mounts (`:ro`) are recorded but **not enforced as read-only**, and containers run with the app's UID (optionally mapped via `--change-id`). Do not use this as an untrusted-code security boundary.
-- **Syscall overhead.** CPU instructions execute natively on the ARM64 cores (no instruction translation), but syscall-heavy workloads pay PRoot ptrace overhead. PRoot is configured with `PROOT_NO_SECCOMP=1` by default for Android compatibility, which means every syscall is intercepted.
-- **Native Docker requires a custom kernel.** Stock LineageOS ARM64 has `CONFIG_PID_NS` disabled; APatch/KernelPatch cannot add compiled-out namespaces. Avoiding kernel rebuilds preserves weekly OTA updates.
-- **Termux-derived runtime.** PRoot (GPL-2.0), libtalloc (GPL-3.0), and libandroid-shmem (BSD-3-Clause) come from Termux ARM64 packages. `scripts/fetch-assets.sh` rewrites their ELF `RUNPATH` from `/data/data/com.termux/files/usr/lib` to `$ORIGIN`-relative paths so the Android linker finds the libraries in the app's private runtime directory. License texts and checksums are bundled under `app/src/main/assets/runtime/`.
-- **App-private storage and credentials.** Engine state, images, rootfses, logs, registry credentials (`engine-data/config.json`), and settings (`SharedPreferences`) are stored in the app's private data directory. Registry credentials are stored plaintext as Docker `auths` base64 entries, not hardware-encrypted.
-- **No on-device verification in this environment.** Physical testing on a ARM64 Android device was impossible here (`adb devices` empty), and no emulator was available/used. Use the Dashboard diagnostics to confirm PRoot runtime files, socket, architecture, and kernel PID namespace state on a real device.
+- **No emulation, native ARM64 only.** No QEMU, binfmt, or instruction translation is bundled or invoked. Multi-arch images must publish a `linux/arm64` manifest; explicit non-arm64 platforms are rejected.
+- **Shared host PID/IPC namespaces.** The kernel lacks `CONFIG_PID_NS`/`CONFIG_IPC_NS`/`CONFIG_SYSVIPC`/`CONFIG_POSIX_MQUEUE`; patched `dockerd` omits those namespaces and `/dev/mqueue`. Containers run as root in the host user namespace with no seccomp profile due to APatch/KernelPatch `su` filter behavior. **Containers are not a hostile-code security sandbox.** Do not run untrusted code.
+- **Root daemon.** `rootd`, `dockerd`, `containerd` and `runc` run as root via `su`. Without superuser access the engine cannot start. APatch requires manual allowlisting; Magisk/KernelSU prompt.
+- **Android networking workaround.** `dockerd` runs with `--iptables=false` because Android's `iptables` lacks `addrtype`; `rootd` manages `docker0`, policy routing, MASQUERADE and forwarding rules itself, and uses `docker-proxy` for published ports. Rules are cleaned up on engine stop, but a hard kill can leave stale rules until the next startup replaces them.
+- **Android paths and storage.** Runtime binaries, images, containers, volumes and state live under root-owned `/data/local/tmp/dockerdroid` (runtime dir `0700`, socket and `auth.json` `0600`); the app's handshake/log/assets live in app-private `filesDir`. Bind mounts resolve on the Android host, so workspace paths are host paths; default workspace is under `Android/data/io.dockerdroid.ai/files/workspaces`, and arbitrary `/storage/emulated/0` paths need All-files access. Stopping the engine kills running containers (their data persists) and removes its network rules.
+- **Credentials.** Registry credentials are stored readable by root only in `/data/local/tmp/dockerdroid/auth.json`; OpenCode provider keys and other settings are stored in app-private `SharedPreferences`. Both are plaintext-on-disk, not hardware-encrypted.
+- **No kernel rebuilds.** Weekly LineageOS OTA updates keep working because no kernel image/module is replaced; restoring PID/IPC namespaces or user-namespace isolation would require a custom kernel.
+- **Tested configuration.** Validated on ARM64 Android device / LineageOS 24 / Android 17 / arm64 with APatch/KernelPatch root. Other kernels, LineageOS builds or root managers may behave differently; check Dashboard diagnostics.
 
 ## Repository layout
 
 ```text
-app/                     Android app (Kotlin, Jetpack Compose, Material 3)
-  src/main/assets/       Bundled ARM64 engine, patched PRoot runtime, xterm.js, terminal.html
+app/                         Android app (Kotlin, Jetpack Compose, Material 3)
+  src/main/assets/docker/    rootd, gzip-compressed Docker binaries (*.bin),
+                             licenses, THIRD_PARTY_NOTICES.md, checksums.sha256
+  src/main/assets/xterm/     Vendored @xterm/xterm + addon-fit
   src/main/java/io/dockerdroid/ai/
-                         UI screens, foreground service, engine controller/API, runtime installer
-engine/                  Pure-Go engine daemon + Docker-compatible CLI shim (CGO disabled)
-  cmd/dockerdroid-engine Main entrypoint: serve daemon or docker CLI behavior
-  internal/              api, cli, engine, proot, registry, archive, store, ref
-scripts/fetch-assets.sh  Download/verify/patch runtime and xterm assets
-scripts/build-engine.sh  Cross-compile engine for linux/arm64 into APK assets
-docs/                    Feasibility analysis and architecture details
+                             UI screens, foreground service, engine controller,
+                             API client, terminal bridge, runtime installer
+rootd/                       Privileged helper (Go, static linux/arm64)
+  main.go                    Startup, mount-namespace re-exec, lifecycle
+  runtime.go                 Asset staging, dockerd launch, DNS, CA certs, cleanup
+  network.go                 Bridge policy routing, iptables rules, watchdog
+  handlers.go                Token-protected HTTP API + WebSocket exec attach
+  bridge.go, docker.go       Auth store, handshake, Docker Engine API client
+scripts/
+  build-docker-assets.sh     Fetch pinned sources, patch, build, gzip assets
+  build-rootd.sh             Build rootd for linux/arm64
+  patches/moby.patch         Moby namespace/resolv.conf/plugin-root patches
+  patches/go-stdlib-resolv-conf.patch
+                             Go resolver reads /data/resolv.cfg
+docs/
+  architecture.md            Component, runtime and API internals
+  docker-feasibility.md      Kernel limitations, patches and verification
 ```
 
-Runtime layout on device (app-private `filesDir`):
+### Runtime layout on device
 
 ```text
-bin/dockerdroid-engine         Static ARM64 daemon/CLI binary
-runtime/proot                  Termux PRoot binary (RUNPATH=$ORIGIN/../lib)
-runtime/loader, loader32       PRoot loaders
-runtime/lib/                   libtalloc.so* and libandroid-shmem.so (RUNPATH=$ORIGIN)
-runtime/checksums.sha256       SHA-256 of shipped runtime files
-runtime/licenses/              Third-party license texts
-engine-data/                   state.json, config.json, engine.json handshake, engine.log, images/, containers/, volumes/
-docker.sock                    Unix socket exposed to containers
-proot-tmp/                     PRoot temporary directory
+/data/local/tmp/dockerdroid/          root-owned runtime dir (0700)
+  bin/                                staged static ARM64 binaries (0755)
+    dockerd, containerd, containerd-shim-runc-v2, runc,
+    docker, docker-compose, docker-proxy, docker-init
+  data/                               Docker root (overlay2, images, containers, volumes)
+  exec/                               containerd/runc exec root and state
+  plugins/                            Docker plugin socket directory
+  .docker/cli-plugins/docker-compose  symlink for host-side Compose with HOME=runtimeDir
+  tmp/                                daemon temp directory
+  cacerts.pem                         CA bundle assembled from Android system CAs
+  docker.sock                         Docker Engine Unix socket (0600)
+  auth.json                           registry credentials (0600)
+  dockerd.pid, rootd.pid              PIDs for stale-process cleanup
+
+/data/resolv.cfg                      generated DNS servers for Go/dockerd/containers
+/dev/shm                              mounted tmpfs if absent
+
+<app filesDir>/                       app-private storage (uid io.dockerdroid.ai)
+  bin/rootd                           extracted helper (0755)
+  docker-runtime/assets/*.gz          gzip payloads copied from assets/*.bin
+  docker-runtime/.asset-stamp         forces re-extraction after app updates
+  docker-runtime/checksums.sha256, THIRD_PARTY_NOTICES.md
+  engine-data/engine.json             rootd handshake (owned by app UID, 0600)
+  engine-data/rootd.pid               helper PID file (owned by app UID)
+  engine-data/engine.log              captured rootd/dockerd output
 ```
 
 ## Verification status
 
-Executed in the build environment:
+Verified against the physical ARM64 Android device (rooted via APatch/KernelPatch, LineageOS 24 / Android 17, arm64) with the app-launched engine:
 
-```bash
-cd engine && /path/to/go test ./... -count=1 && /path/to/go vet ./...
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/dockerdroid-engine
-ANDROID_HOME=/path/to/Android/Sdk ./gradlew :app:assembleDebug --console=plain
-```
+- App starts `rootd` through `su`, re-execs into PID 1's mount namespace, starts patched Moby `dockerd` 29.10.2 + containerd 2.4.3, writes a valid handshake, and passes `/v1/info` diagnostics.
+- API auth, registry auth save/clear, `alpine:3.20` arm64 pull and non-arm64 rejection, images list, container create/start/stop/restart/kill/remove, name/ID lookup, logs with TTY/non-TTY handling, entrypoint/cmd overrides, and build from Dockerfile.
+- Non-TTY and TTY WebSocket exec sessions, terminal resize, workdir, exit codes, session listing/kill, and workspace writes.
+- Published port reachability via `docker-proxy`, container DNS resolution and bridge HTTPS access, image build and run, host `docker compose` up/logs/down, nested `docker run` and `docker compose` inside containers, and nested same-path workspace bind mounts.
+- OpenCode container provisioned through the app API (`ghcr.io/anomalyco/opencode:latest`): CLI/Compose/socket injection, workspace bind, `opencode` 1.19.6, nested Docker run and same-path bind write.
+- Engine shutdown cleans up containers, `rootd`/`dockerd`/`containerd` and network rules.
 
-The Go test suite uses a fake guest runtime (it cannot execute ARM64 binaries on the x86_64 host and does not use QEMU). It covers image build/pull logic, container lifecycle, exec/TTY sessions, bind translation for nested containers, platform rejection, volumes, CLI commands, and compose lifecycle. Host-side checks also confirmed the patched ELF `RUNPATH` entries and APK asset contents, but these are not substitutes for testing on the ARM64 Android device.
+Host-side build checks: `scripts/build-docker-assets.sh` produces reproducible pinned assets with checksums and notices; `./gradlew :app:assembleDebug` builds the APK; `go build` builds `rootd`. No Android emulator was used.
 
-See [docs/architecture.md](docs/architecture.md) for internals and [docs/docker-feasibility.md](docs/docker-feasibility.md) for the native-Docker feasibility analysis.
+See [docs/architecture.md](docs/architecture.md) and [docs/docker-feasibility.md](docs/docker-feasibility.md).

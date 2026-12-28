@@ -374,6 +374,10 @@ class EngineApi(val handshake: Handshake) {
         )
     }
 
+    fun shutdown() {
+        request("POST", "/v1/shutdown", null, timeoutMs = 5_000)
+    }
+
     fun buildSessionWebSocketUrl(sessionId: String): String =
         "ws://${handshake.listenAddr}/v1/sessions/${seg(sessionId)}/attach?token=${seg(handshake.token)}"
 
