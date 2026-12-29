@@ -1,8 +1,10 @@
 package io.dockerdroid.ai
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,6 +67,7 @@ private fun buildOpenCodeRequest(
         .put("pullIfMissing", true)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     val context = LocalContext.current
@@ -101,7 +104,7 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
 
     val container = containers.firstOrNull { it.name == name.trim() }
     val headerTag = when {
-        running == null -> "Stopped" to DimText
+        running == null -> "Engine stopped" to DimText
         container == null -> "Not created" to DimText
         container.isRunning -> "Running" to OkGreen
         else -> container.state.replaceFirstChar { it.uppercase() } to stateColor(container.state)
@@ -250,51 +253,74 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("OpenCode") {
             SmallTag(headerTag.first, headerTag.second)
         }
 
+        if (running == null) {
+            EngineRequiredCard(
+                status = status,
+                onStart = { EngineService.start(context) },
+            )
+        }
+
         SectionCard("Session") {
+            if (container?.isRunning == true) {
+                Button(
+                    onClick = { openTui() },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 11.dp),
+                ) {
+                    Text("OpenCode TUI")
+                }
+            } else {
+                Button(
+                    onClick = { provision() },
+                    enabled = !busy && running != null,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 11.dp),
+                ) {
+                    Text("Provision & start")
+                }
+            }
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (container?.isRunning == true) {
-                    Button(onClick = { openTui() }, enabled = !busy) {
-                        Text("OpenCode TUI")
-                    }
-                } else {
-                    Button(onClick = { provision() }, enabled = !busy) {
-                        Text("Provision & start")
-                    }
-                }
-                OutlinedButton(onClick = { openConnect() }, enabled = !busy) {
+                OutlinedButton(
+                    onClick = { openConnect() },
+                    enabled = !busy && container?.isRunning == true,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text("Connect")
                 }
-                OutlinedButton(onClick = { openShell() }, enabled = !busy) {
+                OutlinedButton(
+                    onClick = { openShell() },
+                    enabled = !busy && container?.isRunning == true,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text("Shell")
                 }
             }
             if (container != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     CompactAction(
                         text = "Re-provision",
-                        enabled = !busy,
+                        enabled = !busy && running != null,
                         onClick = { confirmReprovision = true },
                     )
                     if (container.isRunning) {
                         CompactAction(
                             text = "Stop",
+                            color = WarnAmber,
                             enabled = !busy,
                             onClick = { stopContainer() },
                         )
@@ -302,7 +328,7 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     CompactAction(
                         text = "Remove",
                         color = ErrRed,
-                        enabled = !busy,
+                        enabled = !busy && running != null,
                         onClick = { confirmRemove = true },
                     )
                 }
@@ -310,7 +336,8 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 Text(
                     if (running == null) "Start the engine first."
                     else "Container '${name.trim()}' is not created yet.",
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
                     color = DimText,
                 )
             }
@@ -318,10 +345,10 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 LinearProgressSpinnerRow()
             }
             message?.let {
-                Text(it, fontSize = 11.sp, color = OkGreen)
+                NoticeBanner(it, OkGreen)
             }
             error?.let {
-                Text(it, fontSize = 11.sp, color = ErrRed)
+                NoticeBanner(it, ErrRed)
             }
         }
 
@@ -384,13 +411,15 @@ fun AgentScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 "Long-lived container with a sleep entrypoint; the TUI attaches through Docker exec. " +
                     "/root is stored in volume opencode-root and the workspace is bind-mounted at the same host path. " +
                     "Docker CLI and the host Docker socket are available inside the container.",
-                fontSize = 11.sp,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 "Providers authenticate through Connect (`opencode auth login`) or the TUI. Credentials live under /root " +
                     "in the persistent volume; remove one with `opencode auth logout` from the shell.",
-                fontSize = 11.sp,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

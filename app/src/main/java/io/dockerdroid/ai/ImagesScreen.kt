@@ -2,6 +2,7 @@ package io.dockerdroid.ai
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +40,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun ImagesScreen(status: EngineStatus) {
+    val context = LocalContext.current
     val running = status as? EngineStatus.Running
     val api = running?.let { EngineApi(it.handshake) }
     val scope = rememberCoroutineScope()
@@ -103,106 +106,108 @@ fun ImagesScreen(status: EngineStatus) {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Images") {
             if (api != null) {
-                Text(
-                    "${images.size}",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                SmallTag("${images.size}", AccentBlue)
             }
         }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            OutlinedTextField(
-                value = pullRef,
-                onValueChange = { pullRef = it },
-                placeholder = { Text("Image reference", fontSize = 12.sp) },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = { doPull() }, enabled = !pulling) {
-                Text(if (pulling) "…" else "Pull")
-            }
-        }
-        CompactAction(
-            text = "OpenCode image",
-            onClick = { pullRef = AppPrefs.DEFAULT_OPENCODE_IMAGE },
-            enabled = !pulling,
-        )
-        if (pulling) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-        message?.let { Text(it, fontSize = 11.sp, color = OkGreen) }
-        error?.let { Text(it, fontSize = 11.sp, color = ErrRed) }
 
         if (api == null) {
-            Text(
-                "Engine is stopped.",
-                color = DimText,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 6.dp),
+            EngineRequiredCard(
+                status = status,
+                onStart = { EngineService.start(context) },
             )
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                if (images.isEmpty()) {
-                    item {
-                        Text(
-                            "No images yet.",
-                            color = DimText,
-                            fontSize = 12.sp,
-                        )
+            SectionCard("Pull image") {
+                OutlinedTextField(
+                    value = pullRef,
+                    onValueChange = { pullRef = it },
+                    placeholder = { Text("Image reference") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(onClick = { doPull() }, enabled = !pulling) {
+                        Text(if (pulling) "Pulling…" else "Pull")
                     }
+                    CompactAction(
+                        text = "OpenCode image",
+                        onClick = { pullRef = AppPrefs.DEFAULT_OPENCODE_IMAGE },
+                        enabled = !pulling,
+                    )
                 }
-                items(images, key = { it.id }) { img ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.medium,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                if (pulling) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+            message?.let { NoticeBanner(it, OkGreen) }
+            error?.let { NoticeBanner(it, ErrRed) }
+
+            if (images.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EmptyState(
+                        title = "No images",
+                        subtitle = "Pull an image to get started.",
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(images, key = { it.id }) { img ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = img.repoTags.firstOrNull() ?: "<none>",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        lineHeight = 19.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    SmallTag(img.platform, AccentBlue)
+                                }
                                 Text(
-                                    text = img.repoTags.firstOrNull() ?: "<none>",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                SmallTag(img.platform, AccentBlue)
-                            }
-                            Text(
-                                text = "ID ${img.shortId} · ${formatBytes(img.size)}" +
-                                    if (img.source.isNotBlank()) " · ${img.source}" else "",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (img.repoTags.size > 1) {
-                                Text(
-                                    text = "Also: ${img.repoTags.drop(1).joinToString(", ")}",
-                                    fontSize = 10.sp,
+                                    text = "ID ${img.shortId} · ${formatBytes(img.size)}" +
+                                        if (img.source.isNotBlank()) " · ${img.source}" else "",
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (img.repoTags.size > 1) {
+                                    Text(
+                                        text = "Also: ${img.repoTags.drop(1).joinToString(", ")}",
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 CompactAction(
                                     text = "Remove",
                                     color = ErrRed,

@@ -13,67 +13,68 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 val OkGreen = Color(0xFF8CE99A)
-val WarnAmber = Color(0xFFFFD43B)
-val ErrRed = Color(0xFFFF8A80)
-val AccentBlue = Color(0xFF6CB6FF)
-val PanelBackground = Color(0xFF10161E)
-val PanelVariant = Color(0xFF19222D)
-val DimText = Color(0xFF9FB3C8)
+val WarnAmber = Color(0xFFFFD866)
+val ErrRed = Color(0xFFFF8E85)
+val AccentBlue = Color(0xFF7CC4FF)
+val PanelBackground = Color(0xFF121A22)
+val PanelVariant = Color(0xFF1A2530)
+val DimText = Color(0xFFA5B4C4)
 
 private val DockerDroidColors = darkColorScheme(
     primary = AccentBlue,
     onPrimary = Color(0xFF003258),
-    primaryContainer = Color(0xFF1B3A57),
-    onPrimaryContainer = Color(0xFFD6E9FF),
+    primaryContainer = Color(0xFF1B3F5F),
+    onPrimaryContainer = Color(0xFFD6EAFF),
     secondary = OkGreen,
     onSecondary = Color(0xFF00391A),
-    secondaryContainer = Color(0xFF173F29),
-    onSecondaryContainer = Color(0xFFC8F5D5),
+    secondaryContainer = Color(0xFF18432B),
+    onSecondaryContainer = Color(0xFFC9F7D7),
     tertiary = WarnAmber,
     onTertiary = Color(0xFF3F2E00),
-    background = Color(0xFF080C11),
-    onBackground = Color(0xFFD9E2EC),
+    background = Color(0xFF0A0F14),
+    onBackground = Color(0xFFE6EDF5),
     surface = PanelBackground,
-    onSurface = Color(0xFFD9E2EC),
+    onSurface = Color(0xFFE6EDF5),
     surfaceVariant = PanelVariant,
     onSurfaceVariant = DimText,
-    surfaceContainerLowest = Color(0xFF06090D),
-    surfaceContainerLow = Color(0xFF0C1219),
+    surfaceContainerLowest = Color(0xFF070B0F),
+    surfaceContainerLow = Color(0xFF0E151C),
     surfaceContainer = PanelBackground,
-    surfaceContainerHigh = Color(0xFF15202B),
-    surfaceContainerHighest = Color(0xFF1D2A37),
+    surfaceContainerHigh = Color(0xFF18232E),
+    surfaceContainerHighest = Color(0xFF1F2C39),
     error = ErrRed,
     onError = Color(0xFF3B0000),
-    outline = Color(0xFF3A4A5C),
-    outlineVariant = Color(0xFF24313F),
+    outline = Color(0xFF3B4C5E),
+    outlineVariant = Color(0xFF273544),
     surfaceTint = AccentBlue,
 )
 
 private val DockerDroidTypography = Typography(
     titleLarge = TextStyle(
-        fontSize = 21.sp,
-        lineHeight = 25.sp,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = (-0.2).sp,
     ),
     titleMedium = TextStyle(
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.1.sp,
     ),
     titleSmall = TextStyle(
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
         fontWeight = FontWeight.SemiBold,
     ),
     bodyLarge = TextStyle(
-        fontSize = 13.sp,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
         fontWeight = FontWeight.Normal,
     ),
     bodyMedium = TextStyle(
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
         fontWeight = FontWeight.Normal,
     ),
     bodySmall = TextStyle(
@@ -83,7 +84,7 @@ private val DockerDroidTypography = Typography(
     ),
     labelLarge = TextStyle(
         fontSize = 13.sp,
-        lineHeight = 17.sp,
+        lineHeight = 18.sp,
         fontWeight = FontWeight.SemiBold,
     ),
     labelMedium = TextStyle(
@@ -99,11 +100,11 @@ private val DockerDroidTypography = Typography(
 )
 
 private val DockerDroidShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(11.dp),
-    large = RoundedCornerShape(14.dp),
-    extraLarge = RoundedCornerShape(20.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(22.dp),
 )
 
 @Composable

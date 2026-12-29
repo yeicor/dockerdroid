@@ -1,17 +1,22 @@
 package io.dockerdroid.ai
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -19,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -32,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +54,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     val context = LocalContext.current
@@ -117,8 +125,10 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Containers") {
             Row(
@@ -126,95 +136,109 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (api != null) {
-                    Text(
-                        "${containers.size}",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    SmallTag("${containers.size}", AccentBlue)
                 }
                 Button(onClick = { showCreate = true }, enabled = api != null) {
                     Text("New")
                 }
             }
         }
-        error?.let { Text(it, color = ErrRed, fontSize = 11.sp) }
+        error?.let { NoticeBanner(it, ErrRed) }
         if (api == null) {
-            Text(
-                "Engine is stopped.",
-                color = DimText,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 6.dp),
+            EngineRequiredCard(
+                status = status,
+                onStart = { EngineService.start(context) },
             )
+        } else if (containers.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                EmptyState(
+                    title = "No containers",
+                    subtitle = "Tap New to create one from an image.",
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (containers.isEmpty()) {
-                    item {
-                        Text(
-                            "No containers yet.",
-                            color = DimText,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
                 items(containers, key = { it.id }) { c ->
+                    val tagColor = stateColor(c.state)
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.medium,
+                        shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
                             ) {
-                                Text(
-                                    text = c.name,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(tagColor),
                                 )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        text = c.name,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp,
+                                        lineHeight = 20.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = c.image,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 SmallTag(
                                     text = c.state + if (c.state == "exited") " ${c.exitCode}" else "",
-                                    color = stateColor(c.state),
+                                    color = tagColor,
                                 )
                             }
-                            Text(
-                                text = c.image,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                             if (c.command.isNotBlank()) {
                                 Text(
                                     text = c.command,
-                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Text(
                                 text = "ID ${c.shortId}" + if (c.agent.isNotBlank()) " · ${c.agent}" else "",
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            if (busyId == c.id) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 if (!c.isRunning) {
                                     CompactAction(
                                         text = "Start",
+                                        color = OkGreen,
                                         enabled = busyId == null,
                                         onClick = {
                                             scope.launch {
@@ -237,6 +261,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                 if (c.isRunning) {
                                     CompactAction(
                                         text = "Stop",
+                                        color = WarnAmber,
                                         enabled = busyId == null,
                                         onClick = {
                                             scope.launch {
@@ -301,6 +326,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                 if (c.isRunning) {
                                     CompactAction(
                                         text = "Shell",
+                                        color = AccentBlue,
                                         enabled = busyId == null,
                                         onClick = { openShell(c) },
                                     )
@@ -335,12 +361,11 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             onDismissRequest = { logsFor = null },
             title = { Text("Logs · ${target.name}", style = MaterialTheme.typography.titleMedium) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         CompactAction(
                             text = "Copy",
@@ -374,7 +399,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                             },
                         )
                     }
-                    logsError?.let { Text(it, color = ErrRed, fontSize = 11.sp) }
+                    logsError?.let { NoticeBanner(it, ErrRed) }
                     SelectionContainer {
                         Column(
                             modifier = Modifier
@@ -385,6 +410,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                 text = logsText.ifBlank { "(no logs yet)" },
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
+                                lineHeight = 16.sp,
                             )
                         }
                     }
@@ -455,7 +481,7 @@ private fun CreateContainerDialog(
                 modifier = Modifier
                     .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
                     value = image,
@@ -500,13 +526,13 @@ private fun CreateContainerDialog(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = tty, onCheckedChange = { tty = it })
-                    Text("Allocate TTY", fontSize = 12.sp)
+                    Text("Allocate TTY", fontSize = 13.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = startNow, onCheckedChange = { startNow = it })
-                    Text("Start after create", fontSize = 12.sp)
+                    Text("Start after create", fontSize = 13.sp)
                 }
-                error?.let { Text(it, color = ErrRed, fontSize = 11.sp) }
+                error?.let { NoticeBanner(it, ErrRed) }
             }
         },
         confirmButton = {

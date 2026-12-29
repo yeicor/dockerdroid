@@ -3,9 +3,11 @@ package io.dockerdroid.ai
 import android.app.NotificationManager
 import android.content.Context
 import android.os.PowerManager
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -31,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +59,7 @@ private fun isBatteryUnrestricted(context: Context): Boolean =
     (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
         ?.isIgnoringBatteryOptimizations(context.packageName) ?: true
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
     val context = LocalContext.current
@@ -137,21 +143,30 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ScreenHeader("Settings")
 
-        message?.let { Text(it, color = OkGreen, fontSize = 11.sp) }
-        error?.let { Text(it, color = ErrRed, fontSize = 11.sp) }
+        message?.let { NoticeBanner(it, OkGreen) }
+        error?.let { NoticeBanner(it, ErrRed) }
+        if (busy) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
 
-        SectionCard("Engine") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        SectionCard(
+            title = "Engine",
+            trailing = { StatusPill(status) },
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Auto-start with app", fontSize = 12.sp)
+                    Text("Auto-start with app", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Text(
                         "Keep rootd and dockerd running.",
-                        fontSize = 10.sp,
+                        fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -163,9 +178,42 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                     },
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { EngineService.start(context) }) { Text("Start") }
-                OutlinedButton(onClick = { EngineController.requestStopConfirmation() }) { Text("Stop") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = { EngineService.start(context) },
+                    enabled = status is EngineStatus.Stopped || status is EngineStatus.Error,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (status is EngineStatus.Error) "Retry engine" else "Start engine")
+                }
+                OutlinedButton(
+                    onClick = { EngineController.requestStopConfirmation() },
+                    enabled = status is EngineStatus.Running || status is EngineStatus.Starting,
+                    modifier = Modifier.weight(1f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (status is EngineStatus.Running || status is EngineStatus.Starting) {
+                            ErrRed.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (status is EngineStatus.Running || status is EngineStatus.Starting) {
+                            ErrRed
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        },
+                    ),
+                ) {
+                    Text("Stop engine")
+                }
+            }
+            if (status is EngineStatus.Error) {
+                NoticeBanner(status.message.ifBlank { "Docker did not start." }, ErrRed)
             }
         }
 
@@ -177,12 +225,11 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
                     enabled = !busy,
@@ -216,7 +263,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             }
             Text(
                 "Saved: ${AppPrefs.workspaceRoot(context)}",
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = DimText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -224,12 +271,11 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         SectionCard("System") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(onClick = { activity.openDockerFiles() }) { Text("Browse files") }
                 CompactAction(
@@ -237,12 +283,11 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                     onClick = { activity.pinEngineWidget() },
                 )
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 CompactAction(
                     text = "Notifications",
@@ -260,7 +305,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             Text(
                 "${if (notificationsOn) "Notifications on" else "Notifications off"} · " +
                     if (batteryOk) "Battery unrestricted" else "Battery optimized",
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = if (notificationsOn && batteryOk) DimText else WarnAmber,
             )
         }
@@ -268,27 +313,32 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         CollapsibleCard("Native integrations", initiallyExpanded = false) {
             Text(
                 "Files provider: volumes, running containers and workspace on demand.",
-                fontSize = 10.sp,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 "Widget and Quick Settings tile: start; stop asks for confirmation.",
-                fontSize = 10.sp,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 "Launcher shortcuts: Start engine, OpenCode, Containers, Browse files.",
-                fontSize = 10.sp,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 "Notification: persistent status with Stop confirmation.",
-                fontSize = 10.sp,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 "Docker data stays in private app storage (filesDir/docker-engine).",
-                fontSize = 10.sp,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 color = DimText,
             )
         }
@@ -307,28 +357,17 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
-                value = secureContainer,
-                onValueChange = { secureContainer = it },
-                label = { Text("Container") },
-                placeholder = { Text(AppPrefs.openCodeName(context)) },
-                singleLine = true,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedTextField(
-                    value = secureWorkflow,
-                    onValueChange = { secureWorkflow = it },
-                    label = { Text("Workflow") },
+                    value = secureContainer,
+                    onValueChange = { secureContainer = it },
+                    label = { Text("Container") },
+                    placeholder = { Text(AppPrefs.openCodeName(context)) },
                     singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = secureRef,
-                    onValueChange = { secureRef = it },
-                    label = { Text("Ref") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1.4f),
                 )
                 OutlinedTextField(
                     value = securePort,
@@ -336,6 +375,25 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                     label = { Text("Port") },
                     singleLine = true,
                     modifier = Modifier.weight(0.7f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = secureWorkflow,
+                    onValueChange = { secureWorkflow = it },
+                    label = { Text("Workflow") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1.3f),
+                )
+                OutlinedTextField(
+                    value = secureRef,
+                    onValueChange = { secureRef = it },
+                    label = { Text("Ref") },
+                    singleLine = true,
+                    modifier = Modifier.weight(0.9f),
                 )
             }
             OutlinedTextField(
@@ -366,9 +424,12 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Enabled", fontSize = 12.sp)
+                    Text("Enabled", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
                 Switch(
                     checked = secureEnabled,
@@ -376,11 +437,11 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                     enabled = !busy,
                 )
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
                     enabled = !busy,
@@ -537,7 +598,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             if (running == null) {
                 Text(
                     "Start the engine to load status.",
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     color = DimText,
                 )
             }
@@ -547,20 +608,21 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                         "token ${if (current.hasGithubToken) "yes" else "no"} · vault ${if (current.hasVaultKey) "yes" else "no"} · " +
                         "${current.container.ifBlank { "opencode" }}${if (current.containerRunning) " (running)" else ""}" +
                         (if (current.proxyId.isNotBlank()) " · ${current.proxyId}" else ""),
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (current.detail.isNotBlank()) {
-                    Text(current.detail, fontSize = 10.sp, color = WarnAmber)
+                    Text(current.detail, fontSize = 11.sp, lineHeight = 16.sp, color = WarnAmber)
                 }
                 Text(
                     text = current.log.ifBlank { "(no client log yet)" },
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 9.5.sp,
-                    lineHeight = 13.sp,
+                    fontSize = 10.5.sp,
+                    lineHeight = 15.sp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 170.dp)
+                        .heightIn(max = 180.dp)
                         .verticalScroll(rememberScrollState()),
                 )
             }
@@ -577,7 +639,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Button(
                     enabled = !busy,
@@ -611,7 +673,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                         }
                     },
                 ) { Text("Apply") }
-                Text("Empty = system DNS", fontSize = 10.sp, color = DimText)
+                Text("Empty = system DNS", fontSize = 11.sp, color = DimText)
             }
         }
 
@@ -670,12 +732,10 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard("Engine log", initiallyExpanded = false) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 CompactAction(
                     text = "Reload",
@@ -693,11 +753,11 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             Text(
                 text = logText.ifBlank { "(no engine output captured yet)" },
                 fontFamily = FontFamily.Monospace,
-                fontSize = 9.5.sp,
-                lineHeight = 13.sp,
+                fontSize = 10.5.sp,
+                lineHeight = 15.sp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 180.dp)
+                    .heightIn(max = 190.dp)
                     .verticalScroll(rememberScrollState()),
             )
         }
@@ -705,12 +765,14 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         CollapsibleCard("About", initiallyExpanded = false) {
             Text(
                 "Bundled userspace: patched Moby dockerd, containerd, runc, Docker CLI/Compose, docker-proxy, docker-init and rootd. Docker binaries and engine data live under app-private filesDir/docker-engine; xterm.js (MIT) and bundled assets live in the same app-private storage. Legacy /data/local/tmp/dockerdroid data is migrated on first start.",
-                fontSize = 10.sp,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "Requires root via su (Magisk, KernelSU or APatch). Containers run as root and share the host PID/IPC context, so they are not a security boundary. Uninstall or clear storage is detected by rootd, which stops Docker and removes runtime data, credentials and /data/resolv.cfg. Stopping the engine stops containers and removes its network rules.",
-                fontSize = 10.sp,
+                "Requires root via su (Magisk, KernelSU or APatch). Containers run as root and share the host PID/IPC context, so they are not a security boundary. Uninstall or clear storage is detected by rootd, which stops Docker and removes runtime data, credentials and /data/resolv.conf. Stopping the engine stops containers and removes its network rules.",
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
                 color = WarnAmber,
             )
         }
