@@ -76,6 +76,64 @@ class MainActivity : ComponentActivity() {
             EngineController.requestStopConfirmation()
             intent.removeExtra(EngineService.EXTRA_CONFIRM_STOP)
         }
+        handleComposeImportIntent(intent)
+    }
+
+    private fun handleComposeImportIntent(intent: Intent) {
+        val action = intent.action
+        if (action != Intent.ACTION_VIEW && action != Intent.ACTION_SEND) return
+        val uri: Uri? = when (action) {
+            Intent.ACTION_VIEW -> intent.data
+            else -> {
+                val fromExtra = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                fromExtra ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+        }
+        if (uri != null) {
+            intent.action = null
+            val fileName = displayNameForUri(this, uri) ?: uri.lastPathSegment
+            val appContext = applicationContext
+            Thread {
+                try {
+                    val content = readComposeFile(appContext, uri)
+                    runOnUiThread {
+                        AppNavigation.requestComposeImport(
+                            ComposeImportDraft(
+                                content = content,
+                                suggestedName = projectNameFromFileName(fileName),
+                            )
+                        )
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        Toast.makeText(
+                            appContext,
+                            e.message ?: "Could not read Compose file",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }.start()
+            return
+        }
+        if (action == Intent.ACTION_SEND) {
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!text.isNullOrBlank()) {
+                if (text.toByteArray(Charsets.UTF_8).size > MAX_COMPOSE_BYTES) {
+                    Toast.makeText(this, "Compose file exceeds 256 KiB", Toast.LENGTH_LONG).show()
+                } else if (text.contains('\u0000')) {
+                    Toast.makeText(this, "Not a text Compose file", Toast.LENGTH_LONG).show()
+                } else {
+                    AppNavigation.requestComposeImport(ComposeImportDraft(content = text))
+                }
+                intent.action = null
+            }
+        }
     }
 
     private fun maybeRequestNotificationPermission() {

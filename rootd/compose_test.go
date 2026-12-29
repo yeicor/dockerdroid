@@ -42,6 +42,23 @@ func TestComposeStatus(t *testing.T) {
 	}
 }
 
+func TestCombineComposeOutput(t *testing.T) {
+	cases := []struct {
+		parts []string
+		want  string
+	}{
+		{nil, ""},
+		{[]string{"", "  "}, ""},
+		{[]string{"pulled\n", "\nstarted\n"}, "pulled\n\nstarted"},
+		{[]string{"started"}, "started"},
+	}
+	for _, tc := range cases {
+		if got := combineComposeOutput(tc.parts...); got != tc.want {
+			t.Fatalf("combineComposeOutput(%q) = %q, want %q", tc.parts, got, tc.want)
+		}
+	}
+}
+
 func TestComposeProjectViewSortsServices(t *testing.T) {
 	summary := &composeProjectSummary{
 		project:    composeProject{Name: "demo", Managed: true},

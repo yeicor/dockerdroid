@@ -335,6 +335,18 @@ fun ComposeProjectDetailDialog(
                             },
                         )
                     }
+                    if (project.configFile.isNotBlank()) {
+                        CompactAction(
+                            text = "Update",
+                            color = AccentBlue,
+                            enabled = busy == null,
+                            onClick = {
+                                runProjectAction("update", "Project ${project.name} updated.") {
+                                    api.composeUp(project.name, pull = true)
+                                }
+                            },
+                        )
+                    }
                     if (project.hasContainers) {
                         CompactAction(
                             text = "Restart",

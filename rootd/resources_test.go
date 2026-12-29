@@ -38,6 +38,29 @@ func TestExtractVolumeUsage(t *testing.T) {
 	}
 }
 
+func TestVolumeInfoFromRaw(t *testing.T) {
+	raw := map[string]any{
+		"Name":       "demo-data",
+		"Mountpoint": "/var/lib/docker/volumes/demo-data/_data",
+		"CreatedAt":  "2026-01-02T03:04:05Z",
+		"Labels": map[string]any{
+			"com.docker.compose.project": "demo",
+			"other":                      "value",
+		},
+	}
+	got := volumeInfoFromRaw(raw, []string{"web", "db"})
+	if got.Name != "demo-data" || got.Driver != "local" || got.Project != "demo" ||
+		!got.InUse || !reflect.DeepEqual(got.UsedBy, []string{"web", "db"}) ||
+		got.Mountpoint != "/var/lib/docker/volumes/demo-data/_data" ||
+		got.CreatedAt != "2026-01-02T03:04:05Z" || got.Labels["other"] != "value" {
+		t.Fatalf("volumeInfoFromRaw() = %#v", got)
+	}
+	unused := volumeInfoFromRaw(map[string]any{"Name": "empty", "Driver": "local"}, nil)
+	if unused.InUse || unused.UsedBy == nil || len(unused.UsedBy) != 0 {
+		t.Fatalf("unused volume = %#v", unused)
+	}
+}
+
 func TestContainerPorts(t *testing.T) {
 	list := containerPortsFromList([]any{
 		map[string]any{"PrivatePort": float64(80), "PublicPort": float64(8080), "Type": "tcp", "IP": "0.0.0.0"},

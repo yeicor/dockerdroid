@@ -425,11 +425,30 @@ func (b *bridge) composeTargetFile(name string) (string, composeProject, error) 
 	return file, project, nil
 }
 
+func combineComposeOutput(parts ...string) string {
+	nonEmpty := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			nonEmpty = append(nonEmpty, trimmed)
+		}
+	}
+	return strings.Join(nonEmpty, "\n\n")
+}
+
 func (b *bridge) handleComposeUp(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !composeProjectRe.MatchString(name) {
 		writeErr(w, http.StatusBadRequest, "invalid compose project name")
 		return
+	}
+	var req struct {
+		Pull bool `json:"pull"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			return
+		}
 	}
 	file, _, err := b.composeTargetFile(name)
 	if err != nil {
@@ -446,12 +465,20 @@ func (b *bridge) handleComposeUp(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
-	out, err := b.runCompose(ctx, name, file, "up", "--detach", "--remove-orphans")
+	var pullOut string
+	if req.Pull {
+		pullOut, err = b.runCompose(ctx, name, file, "pull")
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	upOut, err := b.runCompose(ctx, name, file, "up", "--detach", "--remove-orphans")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+	writeJSON(w, http.StatusOK, map[string]any{"output": combineComposeOutput(pullOut, upOut)})
 }
 
 func (b *bridge) fallbackComposeDown(name string) (string, error) {

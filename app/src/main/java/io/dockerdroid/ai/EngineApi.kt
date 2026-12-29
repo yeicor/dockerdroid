@@ -536,10 +536,12 @@ class EngineApi(val handshake: Handshake) {
         request("DELETE", "/v1/compose/projects/${seg(name)}")
     }
 
-    fun composeUp(name: String): String =
-        JSONObject(
-            request("POST", "/v1/compose/projects/${seg(name)}/up", JSONObject(), timeoutMs = 600_000)
+    fun composeUp(name: String, pull: Boolean = false): String {
+        val body = if (pull) JSONObject().put("pull", true) else JSONObject()
+        return JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/up", body, timeoutMs = 600_000)
         ).str("output")
+    }
 
     fun composeDown(name: String, removeVolumes: Boolean = false): String {
         val body = JSONObject().put("removeVolumes", removeVolumes)
@@ -558,6 +560,13 @@ class EngineApi(val handshake: Handshake) {
         val out = ArrayList<VolumeInfo>(arr.length())
         for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(parseVolume(it)) }
         return out
+    }
+
+    fun createVolume(name: String, driver: String = "local"): VolumeInfo {
+        val body = JSONObject().put("name", name)
+        if (driver.isNotBlank()) body.put("driver", driver)
+        val o = JSONObject(request("POST", "/v1/volumes", body, timeoutMs = 60_000))
+        return parseVolume(o.getJSONObject("volume"))
     }
 
     fun removeVolume(name: String, force: Boolean = false) {

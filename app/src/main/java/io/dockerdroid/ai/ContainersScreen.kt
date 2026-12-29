@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,6 +70,8 @@ private data class OutputDialogData(
     val text: String,
 )
 
+private val volumeNameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
@@ -82,6 +85,8 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     var projects by remember { mutableStateOf<List<ComposeProject>>(emptyList()) }
     var volumes by remember { mutableStateOf<List<VolumeInfo>>(emptyList()) }
     var showCreate by remember { mutableStateOf(false) }
+    var showCreateVolume by remember { mutableStateOf(false) }
+    var filterQuery by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var busyId by remember { mutableStateOf<String?>(null) }
@@ -105,7 +110,20 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     LaunchedEffect(sectionRequest) {
         val requested = sectionRequest ?: return@LaunchedEffect
         section = requested
+        filterQuery = ""
         AppNavigation.consumeContainerSection()
+    }
+
+    val composeImportDraft by AppNavigation.composeImportDraft.collectAsState()
+    LaunchedEffect(composeImportDraft, status, editorState) {
+        val draft = composeImportDraft ?: return@LaunchedEffect
+        if (api == null || editorState != null) return@LaunchedEffect
+        AppNavigation.consumeComposeImportDraft()
+        editorState = ComposeEditorState(
+            name = draft.suggestedName,
+            content = draft.content,
+            editing = false,
+        )
     }
 
     LaunchedEffect(status, refreshTick) {
@@ -216,10 +234,62 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         }
     }
 
-    val shownCount = when (section) {
+    val query = filterQuery.trim().lowercase()
+    val filteredContainers = remember(containers, query) {
+        if (query.isEmpty()) {
+            containers
+        } else {
+            containers.filter { c ->
+                c.name.lowercase().contains(query) ||
+                    c.image.lowercase().contains(query) ||
+                    c.command.lowercase().contains(query) ||
+                    c.state.lowercase().contains(query) ||
+                    c.agent.lowercase().contains(query) ||
+                    c.composeProject.lowercase().contains(query) ||
+                    c.composeService.lowercase().contains(query) ||
+                    c.ports.any { it.lowercase().contains(query) }
+            }
+        }
+    }
+    val filteredProjects = remember(projects, query) {
+        if (query.isEmpty()) {
+            projects
+        } else {
+            projects.filter { p ->
+                p.name.lowercase().contains(query) ||
+                    p.status.lowercase().contains(query) ||
+                    p.configFile.lowercase().contains(query) ||
+                    p.services.any { it.lowercase().contains(query) }
+            }
+        }
+    }
+    val filteredVolumes = remember(volumes, query) {
+        if (query.isEmpty()) {
+            volumes
+        } else {
+            volumes.filter { v ->
+                v.name.lowercase().contains(query) ||
+                    v.driver.lowercase().contains(query) ||
+                    v.project.lowercase().contains(query) ||
+                    v.mountpoint.lowercase().contains(query) ||
+                    v.usedBy.any { it.lowercase().contains(query) }
+            }
+        }
+    }
+    val totalCount = when (section) {
         ContainerSection.Containers -> containers.size
         ContainerSection.Compose -> projects.size
         ContainerSection.Volumes -> volumes.size
+    }
+    val shownCount = when (section) {
+        ContainerSection.Containers -> filteredContainers.size
+        ContainerSection.Compose -> filteredProjects.size
+        ContainerSection.Volumes -> filteredVolumes.size
+    }
+    val countLabel = if (query.isNotEmpty() && shownCount != totalCount) {
+        "$shownCount/$totalCount"
+    } else {
+        shownCount.toString()
     }
 
     Column(
@@ -234,7 +304,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (api != null) {
-                    SmallTag("$shownCount", AccentBlue)
+                    SmallTag(countLabel, AccentBlue)
                 }
                 when (section) {
                     ContainerSection.Containers -> Button(onClick = { showCreate = true }, enabled = api != null) {
@@ -244,11 +314,16 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                         onClick = { editorState = ComposeEditorState("", "", editing = false) },
                         enabled = api != null,
                     ) { Text("New") }
-                    ContainerSection.Volumes -> CompactAction(
-                        text = "Prune",
-                        enabled = api != null && busyVolume == null && volumes.any { !it.inUse },
-                        onClick = { confirmPruneVolumes = true },
-                    )
+                    ContainerSection.Volumes -> {
+                        Button(onClick = { showCreateVolume = true }, enabled = api != null) {
+                            Text("New")
+                        }
+                        CompactAction(
+                            text = "Prune",
+                            enabled = api != null && busyVolume == null && volumes.any { !it.inUse },
+                            onClick = { confirmPruneVolumes = true },
+                        )
+                    }
                 }
             }
         }
@@ -272,7 +347,10 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 val selected = item == section
                 Tab(
                     selected = selected,
-                    onClick = { section = item },
+                    onClick = {
+                        section = item
+                        filterQuery = ""
+                    },
                     text = {
                         Text(
                             text = item.label,
@@ -286,16 +364,49 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             }
         }
 
+        OutlinedTextField(
+            value = filterQuery,
+            onValueChange = { filterQuery = it },
+            singleLine = true,
+            placeholder = {
+                Text(
+                    text = when (section) {
+                        ContainerSection.Containers -> "Filter containers"
+                        ContainerSection.Compose -> "Filter projects"
+                        ContainerSection.Volumes -> "Filter volumes"
+                    },
+                    fontSize = 13.sp,
+                )
+            },
+            textStyle = MaterialTheme.typography.bodyMedium,
+            shape = MaterialTheme.shapes.medium,
+            trailingIcon = if (filterQuery.isNotEmpty()) {
+                {
+                    TextButton(
+                        onClick = { filterQuery = "" },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text("Clear", fontSize = 11.sp) }
+                }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
         when (section) {
             ContainerSection.Containers -> {
-                if (containers.isEmpty()) {
+                if (filteredContainers.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = Alignment.Center,
                     ) {
                         EmptyState(
-                            title = "No containers",
-                            subtitle = "Tap New to create one from an image.",
+                            title = if (query.isNotEmpty()) "No matching containers" else "No containers",
+                            subtitle = if (query.isNotEmpty()) {
+                                "Try a different filter."
+                            } else {
+                                "Tap New to create one from an image."
+                            },
                         )
                     }
                 } else {
@@ -303,7 +414,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(containers, key = { it.id }) { c ->
+                        items(filteredContainers, key = { it.id }) { c ->
                             val tagColor = stateColor(c.state)
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -494,14 +605,18 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             }
 
             ContainerSection.Compose -> {
-                if (projects.isEmpty()) {
+                if (filteredProjects.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = Alignment.Center,
                     ) {
                         EmptyState(
-                            title = "No Compose projects",
-                            subtitle = "Tap New to write a compose.yaml and start it.",
+                            title = if (query.isNotEmpty()) "No matching projects" else "No Compose projects",
+                            subtitle = if (query.isNotEmpty()) {
+                                "Try a different filter."
+                            } else {
+                                "Tap New to write a compose.yaml and start it."
+                            },
                         )
                     }
                 } else {
@@ -509,7 +624,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(projects, key = { it.name }) { project ->
+                        items(filteredProjects, key = { it.name }) { project ->
                             val tagColor = composeStatusColor(project.status)
                             val statusLabel = composeStatusLabel(project.status)
                             Card(
@@ -591,6 +706,18 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                                 },
                                             )
                                         }
+                                        if (project.configFile.isNotBlank()) {
+                                            CompactAction(
+                                                text = "Update",
+                                                color = AccentBlue,
+                                                enabled = busyProject == null,
+                                                onClick = {
+                                                    runComposeAction(project, "Project ${project.name} updated.") {
+                                                        it.composeUp(project.name, pull = true)
+                                                    }
+                                                },
+                                            )
+                                        }
                                         if (project.hasContainers) {
                                             CompactAction(
                                                 text = "Restart",
@@ -657,14 +784,18 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             }
 
             ContainerSection.Volumes -> {
-                if (volumes.isEmpty()) {
+                if (filteredVolumes.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = Alignment.Center,
                     ) {
                         EmptyState(
-                            title = "No volumes",
-                            subtitle = "Named volumes created by containers appear here.",
+                            title = if (query.isNotEmpty()) "No matching volumes" else "No volumes",
+                            subtitle = if (query.isNotEmpty()) {
+                                "Try a different filter."
+                            } else {
+                                "Tap New to create one, or start a container with a named volume."
+                            },
                         )
                     }
                 } else {
@@ -672,7 +803,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(volumes, key = { it.name }) { volume ->
+                        items(filteredVolumes, key = { it.name }) { volume ->
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.large,
@@ -774,6 +905,17 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             onDismiss = { showCreate = false },
             onCreated = {
                 showCreate = false
+                refresh()
+            },
+        )
+    }
+
+    if (showCreateVolume && api != null) {
+        CreateVolumeDialog(
+            api = api,
+            onDismiss = { showCreateVolume = false },
+            onCreated = {
+                showCreateVolume = false
                 refresh()
             },
         )
@@ -1231,6 +1373,81 @@ private fun CreateContainerDialog(
                             withContext(Dispatchers.IO) {
                                 val c = api.createContainer(req)
                                 if (startNow) api.startContainer(c.id)
+                            }
+                            onCreated()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(if (busy) "Working…" else "Create") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun CreateVolumeDialog(
+    api: EngineApi,
+    onDismiss: () -> Unit,
+    onCreated: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var driver by remember { mutableStateOf("local") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val trimmedName = name.trim()
+    val nameValid = volumeNameRegex.matches(trimmedName)
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("New volume", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    placeholder = { Text("myvol") },
+                    singleLine = true,
+                    isError = name.isNotEmpty() && !nameValid,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (name.isNotEmpty() && !nameValid) {
+                    Text(
+                        text = "Start with a letter or digit; use letters, digits, '.', '-' or '_'.",
+                        fontSize = 11.sp,
+                        color = ErrRed,
+                    )
+                }
+                OutlinedTextField(
+                    value = driver,
+                    onValueChange = { driver = it },
+                    label = { Text("Driver") },
+                    placeholder = { Text("local") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let { NoticeBanner(it, ErrRed) }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !busy && nameValid,
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        error = null
+                        try {
+                            withContext(Dispatchers.IO) {
+                                api.createVolume(trimmedName, driver.trim().ifBlank { "local" })
                             }
                             onCreated()
                         } catch (e: CancellationException) {

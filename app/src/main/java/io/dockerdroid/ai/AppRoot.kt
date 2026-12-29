@@ -57,12 +57,19 @@ private fun AppTab.iconRes(): Int = when (this) {
     AppTab.Settings -> R.drawable.ic_tab_settings
 }
 
-/** One-shot navigation requests from launcher shortcuts, widgets, tiles and dashboard tiles. */
+data class ComposeImportDraft(
+    val content: String,
+    val suggestedName: String = "",
+)
+
+/** One-shot navigation requests from launcher shortcuts, widgets, tiles, dashboard tiles and share intents. */
 object AppNavigation {
     private val _tabRequest = MutableStateFlow<String?>(null)
     val tabRequest: StateFlow<String?> = _tabRequest
     private val _containerSectionRequest = MutableStateFlow<ContainerSection?>(null)
     val containerSectionRequest: StateFlow<ContainerSection?> = _containerSectionRequest
+    private val _composeImportDraft = MutableStateFlow<ComposeImportDraft?>(null)
+    val composeImportDraft: StateFlow<ComposeImportDraft?> = _composeImportDraft
 
     fun requestTab(tab: AppTab) {
         _tabRequest.value = tab.name
@@ -79,6 +86,15 @@ object AppNavigation {
 
     fun consumeContainerSection() {
         _containerSectionRequest.value = null
+    }
+
+    fun requestComposeImport(draft: ComposeImportDraft) {
+        _composeImportDraft.value = draft
+        requestContainerSection(ContainerSection.Compose)
+    }
+
+    fun consumeComposeImportDraft() {
+        _composeImportDraft.value = null
     }
 }
 

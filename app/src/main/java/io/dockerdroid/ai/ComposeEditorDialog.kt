@@ -59,7 +59,7 @@ data class ComposeEditorState(
 
 val composeNameRegex = Regex("^[a-z0-9][a-z0-9_-]{0,62}$")
 
-private const val MAX_COMPOSE_BYTES = 256 * 1024
+internal const val MAX_COMPOSE_BYTES = 256 * 1024
 
 private val composeTemplates = listOf(
     "Alpine" to "services:\n  app:\n    image: alpine:latest\n    command: sleep 3600\n",
@@ -68,10 +68,10 @@ private val composeTemplates = listOf(
     "Redis" to "services:\n  cache:\n    image: redis:7-alpine\n",
 )
 
-private fun readComposeFile(context: Context, uri: Uri): String {
+internal fun readComposeFile(context: Context, uri: Uri): String {
     val stream = context.contentResolver.openInputStream(uri)
         ?: throw IllegalStateException("Could not open the selected file")
-    return stream.use { input ->
+    val text = stream.use { input ->
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
         var total = 0
@@ -86,9 +86,11 @@ private fun readComposeFile(context: Context, uri: Uri): String {
         }
         out.toString(Charsets.UTF_8.name())
     }
+    if (text.contains('\u0000')) throw IllegalArgumentException("Not a text Compose file")
+    return text
 }
 
-private fun displayNameForUri(context: Context, uri: Uri): String? =
+internal fun displayNameForUri(context: Context, uri: Uri): String? =
     try {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
@@ -96,7 +98,7 @@ private fun displayNameForUri(context: Context, uri: Uri): String? =
         null
     }
 
-private fun projectNameFromFileName(fileName: String?): String {
+internal fun projectNameFromFileName(fileName: String?): String {
     if (fileName.isNullOrBlank()) return ""
     val base = fileName.substringBeforeLast('.').lowercase()
         .map { ch ->

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"sort"
@@ -21,8 +22,30 @@ type volumeInfo struct {
 
 func (b *bridge) registerResourceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/volumes", b.handleVolumesList)
+	mux.HandleFunc("POST /v1/volumes", b.handleVolumeCreate)
 	mux.HandleFunc("DELETE /v1/volumes/{name}", b.handleVolumeRemove)
 	mux.HandleFunc("POST /v1/volumes/prune", b.handleVolumesPrune)
+}
+
+func volumeInfoFromRaw(raw map[string]any, usedBy []string) volumeInfo {
+	labels := stringMap(raw["Labels"])
+	driver := asString(raw["Driver"])
+	if driver == "" {
+		driver = "local"
+	}
+	if usedBy == nil {
+		usedBy = []string{}
+	}
+	return volumeInfo{
+		Name:       asString(raw["Name"]),
+		Driver:     driver,
+		Mountpoint: asString(raw["Mountpoint"]),
+		CreatedAt:  asString(raw["CreatedAt"]),
+		Labels:     labels,
+		Project:    labels["com.docker.compose.project"],
+		InUse:      len(usedBy) > 0,
+		UsedBy:     usedBy,
+	}
 }
 
 func extractVolumeUsage(items []map[string]any) map[string][]string {
@@ -86,32 +109,55 @@ func (b *bridge) handleVolumesList(w http.ResponseWriter, r *http.Request) {
 	used := b.volumeUsage()
 	out := make([]volumeInfo, 0, len(resp.Volumes))
 	for _, raw := range resp.Volumes {
-		name := asString(raw["Name"])
-		if name == "" {
+		info := volumeInfoFromRaw(raw, used[asString(raw["Name"])])
+		if info.Name == "" {
 			continue
 		}
-		labels := stringMap(raw["Labels"])
-		driver := asString(raw["Driver"])
-		if driver == "" {
-			driver = "local"
-		}
-		usedBy := used[name]
-		if usedBy == nil {
-			usedBy = []string{}
-		}
-		out = append(out, volumeInfo{
-			Name:       name,
-			Driver:     driver,
-			Mountpoint: asString(raw["Mountpoint"]),
-			CreatedAt:  asString(raw["CreatedAt"]),
-			Labels:     labels,
-			Project:    labels["com.docker.compose.project"],
-			InUse:      len(usedBy) > 0,
-			UsedBy:     usedBy,
-		})
+		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	writeJSON(w, http.StatusOK, map[string]any{"volumes": out})
+}
+
+func (b *bridge) handleVolumeCreate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name   string `json:"name"`
+		Driver string `json:"driver"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		writeErr(w, http.StatusBadRequest, "volume name is required")
+		return
+	}
+	if !volumeNameRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "volume name must start with a letter or digit and use letters, digits, '.', '-' or '_'")
+		return
+	}
+	driver := strings.TrimSpace(req.Driver)
+	if driver == "" {
+		driver = "local"
+	}
+	var raw map[string]any
+	if _, _, err := b.d.doJSON(60*time.Second, "POST", "/volumes/create", map[string]any{
+		"Name":   name,
+		"Driver": driver,
+	}, &raw); err != nil {
+		if isDockerStatus(err, http.StatusConflict) {
+			writeErr(w, http.StatusConflict, "volume already exists")
+			return
+		}
+		writeDockerErr(w, err)
+		return
+	}
+	info := volumeInfoFromRaw(raw, nil)
+	if info.Name == "" {
+		info.Name = name
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"volume": info})
 }
 
 func (b *bridge) handleVolumeRemove(w http.ResponseWriter, r *http.Request) {
