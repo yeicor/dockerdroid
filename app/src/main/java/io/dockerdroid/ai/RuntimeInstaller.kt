@@ -17,8 +17,8 @@ data class RuntimePaths(
 
 /**
  * Extracts the bundled rootd helper and gzip-compressed real Docker binaries
- * (source-patched Moby dockerd, containerd, shim, runc, Docker CLI/plugins,
- * docker-proxy and docker-init) into the app-private files directory. rootd is
+ * (source-patched Moby dockerd, containerd, shim, runc, Docker CLI, Compose,
+ * Buildx, docker-proxy and docker-init) into the app-private files directory. rootd is
  * launched through root su (Magisk, KernelSU or APatch) and stages the Docker
  * binaries, images, containers and volumes inside
  * filesDir/docker-engine, so uninstall or clear-storage removes everything.
@@ -38,6 +38,7 @@ object RuntimeInstaller {
         "runc",
         "docker",
         "docker-compose",
+        "docker-buildx",
         "docker-proxy",
         "docker-init",
     )

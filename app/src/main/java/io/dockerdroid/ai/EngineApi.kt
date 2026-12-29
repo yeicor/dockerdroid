@@ -466,6 +466,33 @@ class EngineApi(val handshake: Handshake) {
         return resp.arrayVal("removed").strings()
     }
 
+    fun buildImage(
+        tags: List<String>,
+        context: String = "/workspace",
+        dockerfile: String = "Dockerfile",
+        buildArgs: Map<String, String> = emptyMap(),
+        target: String = "",
+        noCache: Boolean = false,
+        pull: Boolean = false,
+        load: Boolean = true,
+    ): String {
+        val body = JSONObject()
+            .put("context", context)
+            .put("dockerfile", dockerfile)
+            .put("tags", JSONArray(tags))
+            .put("noCache", noCache)
+            .put("pull", pull)
+            .put("load", load)
+        if (target.isNotBlank()) body.put("target", target)
+        if (buildArgs.isNotEmpty()) {
+            val args = JSONObject()
+            for ((key, value) in buildArgs) args.put(key, value)
+            body.put("buildArgs", args)
+        }
+        val resp = JSONObject(request("POST", "/v1/images/build", body, timeoutMs = 1_200_000))
+        return resp.str("output")
+    }
+
     fun listContainers(all: Boolean = true): List<ContainerInfo> {
         val resp = JSONObject(request("GET", "/v1/containers?all=${if (all) 1 else 0}"))
         val arr = resp.arrayVal("containers")

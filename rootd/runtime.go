@@ -32,6 +32,7 @@ var dockerAssets = []assetSpec{
 	{"runc.gz", "runc"},
 	{"docker.gz", "docker"},
 	{"docker-compose.gz", "docker-compose"},
+	{"docker-buildx.gz", "docker-buildx"},
 	{"docker-proxy.gz", "docker-proxy"},
 	{"docker-init.gz", "docker-init"},
 }
@@ -55,18 +56,20 @@ func stageAssets(assetsDir string) error {
 			return fmt.Errorf("%s: %w", spec.source, err)
 		}
 	}
-	// Expose the Compose plugin to host-side CLI invocations that use
-	// HOME=/data/local/tmp/dockerdroid, matching Docker's standard
-	// ~/.docker/cli-plugins search path. Containers get the binary bind-mounted
-	// at /usr/local/libexec/docker/cli-plugins/docker-compose instead.
+	// Expose the CLI plugins to host-side CLI invocations that use
+	// HOME=<runtimeDir>, matching Docker's standard ~/.docker/cli-plugins
+	// search path. Containers get the binaries bind-mounted at
+	// /usr/local/libexec/docker/cli-plugins instead.
 	pluginDir := filepath.Join(runtimeDir, ".docker", "cli-plugins")
 	if err := os.MkdirAll(pluginDir, 0o700); err != nil {
 		return err
 	}
-	link := filepath.Join(pluginDir, "docker-compose")
-	_ = os.Remove(link)
-	if err := os.Symlink("../../bin/docker-compose", link); err != nil {
-		return err
+	for _, name := range []string{"docker-compose", "docker-buildx"} {
+		link := filepath.Join(pluginDir, name)
+		_ = os.Remove(link)
+		if err := os.Symlink("../../bin/"+name, link); err != nil {
+			return err
+		}
 	}
 	return nil
 }

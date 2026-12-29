@@ -56,6 +56,9 @@ LIBSECCOMP_PREFIX="${LIBSECCOMP_PREFIX:-$CACHE/libseccomp-${LIBSECCOMP_VERSION}-
 COMPOSE_BIN="${COMPOSE_BIN:-$CACHE/docker-compose-${COMPOSE_VERSION}-linux-aarch64}"
 COMPOSE_URL="https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-aarch64"
 
+BUILDX_BIN="${BUILDX_BIN:-$CACHE/buildx-${BUILDX_VERSION}-linux-arm64}"
+BUILDX_URL="https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-arm64"
+
 GO_TARBALL="${GO_TARBALL:-$CACHE/go${GO_VERSION}.linux-amd64.tar.gz}"
 GO_URL="https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
 GOROOT="$CACHE/go${GO_VERSION}"
@@ -84,6 +87,7 @@ fetch() {
 fetch "$DOCKER_URL" "$DOCKER_TGZ" "$DOCKER_TGZ_SHA256"
 fetch "$CONTAINERD_URL" "$CONTAINERD_TGZ" "$CONTAINERD_SHA256"
 fetch "$COMPOSE_URL" "$COMPOSE_BIN" "$COMPOSE_SHA256"
+fetch "$BUILDX_URL" "$BUILDX_BIN" "$BUILDX_SHA256"
 fetch "$GO_URL" "$GO_TARBALL" "$GO_SHA256"
 fetch "$XTERM_URL" "$XTERM_TGZ" "$XTERM_SHA256"
 fetch "$FIT_URL" "$FIT_TGZ" "$FIT_SHA256"
@@ -191,6 +195,7 @@ install -m 0755 "$STOCK/docker-proxy" "$BUILD/bin/docker-proxy"
 install -m 0755 "$STOCK/docker-init" "$BUILD/bin/docker-init"
 install -m 0755 "$RUNC_BIN" "$BUILD/bin/runc"
 install -m 0755 "$COMPOSE_BIN" "$BUILD/bin/docker-compose"
+install -m 0755 "$BUILDX_BIN" "$BUILD/bin/docker-buildx"
 tar -xzf "$CONTAINERD_TGZ" -C "$BUILD/containerd-release"
 
 patch_containerd_path() {
@@ -222,7 +227,7 @@ install -m 0755 "$BUILD/bin/rootd" "$DOCKER_ASSETS/rootd"
 # ends in .gz and strips the suffix. Store gzip payloads with a .bin suffix so
 # they stay compact in the APK and byte-identical to the checksums below;
 # RuntimeInstaller writes them to the app files dir as <name>.gz for rootd.
-for name in dockerd containerd containerd-shim-runc-v2 runc docker docker-compose docker-proxy docker-init; do
+for name in dockerd containerd containerd-shim-runc-v2 runc docker docker-compose docker-buildx docker-proxy docker-init; do
   gzip -9 -n -c "$BUILD/bin/$name" > "$ASSETS/$name.bin.tmp"
   mv "$ASSETS/$name.bin.tmp" "$ASSETS/$name.bin"
   chmod 0644 "$ASSETS/$name.bin"
@@ -250,6 +255,7 @@ H_CONTAINERD="$(sha_of "$BUILD/bin/containerd")"
 H_SHIM="$(sha_of "$BUILD/bin/containerd-shim-runc-v2")"
 H_DOCKER="$(sha_of "$BUILD/bin/docker")"
 H_COMPOSE="$(sha_of "$BUILD/bin/docker-compose")"
+H_BUILDX="$(sha_of "$BUILD/bin/docker-buildx")"
 H_PROXY="$(sha_of "$BUILD/bin/docker-proxy")"
 H_RUNC="$(sha_of "$BUILD/bin/runc")"
 H_INIT="$(sha_of "$BUILD/bin/docker-init")"
@@ -261,7 +267,7 @@ DockerDroid runs real Docker natively on ARM64 (\`linux/arm64\`) through the
 privileged \`rootd\` helper. No CPU emulator, QEMU or binary translation layer is
 included. \`rootd\` is this project's helper (built from \`rootd/\`); every other
 executable below comes from an upstream release and is shipped gzip-compressed
-in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
+in the APK, then extracted to the app-private runtime \`bin/\` directory at runtime.
 
 | Component | Version | Source | License |
 | --- | --- | --- | --- |
@@ -271,6 +277,7 @@ in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
 | \`runc\` | ${RUNC_VERSION#v} | https://github.com/opencontainers/runc (source build from commit \`${RUNC_COMMIT}\` without libpathrs) | Apache-2.0 |
 | \`docker-init\` | ${TINI_VERSION#v} (tini) | ${DOCKER_URL} | MIT |
 | \`docker-compose\` | ${COMPOSE_VERSION} | https://github.com/docker/compose/releases/tag/${COMPOSE_VERSION} (\`docker-compose-linux-aarch64\`) | Apache-2.0 |
+| \`docker-buildx\` | ${BUILDX_VERSION} | https://github.com/docker/buildx/releases/tag/${BUILDX_VERSION} (\`buildx-${BUILDX_VERSION}.linux-arm64\`) | Apache-2.0 |
 | \`libseccomp\` (static, inside \`runc\`) | ${LIBSECCOMP_VERSION#v} | ${LIBSECCOMP_URL} | LGPL-2.1 |
 | \`@xterm/xterm\`, \`@xterm/addon-fit\` | ${XTERM_VERSION} / ${FIT_VERSION} | https://github.com/xtermjs/xterm.js | MIT |
 
@@ -290,6 +297,8 @@ in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
   cross-built as a static arm64 library for runc.
 - Docker Compose release binary \`docker-compose-linux-aarch64\` ${COMPOSE_VERSION},
   sha256 \`${COMPOSE_SHA256}\`.
+- Docker Buildx release binary \`buildx-${BUILDX_VERSION}.linux-arm64\`,
+  sha256 \`${BUILDX_SHA256}\`.
 - Moby source commit \`${MOBY_COMMIT}\` with the patches in
   \`scripts/patches/moby.patch\` (Android namespace/resolv.conf/plugin-root
   adjustments) and \`scripts/patches/go-stdlib-resolv-conf.patch\` (patched Go
@@ -322,11 +331,12 @@ in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
   (statically linked libseccomp ${LIBSECCOMP_VERSION#v}) and **without**
   libpathrs (\`RUNC_BUILDTAGS=-libpathrs\`), because the upstream static
   release's libpathrs crashes with SIGSEGV on Android's 4.19 kernel.
-- \`docker\`, \`docker-proxy\`, \`docker-init\` and \`docker-compose\` are
-  unmodified upstream ARM64 binaries. \`docker\` is bind-mounted to
-  \`/usr/local/bin/docker\`, \`docker-compose\` to
-  \`/usr/local/libexec/docker/cli-plugins/docker-compose\`, and the Docker Unix
-  socket to \`/var/run/docker.sock\` inside containers created by \`rootd\`.
+- \`docker\`, \`docker-proxy\`, \`docker-init\`, \`docker-compose\` and
+  \`docker-buildx\` are unmodified upstream ARM64 binaries. \`docker\` is
+  bind-mounted to \`/usr/local/bin/docker\`, \`docker-compose\` and
+  \`docker-buildx\` to \`/usr/local/libexec/docker/cli-plugins/\`, and the
+  Docker Unix socket to \`/var/run/docker.sock\` inside containers created by
+  \`rootd\`.
 
 Uncompressed binary sha256 values (after extraction to
 \`/data/local/tmp/dockerdroid/bin\`):
@@ -338,6 +348,7 @@ Uncompressed binary sha256 values (after extraction to
 | \`containerd-shim-runc-v2\` | \`${H_SHIM}\` |
 | \`docker\` | \`${H_DOCKER}\` |
 | \`docker-compose\` | \`${H_COMPOSE}\` |
+| \`docker-buildx\` | \`${H_BUILDX}\` |
 | \`docker-proxy\` | \`${H_PROXY}\` |
 | \`runc\` | \`${H_RUNC}\` |
 | \`docker-init\` | \`${H_INIT}\` |

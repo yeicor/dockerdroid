@@ -101,6 +101,7 @@ jobs:
               "RUNC_VERSION": pins["RUNC_VERSION"].lstrip("v"),
               "LIBSECCOMP_VERSION": pins["LIBSECCOMP_VERSION"].lstrip("v"),
               "COMPOSE_VERSION": pins["COMPOSE_VERSION"],
+              "BUILDX_VERSION": pins["BUILDX_VERSION"],
               "GO_VERSION": pins["GO_VERSION"],
               "XTERM_VERSION": pins["XTERM_VERSION"],
               "FIT_VERSION": pins["FIT_VERSION"],

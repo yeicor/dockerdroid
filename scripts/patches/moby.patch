@@ -98,3 +98,62 @@ index 15cf8ce..2022985 100644
  			{
  				Destination: "/dev/shm",
  				Type:        "tmpfs",
+diff --git a/vendor/github.com/moby/buildkit/executor/runcexecutor/executor.go b/vendor/github.com/moby/buildkit/executor/runcexecutor/executor.go
+index 1111111..2222222 100644
+--- a/vendor/github.com/moby/buildkit/executor/runcexecutor/executor.go
++++ b/vendor/github.com/moby/buildkit/executor/runcexecutor/executor.go
+@@ -125,8 +125,14 @@ func New(opt Opt, networkProviders map[pb.NetMode]network.Provider) (executor.Exe
+ 	os.RemoveAll(filepath.Join(root, "hosts"))
+ 	os.RemoveAll(filepath.Join(root, "resolv.conf"))
+ 
++	runcRoot := filepath.Join(root, "runc")
++	if err := os.MkdirAll(runcRoot, 0o700); err != nil {
++		return nil, errors.Wrapf(err, "failed to create %s", runcRoot)
++	}
++
+ 	runtime := &runc.Runc{
+ 		Command:   cmd,
++		Root:      runcRoot,
+ 		Log:       filepath.Join(root, "runc-log.json"),
+ 		LogFormat: runc.JSON,
+ 		Setpgid:   true,
+--- a/vendor/github.com/moby/buildkit/executor/oci/spec.go
++++ b/vendor/github.com/moby/buildkit/executor/oci/spec.go
+@@ -175,7 +175,25 @@
+ 		return nil, nil, errors.WithStack(err)
+ 	}
+ 
+-	if cgroupV2NamespaceSupported() {
++	if os.Getenv("DOCKER_RAMDISK") != "" {
++		// Android kernels lack PID and IPC namespaces and POSIX mqueue.
++		keptNamespaces := s.Linux.Namespaces[:0]
++		for _, ns := range s.Linux.Namespaces {
++			if ns.Type != specs.PIDNamespace && ns.Type != specs.IPCNamespace {
++				keptNamespaces = append(keptNamespaces, ns)
++			}
++		}
++		s.Linux.Namespaces = keptNamespaces
++		keptMounts := s.Mounts[:0]
++		for _, m := range s.Mounts {
++			if m.Destination != "/dev/mqueue" {
++				keptMounts = append(keptMounts, m)
++			}
++		}
++		s.Mounts = keptMounts
++	}
++
++	if os.Getenv("DOCKER_RAMDISK") == "" && cgroupV2NamespaceSupported() {
+ 		s.Linux.Namespaces = append(s.Linux.Namespaces, specs.LinuxNamespace{
+ 			Type: specs.CgroupNamespace,
+ 		})
+--- a/vendor/github.com/moby/buildkit/executor/oci/spec_linux.go
++++ b/vendor/github.com/moby/buildkit/executor/oci/spec_linux.go
+@@ -75,7 +75,7 @@
+ 		}, nil
+ 	}
+ 
+-	if cdseccomp.IsEnabled() {
++	if cdseccomp.IsEnabled() && os.Getenv("DOCKER_RAMDISK") == "" {
+ 		opts = append(opts, withDefaultProfile())
+ 	}
+ 	if apparmorProfile != "" {

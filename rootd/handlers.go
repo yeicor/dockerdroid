@@ -49,6 +49,7 @@ func (b *bridge) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/secure-session/configure", b.handleSecureSessionConfigure)
 	mux.HandleFunc("POST /v1/secure-session/restart", b.handleSecureSessionRestart)
 	mux.HandleFunc("POST /v1/shutdown", b.handleShutdown)
+	b.registerBuildRoutes(mux)
 	b.registerComposeRoutes(mux)
 	b.registerResourceRoutes(mux)
 	b.registerFileRoutes(mux)
@@ -122,9 +123,9 @@ func (b *bridge) handleInfo(w http.ResponseWriter, r *http.Request) {
 			"fix":    "",
 		},
 		{
-			"name":   "Docker CLI, Compose and socket inside containers",
+			"name":   "Docker CLI, Compose, Buildx and socket inside containers",
 			"ok":     true,
-			"detail": "Real docker CLI, Compose v5 plugin and /var/run/docker.sock are bind-mounted automatically by rootd.",
+			"detail": "Real docker CLI, Compose v5 and Buildx plugins plus /var/run/docker.sock are bind-mounted automatically by rootd.",
 			"fix":    "",
 		},
 		{
@@ -167,7 +168,7 @@ func (b *bridge) handleInfo(w http.ResponseWriter, r *http.Request) {
 			"native linux/arm64 only",
 			"bridge networking + policy routing",
 			"docker-proxy published ports",
-			"docker CLI + Compose v5 in containers",
+			"docker CLI + Compose v5 + Buildx in containers",
 			"nested Docker via /var/run/docker.sock",
 		},
 	})
@@ -430,6 +431,7 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	}{
 		{filepath.Join(binDir, "docker") + ":/usr/local/bin/docker:ro", "/usr/local/bin/docker"},
 		{filepath.Join(binDir, "docker-compose") + ":/usr/local/libexec/docker/cli-plugins/docker-compose:ro", "/usr/local/libexec/docker/cli-plugins/docker-compose"},
+		{filepath.Join(binDir, "docker-buildx") + ":/usr/local/libexec/docker/cli-plugins/docker-buildx:ro", "/usr/local/libexec/docker/cli-plugins/docker-buildx"},
 		{sockPath + ":/var/run/docker.sock", "/var/run/docker.sock"},
 	}
 	for _, inj := range injected {

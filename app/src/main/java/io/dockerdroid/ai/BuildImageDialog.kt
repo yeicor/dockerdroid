@@ -1,0 +1,216 @@
+package io.dockerdroid.ai
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val buildTagRegex = Regex("^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}$")
+private val buildArgNameRegex = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+
+private fun parseBuildTags(text: String): List<String> =
+    text.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+private fun parseBuildArgs(text: String): Map<String, String> {
+    val out = LinkedHashMap<String, String>()
+    for (raw in text.lines()) {
+        val line = raw.trim()
+        if (line.isEmpty()) continue
+        val eq = line.indexOf('=')
+        require(eq > 0) { "Build arg must be KEY=value: $line" }
+        val key = line.substring(0, eq).trim()
+        require(buildArgNameRegex.matches(key)) { "Invalid build arg name: $key" }
+        out[key] = line.substring(eq + 1)
+    }
+    return out
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BuildImageDialog(
+    api: EngineApi,
+    onDismiss: () -> Unit,
+    onBuilt: (List<String>) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var context by remember { mutableStateOf("/workspace") }
+    var dockerfile by remember { mutableStateOf("Dockerfile") }
+    var tagsText by remember { mutableStateOf("") }
+    var argsText by remember { mutableStateOf("") }
+    var target by remember { mutableStateOf("") }
+    var noCache by remember { mutableStateOf(false) }
+    var pull by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var output by remember { mutableStateOf("") }
+
+    fun startBuild() {
+        val tags = parseBuildTags(tagsText)
+        if (tags.isEmpty()) {
+            error = "Enter at least one image tag"
+            return
+        }
+        val invalidTag = tags.firstOrNull { !buildTagRegex.matches(it) }
+        if (invalidTag != null) {
+            error = "Invalid image tag: $invalidTag"
+            return
+        }
+        val contextPath = context.trim().ifEmpty { "/workspace" }
+        val dockerfilePath = dockerfile.trim().ifEmpty { "Dockerfile" }
+        val buildArgs = try {
+            parseBuildArgs(argsText)
+        } catch (e: IllegalArgumentException) {
+            error = e.message ?: "Invalid build args"
+            return
+        }
+        scope.launch {
+            busy = true
+            error = null
+            output = ""
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    api.buildImage(
+                        tags = tags,
+                        context = contextPath,
+                        dockerfile = dockerfilePath,
+                        buildArgs = buildArgs,
+                        target = target.trim(),
+                        noCache = noCache,
+                        pull = pull,
+                        load = true,
+                    )
+                }
+                output = text
+                onBuilt(tags)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Build image", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = context,
+                    onValueChange = { context = it },
+                    label = { Text("Context") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CompactAction("/workspace", enabled = !busy, onClick = { context = "/workspace" })
+                    CompactAction("/compose", enabled = !busy, onClick = { context = "/compose" })
+                }
+                OutlinedTextField(
+                    value = dockerfile,
+                    onValueChange = { dockerfile = it },
+                    label = { Text("Dockerfile") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = tagsText,
+                    onValueChange = { tagsText = it },
+                    label = { Text("Tags") },
+                    placeholder = { Text("app:latest") },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = argsText,
+                    onValueChange = { argsText = it },
+                    label = { Text("Build args") },
+                    placeholder = { Text("KEY=value (one per line)") },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = target,
+                    onValueChange = { target = it },
+                    label = { Text("Target stage") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Checkbox(checked = noCache, onCheckedChange = { noCache = it }, enabled = !busy)
+                    Text("No cache", fontSize = 12.sp)
+                    Checkbox(checked = pull, onCheckedChange = { pull = it }, enabled = !busy)
+                    Text("Pull", fontSize = 12.sp)
+                }
+                if (busy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                error?.let { NoticeBanner(it, ErrRed) }
+                if (output.isNotBlank()) {
+                    SelectionContainer {
+                        Text(
+                            text = output,
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { startBuild() }, enabled = !busy) {
+                Text(if (busy) "Building…" else "Build")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Close") }
+        },
+    )
+}

@@ -52,6 +52,7 @@ fun ImagesScreen(status: EngineStatus) {
     var error by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
     var pendingRemove by remember { mutableStateOf<ImageInfo?>(null) }
+    var showBuild by remember { mutableStateOf(false) }
 
     LaunchedEffect(status, refreshTick) {
         if (api == null) {
@@ -113,7 +114,13 @@ fun ImagesScreen(status: EngineStatus) {
     ) {
         ScreenHeader("Images") {
             if (api != null) {
-                SmallTag("${images.size}", AccentBlue)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SmallTag("${images.size}", AccentBlue)
+                    CompactAction("Build", onClick = { showBuild = true })
+                }
             }
         }
 
@@ -219,6 +226,18 @@ fun ImagesScreen(status: EngineStatus) {
                 }
             }
         }
+    }
+
+    if (showBuild && api != null) {
+        BuildImageDialog(
+            api = api,
+            onDismiss = { showBuild = false },
+            onBuilt = { tags ->
+                message = "Built ${tags.joinToString(", ")}"
+                error = null
+                refresh()
+            },
+        )
     }
 
     pendingRemove?.let { img ->

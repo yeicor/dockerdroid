@@ -156,6 +156,12 @@ def compute_updates(pins: dict[str, str], cache: Path) -> dict[str, str]:
         cache / f"docker-compose-{compose_version}-linux-aarch64",
     )
 
+    buildx_version = pins["BUILDX_VERSION"]
+    updates["BUILDX_SHA256"] = ensure_asset(
+        f"https://github.com/docker/buildx/releases/download/{buildx_version}/buildx-{buildx_version}.linux-arm64",
+        cache / f"buildx-{buildx_version}-linux-arm64",
+    )
+
     go_version = pins["GO_VERSION"]
     updates["GO_SHA256"] = ensure_asset(
         f"https://go.dev/dl/go{go_version}.linux-amd64.tar.gz",
