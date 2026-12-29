@@ -42,8 +42,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 private fun containerDetailText(c: ContainerInfo): String = buildString {
     appendLine("Name: ${c.name}")
@@ -63,6 +65,25 @@ private fun containerDetailText(c: ContainerInfo): String = buildString {
     if (c.restartCount > 0) appendLine("Restarts: ${c.restartCount}")
     if (c.ports.isNotEmpty()) appendLine("Ports:\n" + c.ports.joinToString("\n") { "  $it" })
     if (c.mounts.isNotEmpty()) appendLine("Mounts:\n" + c.mounts.joinToString("\n") { "  ${it.summary}" })
+}
+
+private fun formatProcessTable(p: ContainerProcesses): String {
+    if (p.titles.isEmpty() || p.processes.isEmpty()) return "No processes."
+    val rows = p.processes.take(60)
+    val widths = p.titles.indices.map { i ->
+        maxOf(p.titles[i].length, rows.maxOfOrNull { it.getOrElse(i) { "" }.length } ?: 0)
+    }
+    fun line(cells: List<String>): String =
+        cells.mapIndexed { i, cell -> cell.padEnd(widths.getOrElse(i) { cell.length }) }
+            .joinToString("  ")
+            .trimEnd()
+    val lines = ArrayList<String>()
+    lines.add(line(p.titles))
+    rows.forEach { row ->
+        lines.add(line(p.titles.indices.map { row.getOrElse(it) { "" } }))
+    }
+    if (p.processes.size > rows.size) lines.add("… ${p.processes.size - rows.size} more")
+    return lines.joinToString("\n")
 }
 
 @Composable
@@ -88,12 +109,44 @@ private fun DetailLine(label: String, value: String, mono: Boolean = false) {
 @Composable
 fun ContainerDetailDialog(
     target: ContainerInfo,
+    api: EngineApi?,
     onDismiss: () -> Unit,
     onLogs: () -> Unit,
     onShell: () -> Unit,
     onFiles: () -> Unit,
 ) {
     val context = LocalContext.current
+    var showMonitor by remember(target.id) { mutableStateOf(false) }
+    var stats by remember(target.id) { mutableStateOf<ContainerStats?>(null) }
+    var processes by remember(target.id) { mutableStateOf<ContainerProcesses?>(null) }
+    var monitorError by remember(target.id) { mutableStateOf<String?>(null) }
+    var monitorLoading by remember(target.id) { mutableStateOf(false) }
+    var refreshTick by remember(target.id) { mutableStateOf(0) }
+    LaunchedEffect(showMonitor, refreshTick, target.id) {
+        if (!showMonitor || !target.isRunning || api == null) return@LaunchedEffect
+        monitorLoading = true
+        try {
+            while (true) {
+                try {
+                    val (s, p) = withContext(Dispatchers.IO) {
+                        api.containerStats(target.id) to api.containerProcesses(target.id)
+                    }
+                    stats = s
+                    processes = p
+                    monitorError = null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    monitorError = e.message ?: e.toString()
+                    break
+                }
+                monitorLoading = false
+                delay(3000)
+            }
+        } finally {
+            monitorLoading = false
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -153,6 +206,13 @@ fun ContainerDetailDialog(
                             color = AccentBlue,
                             onClick = onFiles,
                         )
+                        if (api != null) {
+                            CompactAction(
+                                text = if (showMonitor) "Hide monitor" else "Monitor",
+                                color = AccentBlue,
+                                onClick = { showMonitor = !showMonitor },
+                            )
+                        }
                     }
                 }
                 DetailLine("ID", target.id, mono = true)
@@ -188,6 +248,50 @@ fun ContainerDetailDialog(
                         target.mounts.joinToString("\n") { it.summary },
                         mono = true,
                     )
+                }
+                if (showMonitor && target.isRunning && api != null) {
+                    if (monitorLoading) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    monitorError?.let { NoticeBanner(it, ErrRed) }
+                    stats?.let { s ->
+                        DetailLine(
+                            "CPU",
+                            String.format(Locale.US, "%.1f%%", s.cpuPercent),
+                        )
+                        DetailLine(
+                            "Memory",
+                            "${formatBytes(s.memoryUsage)} / ${formatBytes(s.memoryLimit)} (" +
+                                String.format(Locale.US, "%.1f%%", s.memoryPercent) + ")",
+                        )
+                        DetailLine(
+                            "Network",
+                            "RX ${formatBytes(s.networkRx)} · TX ${formatBytes(s.networkTx)}",
+                        )
+                        DetailLine(
+                            "Block I/O",
+                            "Read ${formatBytes(s.blockRead)} · Write ${formatBytes(s.blockWrite)}",
+                        )
+                        DetailLine("PIDs", s.pids.toString())
+                    }
+                    processes?.let { p ->
+                        DetailLine(
+                            "Processes (${p.processes.size})",
+                            formatProcessTable(p),
+                            mono = true,
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CompactAction(
+                            text = "Refresh",
+                            enabled = !monitorLoading,
+                            onClick = { refreshTick++ },
+                        )
+                    }
                 }
             }
         },

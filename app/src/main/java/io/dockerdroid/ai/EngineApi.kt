@@ -95,6 +95,23 @@ data class ContainerInfo(
     val isRunning: Boolean get() = state == "running"
 }
 
+data class ContainerStats(
+    val cpuPercent: Double,
+    val memoryUsage: Long,
+    val memoryLimit: Long,
+    val memoryPercent: Double,
+    val networkRx: Long,
+    val networkTx: Long,
+    val blockRead: Long,
+    val blockWrite: Long,
+    val pids: Int,
+)
+
+data class ContainerProcesses(
+    val titles: List<String>,
+    val processes: List<List<String>>,
+)
+
 data class SessionInfo(
     val id: String,
     val containerId: String,
@@ -352,6 +369,29 @@ private fun parseContainer(o: JSONObject): ContainerInfo {
         finishedAt = o.str("finishedAt"),
         restartCount = o.optInt("restartCount", 0),
     )
+}
+
+private fun parseContainerStats(o: JSONObject): ContainerStats = ContainerStats(
+    cpuPercent = o.optDouble("cpuPercent", 0.0),
+    memoryUsage = o.longVal("memoryUsage"),
+    memoryLimit = o.longVal("memoryLimit"),
+    memoryPercent = o.optDouble("memoryPercent", 0.0),
+    networkRx = o.longVal("networkRx"),
+    networkTx = o.longVal("networkTx"),
+    blockRead = o.longVal("blockRead"),
+    blockWrite = o.longVal("blockWrite"),
+    pids = o.optInt("pids", 0),
+)
+
+private fun parseContainerProcesses(o: JSONObject): ContainerProcesses {
+    val titles = o.arrayVal("titles").strings()
+    val rawRows = o.arrayVal("processes")
+    val rows = ArrayList<List<String>>(rawRows.length())
+    for (i in 0 until rawRows.length()) {
+        val row = rawRows.optJSONArray(i) ?: continue
+        rows.add(row.strings())
+    }
+    return ContainerProcesses(titles = titles, processes = rows)
 }
 
 private fun parseSummary(o: JSONObject): ContainerInfo = ContainerInfo(
@@ -636,6 +676,16 @@ class EngineApi(val handshake: Handshake) {
     fun inspectContainer(ref: String): ContainerInfo {
         val resp = JSONObject(request("GET", "/v1/containers/${seg(ref)}"))
         return parseContainer(resp.getJSONObject("container"))
+    }
+
+    fun containerStats(ref: String): ContainerStats {
+        val resp = JSONObject(request("GET", "/v1/containers/${seg(ref)}/stats", timeoutMs = 25_000))
+        return parseContainerStats(resp.getJSONObject("stats"))
+    }
+
+    fun containerProcesses(ref: String): ContainerProcesses {
+        val resp = JSONObject(request("GET", "/v1/containers/${seg(ref)}/top"))
+        return parseContainerProcesses(resp.getJSONObject("processes"))
     }
 
     fun createContainer(body: JSONObject): ContainerInfo {

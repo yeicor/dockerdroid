@@ -38,6 +38,8 @@ func (b *bridge) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/containers/{ref}/kill", b.handleContainerKill)
 	mux.HandleFunc("DELETE /v1/containers/{ref}", b.handleContainerRemove)
 	mux.HandleFunc("GET /v1/containers/{ref}/logs", b.handleContainerLogs)
+	mux.HandleFunc("GET /v1/containers/{ref}/stats", b.handleContainerStats)
+	mux.HandleFunc("GET /v1/containers/{ref}/top", b.handleContainerTop)
 	mux.HandleFunc("POST /v1/containers/{ref}/exec", b.handleContainerExec)
 	mux.HandleFunc("GET /v1/sessions", b.handleSessionsList)
 	mux.HandleFunc("GET /v1/sessions/{id}", b.handleSessionGet)

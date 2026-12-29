@@ -1122,6 +1122,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     detailFor?.let { target ->
         ContainerDetailDialog(
             target = target,
+            api = api,
             onDismiss = { detailFor = null },
             onLogs = {
                 detailFor = null
