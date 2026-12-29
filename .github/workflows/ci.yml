@@ -90,20 +90,40 @@ jobs:
           set -euo pipefail
           ls -l /dev/kvm || true
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME" "$PWD/build"
           echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
             -n dockerdroid-smoke \
+            -p "$ANDROID_AVD_HOME/dockerdroid-smoke.avd" \
             -k "system-images;android-28;google_apis;x86_64" --force
+          test -f "$ANDROID_AVD_HOME/dockerdroid-smoke.ini"
           "$SDK/emulator/emulator" -avd dockerdroid-smoke \
             -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect -memory 2048 &
-          adb wait-for-device
+            -gpu swiftshader_indirect -memory 2048 \
+            >"$PWD/build/emulator.log" 2>&1 &
+          EMU_PID=$!
+          cleanup() {
+            kill "$EMU_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          BOOTED=0
           for _ in $(seq 1 180); do
+            if ! kill -0 "$EMU_PID" 2>/dev/null; then
+              echo "emulator exited before boot" >&2
+              cat "$PWD/build/emulator.log" >&2
+              exit 1
+            fi
             if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
+              BOOTED=1
               break
             fi
             sleep 2
           done
-          [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]
+          if [[ "$BOOTED" != "1" ]]; then
+            echo "emulator did not boot in time" >&2
+            cat "$PWD/build/emulator.log" >&2
+            exit 1
+          fi
           adb shell input keyevent 82 || true
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
