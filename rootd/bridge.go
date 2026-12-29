@@ -523,9 +523,18 @@ func formatPortBinding(hostIP, hostPort string, private int, proto string) strin
 	return fmt.Sprintf("%s%s->%d/%s", prefix, hostPort, private, proto)
 }
 
+func appendUniquePort(out []string, seen map[string]bool, port string) []string {
+	if !seen[port] {
+		seen[port] = true
+		out = append(out, port)
+	}
+	return out
+}
+
 func containerPortsFromList(v any) []string {
 	entries := asSlice(v)
 	out := make([]string, 0, len(entries))
+	seen := map[string]bool{}
 	for _, raw := range entries {
 		p := asMap(raw)
 		if p == nil {
@@ -540,7 +549,7 @@ func containerPortsFromList(v any) []string {
 		if public > 0 {
 			hostPort = strconv.Itoa(public)
 		}
-		out = append(out, formatPortBinding(asString(p["IP"]), hostPort, private, asString(p["Type"])))
+		out = appendUniquePort(out, seen, formatPortBinding(asString(p["IP"]), hostPort, private, asString(p["Type"])))
 	}
 	sort.Strings(out)
 	return out
@@ -549,7 +558,11 @@ func containerPortsFromList(v any) []string {
 func containerPortsFromInspect(m map[string]any) []string {
 	ns := asMap(m["NetworkSettings"])
 	ports := asMap(ns["Ports"])
+	if len(ports) == 0 {
+		ports = asMap(asMap(m["HostConfig"])["PortBindings"])
+	}
 	out := make([]string, 0, len(ports))
+	seen := map[string]bool{}
 	keys := make([]string, 0, len(ports))
 	for key := range ports {
 		keys = append(keys, key)
@@ -567,7 +580,7 @@ func containerPortsFromInspect(m map[string]any) []string {
 		}
 		bindings := asSlice(ports[key])
 		if len(bindings) == 0 {
-			out = append(out, formatPortBinding("", "", private, proto))
+			out = appendUniquePort(out, seen, formatPortBinding("", "", private, proto))
 			continue
 		}
 		for _, raw := range bindings {
@@ -579,7 +592,7 @@ func containerPortsFromInspect(m map[string]any) []string {
 			if hostPort == "" {
 				continue
 			}
-			out = append(out, formatPortBinding(asString(b["HostIp"]), hostPort, private, proto))
+			out = appendUniquePort(out, seen, formatPortBinding(asString(b["HostIp"]), hostPort, private, proto))
 		}
 	}
 	sort.Strings(out)

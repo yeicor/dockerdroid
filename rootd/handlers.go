@@ -374,6 +374,7 @@ type createContainerRequest struct {
 	Workdir            string            `json:"workdir"`
 	Env                []string          `json:"env"`
 	Binds              []string          `json:"binds"`
+	Ports              []string          `json:"ports"`
 	Labels             map[string]string `json:"labels"`
 	Agent              string            `json:"agent"`
 	PullIfMissing      bool              `json:"pullIfMissing"`
@@ -410,6 +411,16 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if req.Image == "" {
 		writeErr(w, http.StatusBadRequest, "image is required")
 		return
+	}
+	var exposedPorts map[string]struct{}
+	var portBindings map[string][]map[string]string
+	if len(req.Ports) > 0 {
+		var err error
+		exposedPorts, portBindings, err = parsePortMappings(req.Ports)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if req.PullIfMissing {
 		if _, _, err := b.d.doJSON(10*time.Second, "GET", "/images/"+imagePath(normalizeImageRef(req.Image))+"/json", nil, nil); err != nil {
@@ -457,6 +468,9 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if mode := strings.TrimSpace(req.NetworkMode); mode != "" {
 		hostConfig["NetworkMode"] = mode
 	}
+	if len(portBindings) > 0 {
+		hostConfig["PortBindings"] = portBindings
+	}
 	body := map[string]any{
 		"Image":      req.Image,
 		"Tty":        req.Tty,
@@ -464,6 +478,9 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		"Env":        env,
 		"Labels":     labels,
 		"HostConfig": hostConfig,
+	}
+	if len(exposedPorts) > 0 {
+		body["ExposedPorts"] = exposedPorts
 	}
 	if req.OverrideEntrypoint {
 		if req.Entrypoint == nil {

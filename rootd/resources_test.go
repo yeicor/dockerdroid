@@ -64,6 +64,7 @@ func TestVolumeInfoFromRaw(t *testing.T) {
 func TestContainerPorts(t *testing.T) {
 	list := containerPortsFromList([]any{
 		map[string]any{"PrivatePort": float64(80), "PublicPort": float64(8080), "Type": "tcp", "IP": "0.0.0.0"},
+		map[string]any{"PrivatePort": float64(80), "PublicPort": float64(8080), "Type": "tcp", "IP": "::"},
 		map[string]any{"PrivatePort": float64(53), "Type": "udp"},
 		map[string]any{"PrivatePort": float64(9000), "PublicPort": float64(9000), "Type": "tcp", "IP": "127.0.0.1"},
 	})
@@ -76,6 +77,7 @@ func TestContainerPorts(t *testing.T) {
 			"Ports": map[string]any{
 				"80/tcp": []any{
 					map[string]any{"HostIp": "0.0.0.0", "HostPort": "8080"},
+					map[string]any{"HostIp": "::", "HostPort": "8080"},
 				},
 				"443/tcp": nil,
 			},
@@ -84,6 +86,19 @@ func TestContainerPorts(t *testing.T) {
 	wantInspect := []string{"443/tcp", "8080->80/tcp"}
 	if !reflect.DeepEqual(inspect, wantInspect) {
 		t.Fatalf("containerPortsFromInspect() = %#v, want %#v", inspect, wantInspect)
+	}
+	created := containerPortsFromInspect(map[string]any{
+		"NetworkSettings": map[string]any{"Ports": map[string]any{}},
+		"HostConfig": map[string]any{
+			"PortBindings": map[string]any{
+				"8080/tcp": []any{map[string]any{"HostIp": "", "HostPort": "18081"}},
+				"53/udp":   []any{map[string]any{"HostIp": "127.0.0.1", "HostPort": "1053"}},
+			},
+		},
+	})
+	wantCreated := []string{"127.0.0.1:1053->53/udp", "18081->8080/tcp"}
+	if !reflect.DeepEqual(created, wantCreated) {
+		t.Fatalf("containerPortsFromInspect(created) = %#v, want %#v", created, wantCreated)
 	}
 }
 

@@ -1486,6 +1486,7 @@ private fun CreateContainerDialog(
     var name by remember { mutableStateOf("") }
     var command by remember { mutableStateOf("") }
     var binds by remember { mutableStateOf("") }
+    var ports by remember { mutableStateOf("") }
     var env by remember { mutableStateOf("") }
     var workdir by remember { mutableStateOf("") }
     var networkMode by remember { mutableStateOf("") }
@@ -1530,6 +1531,13 @@ private fun CreateContainerDialog(
                     onValueChange = { binds = it },
                     label = { Text("Binds (host:guest[:ro])") },
                     placeholder = { Text("/path/on/device:/data\nmyvol:/workspace") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = ports,
+                    onValueChange = { ports = it },
+                    label = { Text("Ports (host:guest[/proto])") },
+                    placeholder = { Text("8080:80\n127.0.0.1:5353:53/udp") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -1597,6 +1605,8 @@ private fun CreateContainerDialog(
                             if (networkMode.isNotBlank()) req.put("networkMode", networkMode)
                             val bindList = binds.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             if (bindList.isNotEmpty()) req.put("binds", JSONArray(bindList))
+                            val portList = ports.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                            if (portList.isNotEmpty()) req.put("ports", JSONArray(portList))
                             val envList = env.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             if (envList.isNotEmpty()) req.put("env", JSONArray(envList))
                             if (command.isNotBlank()) {
