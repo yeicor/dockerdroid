@@ -14,6 +14,7 @@ in the APK, then extracted to `/data/local/tmp/dockerdroid/bin` at runtime.
 | `runc` | 1.6.1 | https://github.com/opencontainers/runc (source build from commit `37b7bd4ed6b544b5fe01ef2787252aff23531f21` without libpathrs) | Apache-2.0 |
 | `docker-init` | 0.19.0 (tini) | https://download.docker.com/linux/static/stable/aarch64/docker-29.10.2.tgz | MIT |
 | `docker-compose` | v5.8.1 | https://github.com/docker/compose/releases/tag/v5.8.1 (`docker-compose-linux-aarch64`) | Apache-2.0 |
+| `libseccomp` (static, inside `runc`) | 2.6.2 | https://github.com/seccomp/libseccomp/releases/download/v2.6.2/libseccomp-2.6.2.tar.gz | LGPL-2.1 |
 | `@xterm/xterm`, `@xterm/addon-fit` | 6.0.0 / 0.11.0 | https://github.com/xtermjs/xterm.js | MIT |
 
 ## Source inputs
@@ -27,6 +28,9 @@ in the APK, then extracted to `/data/local/tmp/dockerdroid/bin` at runtime.
   sha256 `be896bc722befedcc2bf825680611aebc9ba4624830652965cc391b4b3fb2f9e`.
 - runc v1.6.1 source at commit `37b7bd4ed6b544b5fe01ef2787252aff23531f21`,
   tarball `https://github.com/opencontainers/runc/archive/37b7bd4ed6b544b5fe01ef2787252aff23531f21.tar.gz`, sha256 `e32450e5febc261915d0de47fe67a4d386df82f45ab4209d713b07482517be20`.
+- libseccomp 2.6.2 source
+  `https://github.com/seccomp/libseccomp/releases/download/v2.6.2/libseccomp-2.6.2.tar.gz`, sha256 `6b845d352c6d7887d8d134c43d86850d40f5dcee11ad1675c18197ae4d869d42`,
+  cross-built as a static arm64 library for runc.
 - Docker Compose release binary `docker-compose-linux-aarch64` v5.8.1,
   sha256 `e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce`.
 - Moby source commit `21e3f5ed3f80b7a60086050a725a130227d4bffc` with the patches in
@@ -58,9 +62,9 @@ in the APK, then extracted to `/data/local/tmp/dockerdroid/bin` at runtime.
   `/data/local/tmp/dockerdroid/exec/containerd`.
 - `runc` is rebuilt from the pinned source commit with Go 1.27.5 for
   `linux/arm64`, `CGO_ENABLED=1`, static PIE, the `seccomp` build tag
-  (statically linked libseccomp) and **without** libpathrs
-  (`RUNC_BUILDTAGS=-libpathrs`), because the upstream static release's
-  libpathrs crashes with SIGSEGV on Android's 4.19 kernel.
+  (statically linked libseccomp 2.6.2) and **without**
+  libpathrs (`RUNC_BUILDTAGS=-libpathrs`), because the upstream static
+  release's libpathrs crashes with SIGSEGV on Android's 4.19 kernel.
 - `docker`, `docker-proxy`, `docker-init` and `docker-compose` are
   unmodified upstream ARM64 binaries. `docker` is bind-mounted to
   `/usr/local/bin/docker`, `docker-compose` to

@@ -143,6 +143,13 @@ def compute_updates(pins: dict[str, str], cache: Path) -> dict[str, str]:
         cache / f"runc-{runc_commit}.tar.gz",
     )
 
+    libseccomp_version = pins["LIBSECCOMP_VERSION"]
+    updates["LIBSECCOMP_SHA256"] = ensure_asset(
+        "https://github.com/seccomp/libseccomp/releases/download/"
+        f"{libseccomp_version}/libseccomp-{libseccomp_version.lstrip('v')}.tar.gz",
+        cache / f"libseccomp-{libseccomp_version.lstrip('v')}.tar.gz",
+    )
+
     compose_version = pins["COMPOSE_VERSION"]
     updates["COMPOSE_SHA256"] = ensure_asset(
         f"https://github.com/docker/compose/releases/download/{compose_version}/docker-compose-linux-aarch64",

@@ -489,6 +489,103 @@ func containerWire(id, name, image, command, state, status string, exitCode int,
 	}
 }
 
+func containerMounts(v any) []map[string]any {
+	entries := asSlice(v)
+	out := make([]map[string]any, 0, len(entries))
+	for _, raw := range entries {
+		m := asMap(raw)
+		if m == nil {
+			continue
+		}
+		out = append(out, map[string]any{
+			"type":        asString(m["Type"]),
+			"name":        asString(m["Name"]),
+			"source":      asString(m["Source"]),
+			"destination": asString(m["Destination"]),
+			"mode":        asString(m["Mode"]),
+			"rw":          asBool(m["RW"]),
+		})
+	}
+	return out
+}
+
+func formatPortBinding(hostIP, hostPort string, private int, proto string) string {
+	if proto == "" {
+		proto = "tcp"
+	}
+	if hostPort == "" {
+		return fmt.Sprintf("%d/%s", private, proto)
+	}
+	prefix := ""
+	if hostIP != "" && hostIP != "0.0.0.0" && hostIP != "::" {
+		prefix = hostIP + ":"
+	}
+	return fmt.Sprintf("%s%s->%d/%s", prefix, hostPort, private, proto)
+}
+
+func containerPortsFromList(v any) []string {
+	entries := asSlice(v)
+	out := make([]string, 0, len(entries))
+	for _, raw := range entries {
+		p := asMap(raw)
+		if p == nil {
+			continue
+		}
+		private := int(asNum(p["PrivatePort"]))
+		if private <= 0 {
+			continue
+		}
+		public := int(asNum(p["PublicPort"]))
+		hostPort := ""
+		if public > 0 {
+			hostPort = strconv.Itoa(public)
+		}
+		out = append(out, formatPortBinding(asString(p["IP"]), hostPort, private, asString(p["Type"])))
+	}
+	sort.Strings(out)
+	return out
+}
+
+func containerPortsFromInspect(m map[string]any) []string {
+	ns := asMap(m["NetworkSettings"])
+	ports := asMap(ns["Ports"])
+	out := make([]string, 0, len(ports))
+	keys := make([]string, 0, len(ports))
+	for key := range ports {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		parts := strings.SplitN(key, "/", 2)
+		private, err := strconv.Atoi(parts[0])
+		if err != nil || private <= 0 {
+			continue
+		}
+		proto := "tcp"
+		if len(parts) == 2 && parts[1] != "" {
+			proto = parts[1]
+		}
+		bindings := asSlice(ports[key])
+		if len(bindings) == 0 {
+			out = append(out, formatPortBinding("", "", private, proto))
+			continue
+		}
+		for _, raw := range bindings {
+			b := asMap(raw)
+			if b == nil {
+				continue
+			}
+			hostPort := asString(b["HostPort"])
+			if hostPort == "" {
+				continue
+			}
+			out = append(out, formatPortBinding(asString(b["HostIp"]), hostPort, private, proto))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func containerFromList(item map[string]any) map[string]any {
 	names := stringSlice(item["Names"])
 	name := ""
@@ -501,7 +598,7 @@ func containerFromList(item map[string]any) map[string]any {
 	if state == "" {
 		state = "exited"
 	}
-	return containerWire(
+	c := containerWire(
 		asString(item["Id"]),
 		name,
 		asString(item["Image"]),
@@ -514,6 +611,9 @@ func containerFromList(item map[string]any) map[string]any {
 		nil,
 		nil,
 	)
+	c["mounts"] = containerMounts(item["Mounts"])
+	c["ports"] = containerPortsFromList(item["Ports"])
+	return c
 }
 
 func containerFromInspect(m map[string]any) map[string]any {
@@ -545,7 +645,7 @@ func containerFromInspect(m map[string]any) map[string]any {
 		status = fmt.Sprintf("Exited (%d)", int(asNum(st["ExitCode"])))
 	}
 	created := asString(m["Created"])
-	return containerWire(
+	c := containerWire(
 		asString(m["Id"]),
 		name,
 		asString(cfg["Image"]),
@@ -558,6 +658,20 @@ func containerFromInspect(m map[string]any) map[string]any {
 		entry,
 		cmd,
 	)
+	c["mounts"] = containerMounts(m["Mounts"])
+	c["ports"] = containerPortsFromInspect(m)
+	started := asString(st["StartedAt"])
+	if strings.HasPrefix(started, "0001-01-01") {
+		started = ""
+	}
+	finished := asString(st["FinishedAt"])
+	if strings.HasPrefix(finished, "0001-01-01") {
+		finished = ""
+	}
+	c["startedAt"] = started
+	c["finishedAt"] = finished
+	c["restartCount"] = int(asNum(m["RestartCount"]))
+	return c
 }
 
 func storageStats(path string) (free, total int64) {

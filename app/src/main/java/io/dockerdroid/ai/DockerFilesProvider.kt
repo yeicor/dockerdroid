@@ -65,10 +65,7 @@ class DockerFilesProvider : DocumentsProvider() {
     }
 
     private fun encodeDocumentId(virtualPath: String): String =
-        Base64.encodeToString(
-            virtualPath.toByteArray(Charsets.UTF_8),
-            Base64.URL_SAFE or Base64.NO_WRAP,
-        )
+        encodeDockerDocumentId(virtualPath)
 
     private fun decodeDocumentId(documentId: String): String {
         val virtualPath = try {
@@ -507,6 +504,12 @@ class DockerFilesProvider : DocumentsProvider() {
     }
 
     companion object {
+        fun encodeDockerDocumentId(virtualPath: String): String =
+            Base64.encodeToString(
+                virtualPath.toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_WRAP,
+            )
+
         private val DEFAULT_ROOT_COLUMNS = arrayOf(
             Root.COLUMN_ROOT_ID,
             Root.COLUMN_DOCUMENT_ID,

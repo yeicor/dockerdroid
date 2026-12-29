@@ -3,6 +3,7 @@ package io.dockerdroid.ai
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.widget.Toast
 
@@ -29,5 +30,29 @@ fun shareText(context: Context, subject: String, text: String) {
         )
     } catch (_: Throwable) {
         Toast.makeText(context, "No share target available", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Resolves the hosting MainActivity from a Compose LocalContext. */
+fun Context.findMainActivity(): MainActivity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is MainActivity) return current
+        current = current.baseContext
+    }
+    return null
+}
+
+/** Opens Android Files at one of the app's SAF roots or documents. */
+fun openDockerFiles(
+    context: Context,
+    rootId: String = "volumes",
+    documentPath: String? = null,
+) {
+    val activity = context.findMainActivity()
+    if (activity != null) {
+        activity.openDockerFiles(rootId, documentPath)
+    } else {
+        Toast.makeText(context, "Open the Files app and choose DockerDroid AI", Toast.LENGTH_LONG).show()
     }
 }

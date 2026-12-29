@@ -32,6 +32,26 @@ data class ImageInfo(
     val displayName: String get() = repoTags.firstOrNull() ?: shortId
 }
 
+data class ContainerMount(
+    val type: String,
+    val name: String,
+    val source: String,
+    val destination: String,
+    val mode: String,
+    val rw: Boolean,
+) {
+    val summary: String
+        get() {
+            val origin = when {
+                name.isNotBlank() -> name
+                source.isNotBlank() -> source
+                else -> type
+            }
+            return "$origin → $destination" +
+                (if (mode.isNotBlank()) " ($mode)" else if (!rw) " (ro)" else "")
+        }
+}
+
 data class ContainerInfo(
     val id: String,
     val name: String,
@@ -44,6 +64,11 @@ data class ContainerInfo(
     val agent: String = "",
     val composeProject: String = "",
     val composeService: String = "",
+    val ports: List<String> = emptyList(),
+    val mounts: List<ContainerMount> = emptyList(),
+    val startedAt: String = "",
+    val finishedAt: String = "",
+    val restartCount: Int = 0,
 ) {
     val shortId: String get() = id.take(12)
     val isRunning: Boolean get() = state == "running"
@@ -107,6 +132,7 @@ data class VolumeInfo(
     val createdAt: String,
     val project: String,
     val inUse: Boolean,
+    val usedBy: List<String> = emptyList(),
 )
 
 data class VolumePruneResult(
@@ -201,6 +227,25 @@ private fun parseImage(o: JSONObject): ImageInfo {
     )
 }
 
+private fun parseMounts(o: JSONObject): List<ContainerMount> {
+    val arr = o.arrayVal("mounts")
+    val out = ArrayList<ContainerMount>(arr.length())
+    for (i in 0 until arr.length()) {
+        val m = arr.optJSONObject(i) ?: continue
+        out.add(
+            ContainerMount(
+                type = m.str("type"),
+                name = m.str("name"),
+                source = m.str("source"),
+                destination = m.str("destination"),
+                mode = m.str("mode"),
+                rw = m.boolVal("rw", true),
+            )
+        )
+    }
+    return out
+}
+
 private fun parseContainer(o: JSONObject): ContainerInfo {
     val cmd = o.optJSONArray("cmd")
     val entry = o.optJSONArray("entrypoint")
@@ -217,6 +262,11 @@ private fun parseContainer(o: JSONObject): ContainerInfo {
         agent = o.str("agent"),
         composeProject = o.str("composeProject"),
         composeService = o.str("composeService"),
+        ports = o.arrayVal("ports").strings(),
+        mounts = parseMounts(o),
+        startedAt = o.str("startedAt"),
+        finishedAt = o.str("finishedAt"),
+        restartCount = o.optInt("restartCount", 0),
     )
 }
 
@@ -232,6 +282,8 @@ private fun parseSummary(o: JSONObject): ContainerInfo = ContainerInfo(
     agent = o.str("agent"),
     composeProject = o.str("composeProject"),
     composeService = o.str("composeService"),
+    ports = o.arrayVal("ports").strings(),
+    mounts = parseMounts(o),
 )
 
 private fun parseSession(o: JSONObject): SessionInfo = SessionInfo(
@@ -276,6 +328,7 @@ private fun parseVolume(o: JSONObject): VolumeInfo = VolumeInfo(
     createdAt = o.str("createdAt"),
     project = o.str("project"),
     inUse = o.boolVal("inUse"),
+    usedBy = o.arrayVal("usedBy").strings(),
 )
 
 private fun parseSecureSessionStatus(text: String): SecureSessionStatus {

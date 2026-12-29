@@ -49,6 +49,10 @@ RUNC_BIN="${RUNC_BIN:-$CACHE/runc-${RUNC_VERSION}-linux-arm64}"
 CROSS_CC="${CROSS_CC:-aarch64-linux-gnu-gcc}"
 CROSS_STRIP="${CROSS_STRIP:-aarch64-linux-gnu-strip}"
 
+LIBSECCOMP_TGZ="${LIBSECCOMP_TGZ:-$CACHE/libseccomp-${LIBSECCOMP_VERSION#v}.tar.gz}"
+LIBSECCOMP_URL="https://github.com/seccomp/libseccomp/releases/download/${LIBSECCOMP_VERSION}/libseccomp-${LIBSECCOMP_VERSION#v}.tar.gz"
+LIBSECCOMP_PREFIX="${LIBSECCOMP_PREFIX:-$CACHE/libseccomp-${LIBSECCOMP_VERSION}-aarch64}"
+
 COMPOSE_BIN="${COMPOSE_BIN:-$CACHE/docker-compose-${COMPOSE_VERSION}-linux-aarch64}"
 COMPOSE_URL="https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-aarch64"
 
@@ -84,6 +88,7 @@ fetch "$GO_URL" "$GO_TARBALL" "$GO_SHA256"
 fetch "$XTERM_URL" "$XTERM_TGZ" "$XTERM_SHA256"
 fetch "$FIT_URL" "$FIT_TGZ" "$FIT_SHA256"
 fetch "$TINI_LICENSE_URL" "$TINI_LICENSE" "$TINI_LICENSE_SHA256"
+fetch "$LIBSECCOMP_URL" "$LIBSECCOMP_TGZ" "$LIBSECCOMP_SHA256"
 
 # 1. Go with the standard-library resolver patched to read
 #    /data/resolv.cfg (Android has no /etc/resolv.conf).
@@ -132,13 +137,27 @@ fi
 )
 
 # 4. Build runc from the pinned upstream commit without libpathrs.
-#    libseccomp must be available to the cross compiler (set CGO_CFLAGS and
-#    CGO_LDFLAGS if it is not installed in the cross sysroot).
+#    libseccomp is cross-built as a static arm64 library so the build only
+#    needs gcc-aarch64-linux-gnu, make and gperf (no multiarch sysroot).
+LIBSECCOMP_SRC="$BUILD/libseccomp-src"
+rm -rf "$LIBSECCOMP_SRC"
+mkdir -p "$LIBSECCOMP_SRC"
+tar -xzf "$LIBSECCOMP_TGZ" -C "$LIBSECCOMP_SRC" --strip-components=1
 if [[ ! -x "$RUNC_BIN" ]]; then
   if ! command -v "$CROSS_CC" >/dev/null 2>&1; then
     echo "error: $CROSS_CC not found; install aarch64-linux-gnu-gcc and" >&2
-    echo "       libseccomp for arm64, or set RUNC_BIN to a prebuilt binary" >&2
+    echo "       gperf, or set RUNC_BIN to a prebuilt binary" >&2
     exit 1
+  fi
+  if [[ ! -f "$LIBSECCOMP_PREFIX/lib/libseccomp.a" ]]; then
+    CROSS_HOST="${CROSS_HOST:-${CROSS_CC%gcc}}"
+    (
+      cd "$LIBSECCOMP_SRC"
+      ./configure --host="$CROSS_HOST" --prefix="$LIBSECCOMP_PREFIX" \
+        --disable-shared --enable-static
+      make -j"$(nproc 2>/dev/null || echo 2)"
+      make install
+    )
   fi
   fetch "$RUNC_SRC_URL" "$RUNC_SRC_TGZ" "$RUNC_SRC_SHA256"
   RUNC_SRC="$BUILD/runc-src"
@@ -149,6 +168,9 @@ if [[ ! -x "$RUNC_BIN" ]]; then
     cd "$RUNC_SRC"
     PATH="$GOROOT/bin:$PATH" GOROOT="$GOROOT" GOTOOLCHAIN=local \
       CC="$CROSS_CC" CGO_ENABLED=1 GOOS=linux GOARCH=arm64 \
+      PKG_CONFIG_LIBDIR="$LIBSECCOMP_PREFIX/lib/pkgconfig" \
+      CGO_CFLAGS="-I$LIBSECCOMP_PREFIX/include" \
+      CGO_LDFLAGS="-L$LIBSECCOMP_PREFIX/lib" \
       make static RUNC_BUILDTAGS=-libpathrs \
       COMMIT="${RUNC_VERSION}-0-g${RUNC_COMMIT:0:7}"
   )
@@ -220,6 +242,7 @@ install -m 0644 "$BUILD/xterm/fit/LICENSE" "$XTERM/LICENSE.addon-fit"
 # 8. Licenses, notices and checksums.
 install -m 0644 "$SRC/LICENSE" "$DOCKER_ASSETS/licenses/Apache-2.0.txt"
 install -m 0644 "$TINI_LICENSE" "$DOCKER_ASSETS/licenses/MIT-docker-init.txt"
+install -m 0644 "$LIBSECCOMP_SRC/LICENSE" "$DOCKER_ASSETS/licenses/LGPL-2.1-libseccomp.txt"
 
 sha_of() { sha256sum "$1" | awk '{print $1}'; }
 H_DOCKERD="$(sha_of "$BUILD/bin/dockerd")"
@@ -248,6 +271,7 @@ in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
 | \`runc\` | ${RUNC_VERSION#v} | https://github.com/opencontainers/runc (source build from commit \`${RUNC_COMMIT}\` without libpathrs) | Apache-2.0 |
 | \`docker-init\` | ${TINI_VERSION#v} (tini) | ${DOCKER_URL} | MIT |
 | \`docker-compose\` | ${COMPOSE_VERSION} | https://github.com/docker/compose/releases/tag/${COMPOSE_VERSION} (\`docker-compose-linux-aarch64\`) | Apache-2.0 |
+| \`libseccomp\` (static, inside \`runc\`) | ${LIBSECCOMP_VERSION#v} | ${LIBSECCOMP_URL} | LGPL-2.1 |
 | \`@xterm/xterm\`, \`@xterm/addon-fit\` | ${XTERM_VERSION} / ${FIT_VERSION} | https://github.com/xtermjs/xterm.js | MIT |
 
 ## Source inputs
@@ -261,6 +285,9 @@ in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
   sha256 \`${CONTAINERD_SHA256}\`.
 - runc ${RUNC_VERSION} source at commit \`${RUNC_COMMIT}\`,
   tarball \`${RUNC_SRC_URL}\`, sha256 \`${RUNC_SRC_SHA256}\`.
+- libseccomp ${LIBSECCOMP_VERSION#v} source
+  \`${LIBSECCOMP_URL}\`, sha256 \`${LIBSECCOMP_SHA256}\`,
+  cross-built as a static arm64 library for runc.
 - Docker Compose release binary \`docker-compose-linux-aarch64\` ${COMPOSE_VERSION},
   sha256 \`${COMPOSE_SHA256}\`.
 - Moby source commit \`${MOBY_COMMIT}\` with the patches in
@@ -292,9 +319,9 @@ in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
   \`/data/local/tmp/dockerdroid/exec/containerd\`.
 - \`runc\` is rebuilt from the pinned source commit with Go ${GO_VERSION} for
   \`linux/arm64\`, \`CGO_ENABLED=1\`, static PIE, the \`seccomp\` build tag
-  (statically linked libseccomp) and **without** libpathrs
-  (\`RUNC_BUILDTAGS=-libpathrs\`), because the upstream static release's
-  libpathrs crashes with SIGSEGV on Android's 4.19 kernel.
+  (statically linked libseccomp ${LIBSECCOMP_VERSION#v}) and **without**
+  libpathrs (\`RUNC_BUILDTAGS=-libpathrs\`), because the upstream static
+  release's libpathrs crashes with SIGSEGV on Android's 4.19 kernel.
 - \`docker\`, \`docker-proxy\`, \`docker-init\` and \`docker-compose\` are
   unmodified upstream ARM64 binaries. \`docker\` is bind-mounted to
   \`/usr/local/bin/docker\`, \`docker-compose\` to

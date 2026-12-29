@@ -57,10 +57,12 @@ private fun AppTab.iconRes(): Int = when (this) {
     AppTab.Settings -> R.drawable.ic_tab_settings
 }
 
-/** One-shot navigation requests from launcher shortcuts, widgets and tiles. */
+/** One-shot navigation requests from launcher shortcuts, widgets, tiles and dashboard tiles. */
 object AppNavigation {
     private val _tabRequest = MutableStateFlow<String?>(null)
     val tabRequest: StateFlow<String?> = _tabRequest
+    private val _containerSectionRequest = MutableStateFlow<ContainerSection?>(null)
+    val containerSectionRequest: StateFlow<ContainerSection?> = _containerSectionRequest
 
     fun requestTab(tab: AppTab) {
         _tabRequest.value = tab.name
@@ -68,6 +70,15 @@ object AppNavigation {
 
     fun consumeTabRequest() {
         _tabRequest.value = null
+    }
+
+    fun requestContainerSection(section: ContainerSection) {
+        _containerSectionRequest.value = section
+        requestTab(AppTab.Containers)
+    }
+
+    fun consumeContainerSection() {
+        _containerSectionRequest.value = null
     }
 }
 
@@ -128,7 +139,11 @@ fun AppRoot(activity: MainActivity) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 when (tab) {
-                    AppTab.Engine -> DashboardScreen(status)
+                    AppTab.Engine -> DashboardScreen(
+                        status = status,
+                        onOpenImages = { tabName = AppTab.Images.name },
+                        onOpenContainers = { section -> AppNavigation.requestContainerSection(section) },
+                    )
                     AppTab.Images -> ImagesScreen(status)
                     AppTab.Containers -> ContainersScreen(status) {
                         tabName = AppTab.Terminal.name

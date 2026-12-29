@@ -121,15 +121,23 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Opens Android's Storage Access Framework browser on this app's
-     * DocumentsProvider so Docker volumes, running container filesystems and
-     * the workspace can be browsed in Files on demand.
+     * DocumentsProvider so Docker volumes, running container filesystems,
+     * managed Compose files and the workspace can be browsed in Files on demand.
      */
-    fun openDockerFiles() {
+    fun openDockerFiles(rootId: String = "volumes", documentPath: String? = null) {
         val authority = "$packageName.documents"
+        val initialUri = if (!documentPath.isNullOrBlank()) {
+            DocumentsContract.buildDocumentUri(
+                authority,
+                DockerFilesProvider.encodeDockerDocumentId(documentPath),
+            )
+        } else {
+            DocumentsContract.buildRootUri(authority, rootId)
+        }
         val open = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildRootUri(authority, "volumes"))
+            putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }
         try {

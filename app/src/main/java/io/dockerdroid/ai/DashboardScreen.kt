@@ -201,7 +201,11 @@ private fun EngineHeroCard(
 }
 
 @Composable
-fun DashboardScreen(status: EngineStatus) {
+fun DashboardScreen(
+    status: EngineStatus,
+    onOpenImages: () -> Unit = {},
+    onOpenContainers: (ContainerSection) -> Unit = {},
+) {
     val context = LocalContext.current
     var info by remember { mutableStateOf<EngineInfo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -261,11 +265,13 @@ fun DashboardScreen(status: EngineStatus) {
                             label = "Running containers",
                             value = "${i.runningContainers}/${i.runningContainers + i.stoppedContainers}",
                             modifier = Modifier.weight(1f),
+                            onClick = { onOpenContainers(ContainerSection.Containers) },
                         )
                         StatTile(
                             label = "Images",
                             value = i.images.toString(),
                             modifier = Modifier.weight(1f),
+                            onClick = onOpenImages,
                         )
                     }
                     Row(
@@ -276,6 +282,7 @@ fun DashboardScreen(status: EngineStatus) {
                             label = "Volumes",
                             value = i.volumes.toString(),
                             modifier = Modifier.weight(1f),
+                            onClick = { onOpenContainers(ContainerSection.Volumes) },
                         )
                         StatTile(
                             label = "Free storage",

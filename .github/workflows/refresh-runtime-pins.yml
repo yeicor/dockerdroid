@@ -30,17 +30,31 @@ jobs:
           key: runtime-assets-${{ hashFiles('scripts/runtime-pins.env') }}
           restore-keys: runtime-assets-
 
+      - name: Install aarch64 cross-build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu gperf pkg-config
+
       - name: Refresh derived commits and checksums
         run: python3 scripts/refresh-runtime-pins.py
 
-      - name: Commit refreshed pins
+      - name: Rebuild bundled runtime assets
+        run: ./scripts/build-docker-assets.sh
+
+      - name: Verify bundled assets match pins
         run: |
-          if git diff --quiet -- scripts/runtime-pins.env; then
-            echo "No runtime pin updates needed."
+          cd app/src/main/assets/docker
+          sha256sum -c checksums.sha256
+
+      - name: Commit refreshed pins and assets
+        run: |
+          git add scripts/runtime-pins.env app/src/main/assets/docker app/src/main/assets/xterm
+          if git diff --cached --quiet; then
+            echo "No runtime pin or asset updates needed."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add scripts/runtime-pins.env
-          git commit -m "chore: refresh runtime checksums"
+          git commit -m "chore: refresh runtime pins and bundled assets"
           git push origin "HEAD:${GITHUB_REF_NAME}"

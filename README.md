@@ -12,7 +12,7 @@ The app launches a small privileged helper (`rootd`) through `su`. `rootd` stage
 - Keeps all Docker runtime state (binaries, images, containers, volumes, credentials) in app-private storage at `<filesDir>/docker-engine` (on the test device `/data/user/0/io.dockerdroid.ai/files/docker-engine`, owned by root, mode `0700`), so uninstall and clear-storage remove it. Existing `/data/local/tmp/dockerdroid` state is migrated automatically on first start, and legacy file metadata paths are rewritten.
 - Provides the real Docker Engine API over `<filesDir>/docker-engine/docker.sock`, so standard Docker tools including nested `docker` and `docker compose` work normally.
 - Automatically injects the real Docker CLI at `/usr/local/bin/docker`, the Compose plugin at `/usr/local/libexec/docker/cli-plugins/docker-compose`, the host socket at `/var/run/docker.sock`, and `DOCKER_HOST=unix:///var/run/docker.sock` into containers created through the app API.
-- Manages Compose projects from the app: write or edit a project's `compose.yaml` in app-private storage, start it with the bundled `docker-compose`, restart or take it down, and see projects created with the real Compose CLI from their labels. Lists Docker volumes with project/in-use state and supports removing or pruning unused volumes with confirmation.
+- Manages Compose projects from the app: write or edit a project's `compose.yaml` in a full-screen editor with templates and SAF file import, start it with the bundled `docker-compose`, restart or take it down, manage each service container (status/logs/shell/start/stop/restart), preview/copy/share the config, and see projects created with the real Compose CLI from their labels. Lists Docker volumes with project/in-use state, the containers using each volume and mountpoint, opens a volume in Android Files, and supports removing or pruning unused volumes with confirmation.
 - Exposes Docker volumes, running container filesystems, managed Compose files and the workspace to Android's Storage Access Framework on demand through a built-in `DocumentsProvider`, without copying Docker storage into shared storage. Native Android integrations include the Files provider, a home-screen engine widget, a Quick Settings tile for start/stop (Stop opens the in-app confirmation), launcher shortcuts (Start engine, OpenCode, Containers, Browse files), and Settings shortcuts for Browse files, Pin widget, Notifications, Battery and App info.
 - Watches for uninstall/clear-storage from the privileged helper: `rootd` ignores `SIGPIPE`, drains dockerd output through an internal pipe, terminates orphan container shims and container processes (including processes in `/docker/<id>` cgroups), lazy-unmounts runtime mounts, and removes the app-private runtime, legacy runtime and `/data/resolv.cfg`.
 - Provisions a managed long-lived OpenCode container (`ghcr.io/anomalyco/opencode:2.6.7` by default; the GHCR `latest` tag is stale at 1.19.6) with the host workspace mounted at the **same absolute path**, a persistent named volume `opencode-root` at `/root`, and an OpenCode TUI attached over a WebSocket PTY rendered with vendored xterm.js 6.0.0.
@@ -39,7 +39,7 @@ Prerequisites on the Linux build host:
 
 - `bash`, `curl`, `tar`, `gzip`, `sha256sum`, `python3`, `patch`, `git`, `file`.
 - Go (currently 1.27.5, pinned in `scripts/runtime-pins.env`) is fetched and patched automatically by `scripts/build-docker-assets.sh`; `scripts/build-rootd.sh` uses local Go or the cached toolchain.
-- An `aarch64-linux-gnu` GCC cross compiler with static libseccomp for arm64 to rebuild `runc` 1.6.1 from the pinned source (the upstream static `runc.arm64` release segfaults on Android's 4.19 kernel with libpathrs; the script builds it with `RUNC_BUILDTAGS=-libpathrs` and accepts `CROSS_CC`, `CGO_CFLAGS`, `CGO_LDFLAGS` or a prebuilt `RUNC_BIN` override).
+- `aarch64-linux-gnu-gcc`, `make` and `gperf` to rebuild `runc` 1.6.1 from the pinned source (the upstream static `runc.arm64` release segfaults on Android's 4.19 kernel with libpathrs; the script cross-builds static libseccomp from the pinned source, builds runc with `RUNC_BUILDTAGS=-libpathrs`, and accepts `CROSS_CC`, `CROSS_HOST` or a prebuilt `RUNC_BIN` override).
 - JDK 17+ and an Android SDK with platform `android-37.1` and build-tools. Gradle is provided by the wrapper (`./gradlew`, Gradle 9.9.4).
 
 ```bash
@@ -72,9 +72,9 @@ The app is side-loaded, `minSdk = 26`, `targetSdk = 28`. It deliberately keeps `
 2. **Engine** shows engine state, handshake/API address, container/image/volume counts, free storage and diagnostic checks in a collapsible card. A failing start shows the root-manager hint and the tail of `rootd`/`dockerd` output.
 3. **Images** pulls only native `linux/arm64` image manifests and lists/removes images (remove asks for confirmation).
 4. **Containers** has three sections:
-   - **Containers** creates/starts/stops/restarts/removes containers, shows logs, and opens a terminal shell. Bind mounts use host absolute paths; the workspace is mounted at the same absolute path when you want nested Docker/Compose bind paths to resolve back to the host. Containers started through Compose show their project/service labels.
-   - **Compose** lists projects from Compose labels and from managed YAML files under `<runtimeDir>/compose`. **New** opens an editor for a project name and `compose.yaml` (optional start after save); managed projects can be edited, started, restarted, taken down (containers/networks removed, named volumes kept) or have their saved file deleted. External projects without an accessible config file can still be taken down. Project names use lowercase letters, digits, `-` or `_`. Compose commands run the bundled `docker-compose` against the one local engine socket, so there is no nested daemon.
-   - **Volumes** lists Docker named volumes with driver, Compose project (if any) and in-use state, and removes individual volumes or prunes unused ones. Removal asks for confirmation and warns when a volume is in use.
+   - **Containers** creates/starts/stops/restarts/removes containers, shows logs and published ports, opens a terminal shell, and shows full container details (ID, image, command, timestamps, ports, mounts) with copy/logs/shell/Files actions. Bind mounts use host absolute paths; the workspace is mounted at the same absolute path when you want nested Docker/Compose bind paths to resolve back to the host. Containers started through Compose show their project/service labels.
+   - **Compose** lists projects from Compose labels and from managed YAML files under `<runtimeDir>/compose`. **New** opens a full-screen editor with templates, optional SAF YAML import, project name validation and optional start after save; managed projects can be edited, started, restarted, taken down (containers/networks removed, named volumes kept) or have their saved file deleted. **Manage** opens project details with config preview/copy/share/edit/Open in Files and per-service containers with status, ports and start/stop/restart/logs/shell/details actions. External projects without an accessible config file can still be taken down. Project names use lowercase letters, digits, `-` or `_`. Compose commands run the bundled `docker-compose` against the one local engine socket, so there is no nested daemon.
+   - **Volumes** lists Docker named volumes with driver, Compose project (if any), mountpoint, in-use state and the containers using each volume, opens a volume in Android Files, and removes individual volumes or prunes unused ones. Removal asks for confirmation and warns when a volume is in use.
 5. **OpenCode** provisions and drives the managed container:
    - Default image: `ghcr.io/anomalyco/opencode:2.6.7` (configurable; stored legacy `latest` defaults are migrated automatically).
    - Default container name: `opencode`.
@@ -99,12 +99,13 @@ The provider lists and stats paths through `rootd`, serves file reads on demand 
 Native integrations:
 
 - **Home-screen widget** (`DockerDroid engine`): live engine state and container/image/volume summary, **Start** / **Stop** (Stop opens the in-app confirmation), **OpenCode** and **Files** buttons; tapping the widget opens the app. Pin it from **Settings → Pin widget**; Android 12+ widget pickers show the live layout and description as preview.
-- **Share and clipboard**: container logs can be copied, shared or refreshed in-dialog; engine diagnostics and the engine log can be copied/shared to any Android share target.
+- **Share and clipboard**: container logs and details can be copied, logs can be shared or refreshed in-dialog; Compose YAML can be copied/shared from the project detail; engine diagnostics and the engine log can be copied/shared to any Android share target.
 - **Quick Settings tile** (`DockerDroid`): starts the engine when inactive. When running/starting, tapping opens the app's Stop confirmation dialog instead of stopping silently.
 - **Launcher shortcuts**: **Start Docker engine**, **OpenCode**, **Containers**, and **Browse Docker files** (the latter opens SAF at the volumes root).
 - **Notification**: persistent notification with live container counts, an **OpenCode** shortcut, a **Stop** action that opens the in-app confirmation, and a **Retry** action after failed starts; **Settings → Notifications** opens Android's notification settings for the app.
 - **Adaptive launcher icon**: supports Android 8+ adaptive masks and Android 13+ themed/monochrome icons.
 - **Settings → System**: **Browse files** opens the SAF browser focused on the volumes root (falls back to the Files app roots view); **Pin widget** requests launcher pinning; **Notifications** requests `POST_NOTIFICATIONS` on Android 13+ when needed and otherwise opens app notification settings; **Battery** opens the system exemption prompt (falling back to battery-optimization settings); **App info** opens app details; a status line reflects notification access and battery-optimization exemption and refreshes on resume.
+- **Deep links from the Dashboard**: the container and volume stat tiles jump to the Containers or Volumes section, and the Images tile jumps to Images; volume/container/Compose cards have **Open in Files** actions focused on the matching SAF document.
 
 On uninstall or **Clear storage**, the app's files directory disappears and `rootd`'s watchdog (which runs outside the app cgroup and ignores `SIGPIPE`) stops the engine, kills orphan container shims/children, unmounts leftover runtime mounts, removes `/data/resolv.cfg`, and removes both the app-private and legacy runtime directories.
 
@@ -170,20 +171,23 @@ rootd/                       Privileged helper (Go, static linux/arm64)
   handlers.go                Token-protected HTTP API + WebSocket exec attach
   bridge.go, docker.go       Auth store, handshake, Docker Engine API client
   compose.go                 Managed Compose projects, labels and docker-compose commands
-  resources.go               Volume list/remove/prune API
+  resources.go               Volume list/remove/prune API with usedBy container names
 scripts/
   runtime-pins.env           Central upstream versions, Moby/runc commits, checksums
   refresh-runtime-pins.py    Resolve runc commit and refresh checksums for Renovate
-  build-docker-assets.sh     Fetch pinned sources, patch, build, gzip assets
+  build-docker-assets.sh     Fetch pinned sources, cross-build libseccomp/runc,
+                             patch and build dockerd/rootd, gzip assets
   build-rootd.sh             Build rootd for linux/arm64
   patches/moby.patch         Moby namespace/resolv.conf/plugin-root patches
   patches/go-stdlib-resolv-conf.patch
                              Go resolver reads /data/resolv.cfg
 .github/
   renovate.json5             Renovate config (runtime pins, Gradle, Actions, Go)
-  workflows/ci.yml           rootd tests, release APK build, pins/checksum checks
+  workflows/ci.yml           rootd tests, release APK build, pins/checksum/asset checks
+                             on all branches and pull requests
   workflows/refresh-runtime-pins.yml
-                             Refresh derived runtime commit/checksums on Renovate branches
+                             Refresh pins, rebuild and commit bundled runtime assets
+                             on Renovate branches
 docs/
   architecture.md            Component, runtime and API internals
   docker-feasibility.md      Kernel limitations, patches and verification
@@ -193,7 +197,7 @@ docs/
 
 All bundled runtime versions and source checksums live in `scripts/runtime-pins.env`. Both `scripts/build-docker-assets.sh` and `scripts/build-rootd.sh` read that file, so bumping a version only requires updating one place and rerunning the asset build to regenerate the binaries, notices and `checksums.sha256`.
 
-Renovate (`.github/renovate.json5`) watches `scripts/runtime-pins.env` (Docker/Moby, containerd, runc, Compose, Go, xterm.js, tini, and the Moby master commit) as well as Gradle dependencies and GitHub Actions. PRs are scheduled on weekends and use branch automerge once CI is green. When Renovate changes a runtime version pin, `.github/workflows/refresh-runtime-pins.yml` runs `scripts/refresh-runtime-pins.py` on the Renovate branch to resolve the matching runc tag commit and refresh every source checksum, then commits the result so CI can validate it. CI runs `go vet`/`go test`/arm64 build for `rootd`, verifies the tracked bundled-asset checksums and pins (`scripts/refresh-runtime-pins.py --check`), and builds the release APK.
+Renovate (`.github/renovate.json5`) watches `scripts/runtime-pins.env` (Docker/Moby, containerd, runc, libseccomp, Compose, Go, xterm.js, tini, and the Moby master commit) as well as Gradle dependencies and GitHub Actions. PRs are scheduled on weekends and use branch automerge once CI is green. When Renovate changes a runtime version pin, `.github/workflows/refresh-runtime-pins.yml` runs `scripts/refresh-runtime-pins.py` on the Renovate branch to resolve the matching runc tag commit and refresh every source checksum, installs the aarch64 cross tools, rebuilds all bundled runtime assets/notices/checksums, and commits the result so CI can validate it. CI runs on all branches including Renovate branches, runs `go vet`/`go test`/arm64 build for `rootd`, verifies the tracked bundled-asset checksums, pins (`scripts/refresh-runtime-pins.py --check`) and that bundled asset notices match the current pins, and builds the release APK.
 
 To rebuild the bundled runtime assets after a pin change:
 

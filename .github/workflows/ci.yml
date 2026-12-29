@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
@@ -82,3 +82,31 @@ jobs:
 
       - name: Verify runtime pins and source checksums
         run: python3 scripts/refresh-runtime-pins.py --check
+
+      - name: Verify bundled assets match runtime pins
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          pins = {}
+          for raw in Path("scripts/runtime-pins.env").read_text().splitlines():
+              line = raw.strip()
+              if not line or line.startswith("#") or "=" not in line:
+                  continue
+              key, value = line.split("=", 1)
+              pins[key.strip()] = value.strip()
+          notices = Path("app/src/main/assets/docker/THIRD_PARTY_NOTICES.md").read_text()
+          required = {
+              "DOCKER_VERSION": pins["DOCKER_VERSION"],
+              "CONTAINERD_VERSION": pins["CONTAINERD_VERSION"],
+              "RUNC_VERSION": pins["RUNC_VERSION"].lstrip("v"),
+              "LIBSECCOMP_VERSION": pins["LIBSECCOMP_VERSION"].lstrip("v"),
+              "COMPOSE_VERSION": pins["COMPOSE_VERSION"],
+              "GO_VERSION": pins["GO_VERSION"],
+              "XTERM_VERSION": pins["XTERM_VERSION"],
+              "FIT_VERSION": pins["FIT_VERSION"],
+          }
+          missing = [f"{k}={v}" for k, v in required.items() if v not in notices]
+          if missing:
+              raise SystemExit("bundled asset notices are stale for: " + ", ".join(missing))
+          print("bundled assets match runtime pins")
+          PY

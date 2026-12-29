@@ -3,6 +3,7 @@ package io.dockerdroid.ai
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -260,20 +261,32 @@ fun StatTile(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
             .clip(MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            if (onClick != null) {
+                Text(
+                    text = "›",
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         Text(
             text = value,
             fontSize = 20.sp,
@@ -491,6 +504,18 @@ fun EngineRequiredCard(
     }
 }
 
+fun composeStatusColor(status: String): Color = when (status) {
+    "running" -> OkGreen
+    "partial" -> WarnAmber
+    else -> DimText
+}
+
+fun composeStatusLabel(status: String): String = when (status) {
+    "running" -> "running"
+    "partial" -> "partial"
+    else -> "stopped"
+}
+
 fun stateColor(state: String): Color = when (state) {
     "running" -> OkGreen
     "created" -> AccentBlue
@@ -517,4 +542,10 @@ fun formatBytes(bytes: Long): String {
 fun formatTimestamp(iso: String): String {
     if (iso.isBlank()) return ""
     return iso.replace('T', ' ').take(19)
+}
+
+fun formatEpochMillis(millis: Long): String {
+    if (millis <= 0) return ""
+    return java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+        .format(java.util.Date(millis))
 }
