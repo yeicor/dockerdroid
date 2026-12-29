@@ -782,6 +782,12 @@ func (m *secureSessionManager) reconcile() {
 		m.clearRunState()
 		return
 	}
+	if asString(info["agent"]) != "opencode" {
+		m.setStatus(gen, "error", "OpenCode container required.", false)
+		m.stopProcesses()
+		m.clearRunState()
+		return
+	}
 	m.setContainerRunning(gen, true)
 
 	m.mu.Lock()

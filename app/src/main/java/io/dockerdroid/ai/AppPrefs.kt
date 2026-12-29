@@ -17,6 +17,10 @@ object AppPrefs {
     fun autoStart(ctx: Context): Boolean = prefs(ctx).getBoolean("auto_start", true)
     fun setAutoStart(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean("auto_start", value).apply()
 
+    fun developerMode(ctx: Context): Boolean = prefs(ctx).getBoolean("developer_mode", false)
+    fun setDeveloperMode(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("developer_mode", value).apply()
+
     fun workspaceRoot(ctx: Context): String {
         val p = prefs(ctx)
         val stored = p.getString("workspace_root", null)
@@ -202,12 +206,6 @@ object AppPrefs {
         prefs(ctx).getString("secure_session_ref", "main") ?: "main"
     fun setSecureSessionRef(ctx: Context, value: String) =
         prefs(ctx).edit().putString("secure_session_ref", value.trim().ifBlank { "main" }).apply()
-
-    fun secureSessionContainer(ctx: Context): String =
-        prefs(ctx).getString("secure_session_container", null)?.takeIf { it.isNotBlank() }
-            ?: openCodeName(ctx)
-    fun setSecureSessionContainer(ctx: Context, value: String) =
-        prefs(ctx).edit().putString("secure_session_container", value.trim().ifBlank { DEFAULT_OPENCODE_NAME }).apply()
 
     fun secureSessionProxyPort(ctx: Context): Int =
         prefs(ctx).getInt("secure_session_proxy_port", 18080).takeIf { it in 1024..65535 } ?: 18080
