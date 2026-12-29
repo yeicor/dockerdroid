@@ -392,6 +392,24 @@ func stringMap(v any) map[string]string {
 	return out
 }
 
+func normalizeKeyValues(values map[string]string) (map[string]string, error) {
+	out := map[string]string{}
+	for rawKey, rawValue := range values {
+		key := strings.TrimSpace(rawKey)
+		if key == "" {
+			continue
+		}
+		if len(key) > 255 {
+			return nil, fmt.Errorf("key is too long: %s", key)
+		}
+		if strings.ContainsAny(key, " \t\r\n=") {
+			return nil, fmt.Errorf("invalid key: %s", key)
+		}
+		out[key] = strings.TrimSpace(rawValue)
+	}
+	return out, nil
+}
+
 var exitCodeRe = regexp.MustCompile(`\((\d+)\)`)
 
 func parseExitCode(status string) int {
@@ -686,7 +704,42 @@ func containerFromInspect(m map[string]any) map[string]any {
 	c["startedAt"] = started
 	c["finishedAt"] = finished
 	c["restartCount"] = int(asNum(m["RestartCount"]))
-	c["restartPolicy"] = restartPolicyLabel(asMap(m["HostConfig"])["RestartPolicy"])
+	hostConfig := asMap(m["HostConfig"])
+	c["restartPolicy"] = restartPolicyLabel(hostConfig["RestartPolicy"])
+	c["labels"] = labels
+	c["env"] = stringSlice(cfg["Env"])
+	c["user"] = asString(cfg["User"])
+	c["workingDir"] = asString(cfg["WorkingDir"])
+	c["hostname"] = asString(cfg["Hostname"])
+	c["health"] = asString(asMap(st["Health"])["Status"])
+	c["memoryBytes"] = int64(asNum(hostConfig["Memory"]))
+	c["nanoCpus"] = int64(asNum(hostConfig["NanoCpus"]))
+	c["readOnlyRootfs"] = asBool(hostConfig["ReadonlyRootfs"])
+	c["autoRemove"] = asBool(hostConfig["AutoRemove"])
+	c["privileged"] = asBool(hostConfig["Privileged"])
+	c["init"] = asBool(hostConfig["Init"])
+	c["networkMode"] = asString(hostConfig["NetworkMode"])
+	c["capAdd"] = stringSlice(hostConfig["CapAdd"])
+	c["capDrop"] = stringSlice(hostConfig["CapDrop"])
+	networkAddresses := map[string]string{}
+	networkSettings := asMap(m["NetworkSettings"])
+	for netName, rawNet := range asMap(networkSettings["Networks"]) {
+		net := asMap(rawNet)
+		if net == nil {
+			continue
+		}
+		parts := []string{}
+		if ipv4 := asString(net["IPAddress"]); ipv4 != "" {
+			parts = append(parts, ipv4)
+		}
+		if ipv6 := asString(net["GlobalIPv6Address"]); ipv6 != "" {
+			parts = append(parts, ipv6)
+		}
+		if len(parts) > 0 {
+			networkAddresses[netName] = strings.Join(parts, " · ")
+		}
+	}
+	c["networks"] = networkAddresses
 	return c
 }
 

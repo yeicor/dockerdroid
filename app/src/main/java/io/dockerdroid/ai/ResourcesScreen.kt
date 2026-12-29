@@ -131,14 +131,15 @@ fun ResourcesScreen(
     var busyProject by remember { mutableStateOf<String?>(null) }
     var busyVolume by remember { mutableStateOf<String?>(null) }
     var busyNetwork by remember { mutableStateOf<String?>(null) }
-    var logsFor by remember { mutableStateOf<ContainerInfo?>(null) }
-    var logsText by remember { mutableStateOf("") }
-    var logsError by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
     var pendingRemove by remember { mutableStateOf<ContainerInfo?>(null) }
+    var pendingRemoveForce by remember { mutableStateOf(true) }
+    var pendingRemoveVolumes by remember { mutableStateOf(false) }
+    var pendingImageForce by remember { mutableStateOf(false) }
     var pendingKill by remember { mutableStateOf<ContainerInfo?>(null) }
     var editorState by remember { mutableStateOf<ComposeEditorState?>(null) }
     var pendingComposeDown by remember { mutableStateOf<ComposeProject?>(null) }
+    var composeDownRemoveVolumes by remember { mutableStateOf(false) }
     var pendingComposeDelete by remember { mutableStateOf<ComposeProject?>(null) }
     var pendingVolumeRemove by remember { mutableStateOf<VolumeInfo?>(null) }
     var pendingNetworkRemove by remember { mutableStateOf<NetworkInfo?>(null) }
@@ -146,6 +147,8 @@ fun ResourcesScreen(
     var confirmPruneNetworks by remember { mutableStateOf(false) }
     var outputDialog by remember { mutableStateOf<OutputDialogData?>(null) }
     var detailFor by remember { mutableStateOf<ContainerInfo?>(null) }
+    var detailVolume by remember { mutableStateOf<VolumeInfo?>(null) }
+    var detailNetwork by remember { mutableStateOf<NetworkInfo?>(null) }
     var detailProjectName by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(assistantProvider) {
@@ -245,22 +248,28 @@ fun ResourcesScreen(
 
     fun openLogs(c: ContainerInfo) {
         if (api == null) return
-        scope.launch {
-            busyId = c.id
-            error = null
-            try {
-                val text = withContext(Dispatchers.IO) { api.logs(c.id, 300) }
-                logsFor = c
-                logsText = text
-                logsError = null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = e.message ?: e.toString()
-            } finally {
-                busyId = null
-            }
-        }
+        TerminalController.openLogs(
+            TerminalLogSource(
+                kind = TerminalLogKind.CONTAINER,
+                ref = c.id,
+                title = c.name,
+                running = c.isRunning || c.isPaused,
+            )
+        )
+        onOpenTerminal()
+    }
+
+    fun openComposeLogs(project: ComposeProject) {
+        if (api == null) return
+        TerminalController.openLogs(
+            TerminalLogSource(
+                kind = TerminalLogKind.COMPOSE,
+                ref = project.name,
+                title = project.name,
+                running = project.isRunning || project.isPaused,
+            )
+        )
+        onOpenTerminal()
     }
 
     fun openShell(c: ContainerInfo) {
@@ -428,7 +437,13 @@ fun ResourcesScreen(
                     v.driver.lowercase().contains(query) ||
                     v.project.lowercase().contains(query) ||
                     v.mountpoint.lowercase().contains(query) ||
-                    v.usedBy.any { it.lowercase().contains(query) }
+                    v.usedBy.any { it.lowercase().contains(query) } ||
+                    v.labels.any { (k, value) ->
+                        k.lowercase().contains(query) || value.lowercase().contains(query)
+                    } ||
+                    v.options.any { (k, value) ->
+                        k.lowercase().contains(query) || value.lowercase().contains(query)
+                    }
             }
         }
     }
@@ -442,7 +457,15 @@ fun ResourcesScreen(
                     n.project.lowercase().contains(query) ||
                     n.id.lowercase().contains(query) ||
                     n.ipam.any {
-                        it.subnet.lowercase().contains(query) || it.gateway.lowercase().contains(query)
+                        it.subnet.lowercase().contains(query) ||
+                            it.gateway.lowercase().contains(query) ||
+                            it.ipRange.lowercase().contains(query)
+                    } ||
+                    n.labels.any { (k, value) ->
+                        k.lowercase().contains(query) || value.lowercase().contains(query)
+                    } ||
+                    n.options.any { (k, value) ->
+                        k.lowercase().contains(query) || value.lowercase().contains(query)
                     } ||
                     n.endpoints.any {
                         it.name.lowercase().contains(query) ||
@@ -814,7 +837,10 @@ fun ResourcesScreen(
                                         CompactAction(
                                             text = "Remove",
                                             color = ErrRed,
-                                            onClick = { pendingImageRemove = img },
+                                            onClick = {
+                                                pendingImageForce = false
+                                                pendingImageRemove = img
+                                            },
                                         )
                                     }
                                 }
@@ -1021,7 +1047,11 @@ fun ResourcesScreen(
                                             text = "Remove",
                                             color = ErrRed,
                                             enabled = busyId == null,
-                                            onClick = { pendingRemove = c },
+                                            onClick = {
+                                                pendingRemoveForce = true
+                                                pendingRemoveVolumes = false
+                                                pendingRemove = c
+                                            },
                                         )
                                     }
                                 }
@@ -1199,11 +1229,7 @@ fun ResourcesScreen(
                                             CompactAction(
                                                 text = "Logs",
                                                 enabled = busyProject == null,
-                                                onClick = {
-                                                    runComposeAction(project, "No logs yet.") {
-                                                        it.composeLogs(project.name)
-                                                    }
-                                                },
+                                                onClick = { openComposeLogs(project) },
                                             )
                                         }
                                         if (project.hasContainers) {
@@ -1220,7 +1246,10 @@ fun ResourcesScreen(
                                                 text = "Down",
                                                 color = WarnAmber,
                                                 enabled = busyProject == null,
-                                                onClick = { pendingComposeDown = project },
+                                                onClick = {
+                                                    composeDownRemoveVolumes = false
+                                                    pendingComposeDown = project
+                                                },
                                             )
                                         }
                                         CompactAction(
@@ -1375,6 +1404,12 @@ fun ResourcesScreen(
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         CompactAction(
+                                            text = "Details",
+                                            color = AccentBlue,
+                                            enabled = busyVolume == null,
+                                            onClick = { detailVolume = volume },
+                                        )
+                                        CompactAction(
                                             text = "Open in Files",
                                             color = AccentBlue,
                                             enabled = busyVolume == null,
@@ -1473,6 +1508,7 @@ fun ResourcesScreen(
                                     network.ipam.forEach { cfg ->
                                         val text = listOfNotNull(
                                             cfg.subnet.takeIf { it.isNotBlank() },
+                                            cfg.ipRange.takeIf { it.isNotBlank() }?.let { "range $it" },
                                             cfg.gateway.takeIf { it.isNotBlank() }?.let { "gateway $it" },
                                         ).joinToString(" · ")
                                         if (text.isNotBlank()) {
@@ -1523,6 +1559,12 @@ fun ResourcesScreen(
                                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         verticalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
+                                        CompactAction(
+                                            text = "Details",
+                                            color = AccentBlue,
+                                            enabled = busyNetwork == null,
+                                            onClick = { detailNetwork = network },
+                                        )
                                         CompactAction(
                                             text = "Connect",
                                             color = AccentBlue,
@@ -1622,34 +1664,55 @@ fun ResourcesScreen(
     }
 
     pendingImageRemove?.let { img ->
-        ConfirmActionDialog(
-            title = "Remove image?",
-            message = "Removes ${img.repoTags.firstOrNull() ?: img.shortId}.",
-            confirmLabel = "Remove",
-            onDismiss = { pendingImageRemove = null },
-            onConfirm = {
-                pendingImageRemove = null
-                if (api == null) {
-                    error = "Engine is stopped"
-                    message = null
-                } else {
-                    scope.launch {
-                        error = null
-                        val ref = img.repoTags.firstOrNull() ?: img.id
-                        try {
-                            val removed = withContext(Dispatchers.IO) {
-                                api.removeImages(listOf(ref), force = false)
-                            }
-                            message = "Removed ${removed.joinToString(", ").ifBlank { img.displayName }}"
-                            refresh()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            error = e.message ?: e.toString()
-                            message = null
-                        }
+        CompactDialog(
+            onDismissRequest = { pendingImageRemove = null },
+            title = { Text("Remove image?", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Removes ${img.repoTags.firstOrNull() ?: img.shortId}.",
+                        fontSize = 12.sp,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = pendingImageForce,
+                            onCheckedChange = { pendingImageForce = it },
+                        )
+                        Text("Force remove (may remove dependent images)", fontSize = 12.sp, color = WarnAmber)
                     }
                 }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val force = pendingImageForce
+                        pendingImageRemove = null
+                        if (api == null) {
+                            error = "Engine is stopped"
+                            message = null
+                        } else {
+                            scope.launch {
+                                error = null
+                                val ref = img.repoTags.firstOrNull() ?: img.id
+                                try {
+                                    val removed = withContext(Dispatchers.IO) {
+                                        api.removeImages(listOf(ref), force = force)
+                                    }
+                                    message = "Removed ${removed.joinToString(", ").ifBlank { img.displayName }}"
+                                    refresh()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    error = e.message ?: e.toString()
+                                    message = null
+                                }
+                            }
+                        }
+                    },
+                ) { Text("Remove", color = ErrRed, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImageRemove = null }) { Text("Cancel") }
             },
         )
     }
@@ -1732,33 +1795,287 @@ fun ResourcesScreen(
     }
 
     detailFor?.let { target ->
+        val latestTarget = containers.firstOrNull { it.id == target.id } ?: target
         ContainerDetailDialog(
-            target = target,
+            target = latestTarget,
             api = api,
             onDismiss = { detailFor = null },
+            onChanged = { refresh() },
             onLogs = {
                 detailFor = null
-                openLogs(target)
+                openLogs(latestTarget)
             },
             onShell = {
                 detailFor = null
-                openShell(target)
+                openShell(latestTarget)
             },
             onFiles = {
                 detailFor = null
                 openDockerFiles(
                     context = context,
                     rootId = "containers",
-                    documentPath = "/containers/${target.name}",
+                    documentPath = "/containers/${latestTarget.name}",
                 )
             },
             onAssistant = if (assistantReady) {
                 {
                     detailFor = null
-                    assistantResource = AssistantResource.Container(target)
+                    assistantResource = AssistantResource.Container(latestTarget)
                 }
             } else {
                 null
+            },
+        )
+    }
+
+    detailVolume?.let { volume ->
+        CompactDialog(
+            onDismissRequest = { detailVolume = null },
+            title = {
+                Text(
+                    text = "Volume · ${volume.name}",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        CompactAction(
+                            text = "Copy",
+                            onClick = {
+                                val report = buildString {
+                                    appendLine("Name: ${volume.name}")
+                                    appendLine("Driver: ${volume.driver}")
+                                    if (volume.scope.isNotBlank()) appendLine("Scope: ${volume.scope}")
+                                    if (volume.project.isNotBlank()) appendLine("Project: ${volume.project}")
+                                    if (volume.mountpoint.isNotBlank()) appendLine("Mountpoint: ${volume.mountpoint}")
+                                    if (volume.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(volume.createdAt)}")
+                                    if (volume.usedBy.isNotEmpty()) appendLine("Used by: ${volume.usedBy.joinToString(", ")}")
+                                    if (volume.options.isNotEmpty()) {
+                                        appendLine("Options:")
+                                        volume.options.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+                                    }
+                                    if (volume.labels.isNotEmpty()) {
+                                        appendLine("Labels:")
+                                        volume.labels.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+                                    }
+                                }
+                                copyTextToClipboard(context, "Volume · ${volume.name}", report)
+                            },
+                        )
+                        CompactAction(
+                            text = "Open in Files",
+                            color = AccentBlue,
+                            onClick = {
+                                detailVolume = null
+                                openDockerFiles(
+                                    context = context,
+                                    rootId = "volumes",
+                                    documentPath = "/volumes/${volume.name}",
+                                )
+                            },
+                        )
+                    }
+                    KV("Name", volume.name)
+                    KV("Driver", volume.driver)
+                    if (volume.scope.isNotBlank()) KV("Scope", volume.scope)
+                    if (volume.project.isNotBlank()) KV("Compose project", volume.project)
+                    KV("In use", if (volume.inUse) "yes" else "no")
+                    if (volume.usedBy.isNotEmpty()) KV("Used by", volume.usedBy.joinToString(", "))
+                    if (volume.createdAt.isNotBlank()) KV("Created", formatTimestamp(volume.createdAt))
+                    if (volume.mountpoint.isNotBlank()) {
+                        Text("Mountpoint", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SelectionContainer {
+                            Text(
+                                volume.mountpoint,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                    if (volume.options.isNotEmpty()) {
+                        Text("Driver options", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SelectionContainer {
+                            Text(
+                                volume.options.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                    if (volume.labels.isNotEmpty()) {
+                        Text("Labels", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SelectionContainer {
+                            Text(
+                                volume.labels.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { detailVolume = null }) { Text("Close") }
+            },
+        )
+    }
+
+    detailNetwork?.let { network ->
+        CompactDialog(
+            onDismissRequest = { detailNetwork = null },
+            title = {
+                Text(
+                    text = "Network · ${network.name}",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        CompactAction(
+                            text = "Copy",
+                            onClick = {
+                                val report = buildString {
+                                    appendLine("Name: ${network.name}")
+                                    appendLine("ID: ${network.id}")
+                                    appendLine("Driver: ${network.driver}")
+                                    if (network.scope.isNotBlank()) appendLine("Scope: ${network.scope}")
+                                    if (network.project.isNotBlank()) appendLine("Project: ${network.project}")
+                                    if (network.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(network.createdAt)}")
+                                    appendLine(
+                                        "Flags: internal=${network.internal}, attachable=${network.attachable}, " +
+                                            "ipv6=${network.ipv6}, builtin=${network.builtin}"
+                                    )
+                                    network.ipam.forEach { cfg ->
+                                        appendLine(
+                                            "IPAM: subnet=${cfg.subnet}, gateway=${cfg.gateway}, range=${cfg.ipRange}"
+                                        )
+                                    }
+                                    network.endpoints.forEach { ep ->
+                                        appendLine("Endpoint: ${ep.name} ipv4=${ep.ipv4} ipv6=${ep.ipv6}")
+                                    }
+                                    if (network.options.isNotEmpty()) {
+                                        appendLine("Options:")
+                                        network.options.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+                                    }
+                                    if (network.labels.isNotEmpty()) {
+                                        appendLine("Labels:")
+                                        network.labels.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+                                    }
+                                }
+                                copyTextToClipboard(context, "Network · ${network.name}", report)
+                            },
+                        )
+                        CompactAction(
+                            text = "Connect",
+                            color = AccentBlue,
+                            onClick = {
+                                detailNetwork = null
+                                connectionsFor = network
+                            },
+                        )
+                    }
+                    KV("Name", network.name)
+                    KV("ID", network.id)
+                    KV("Driver", network.driver)
+                    KV("Scope", network.scope)
+                    if (network.createdAt.isNotBlank()) KV("Created", formatTimestamp(network.createdAt))
+                    KV(
+                        "Flags",
+                        buildList {
+                            if (network.internal) add("internal")
+                            if (network.attachable) add("attachable")
+                            if (network.ipv6) add("ipv6")
+                            if (network.builtin) add("built-in")
+                        }.joinToString(", ").ifBlank { "none" },
+                    )
+                    if (network.project.isNotBlank()) KV("Compose project", network.project)
+                    if (network.ipam.isNotEmpty()) {
+                        Text("IPAM", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SelectionContainer {
+                            Text(
+                                network.ipam.joinToString("\n") { cfg ->
+                                    listOfNotNull(
+                                        cfg.subnet.takeIf { it.isNotBlank() },
+                                        cfg.ipRange.takeIf { it.isNotBlank() }?.let { "range $it" },
+                                        cfg.gateway.takeIf { it.isNotBlank() }?.let { "gateway $it" },
+                                    ).joinToString(" · ").ifBlank { "(auto)" }
+                                },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                    if (network.endpoints.isNotEmpty()) {
+                        Text("Connected containers", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SelectionContainer {
+                            Text(
+                                network.endpoints.joinToString("\n") { ep ->
+                                    listOfNotNull(
+                                        ep.name.ifBlank { ep.id.take(12) },
+                                        ep.ipv4.takeIf { it.isNotBlank() },
+                                        ep.ipv6.takeIf { it.isNotBlank() },
+                                    ).joinToString(" · ")
+                                },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                    if (network.options.isNotEmpty()) {
+                        Text("Options", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SelectionContainer {
+                            Text(
+                                network.options.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                    if (network.labels.isNotEmpty()) {
+                        Text("Labels", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SelectionContainer {
+                            Text(
+                                network.labels.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { detailNetwork = null }) { Text("Close") }
             },
         )
     }
@@ -1780,6 +2097,10 @@ fun ResourcesScreen(
             onOpenLogs = { target ->
                 detailProjectName = null
                 openLogs(target)
+            },
+            onOpenProjectLogs = {
+                detailProjectName = null
+                openComposeLogs(activeDetailProject)
             },
             onOpenContainerDetail = { target ->
                 detailProjectName = null
@@ -1820,16 +2141,38 @@ fun ResourcesScreen(
     }
 
     pendingComposeDown?.let { project ->
-        ConfirmActionDialog(
-            title = "Take project down?",
-            message = "Stops and removes containers and networks for '${project.name}'. Named volumes are kept.",
-            confirmLabel = "Down",
-            onDismiss = { pendingComposeDown = null },
-            onConfirm = {
-                pendingComposeDown = null
-                runComposeAction(project, "Project ${project.name} stopped.") {
-                    it.composeDown(project.name, removeVolumes = false)
+        CompactDialog(
+            onDismissRequest = { pendingComposeDown = null },
+            title = { Text("Take project down?", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Stops and removes containers and networks for '${project.name}'.",
+                        fontSize = 12.sp,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = composeDownRemoveVolumes,
+                            onCheckedChange = { composeDownRemoveVolumes = it },
+                        )
+                        Text("Also remove named volumes (deletes data)", fontSize = 12.sp, color = ErrRed)
+                    }
                 }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val removeVolumes = composeDownRemoveVolumes
+                        pendingComposeDown = null
+                        composeDownRemoveVolumes = false
+                        runComposeAction(project, "Project ${project.name} stopped.") {
+                            it.composeDown(project.name, removeVolumes = removeVolumes)
+                        }
+                    },
+                ) { Text("Down", color = ErrRed, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingComposeDown = null }) { Text("Cancel") }
             },
         )
     }
@@ -2007,100 +2350,61 @@ fun ResourcesScreen(
         )
     }
 
-    logsFor?.let { target ->
+    pendingRemove?.let { target ->
         CompactDialog(
-            onDismissRequest = { logsFor = null },
-            title = { Text("Logs · ${target.name}", style = MaterialTheme.typography.titleMedium) },
+            onDismissRequest = { pendingRemove = null },
+            title = { Text("Remove container?", style = MaterialTheme.typography.titleMedium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        CompactAction(
-                            text = "Copy",
-                            onClick = { copyTextToClipboard(context, "Docker logs", logsText) },
+                    Text("Removes '${target.name}'.", fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = pendingRemoveForce,
+                            onCheckedChange = { pendingRemoveForce = it },
                         )
-                        CompactAction(
-                            text = "Share",
-                            onClick = { shareText(context, "Logs · ${target.name}", logsText) },
-                        )
-                        CompactAction(
-                            text = "Refresh",
-                            enabled = busyId == null,
-                            onClick = {
-                                if (api == null) {
-                                    logsError = "Engine is stopped"
-                                } else {
-                                    scope.launch {
-                                        busyId = target.id
-                                        logsError = null
-                                        try {
-                                            logsText = withContext(Dispatchers.IO) { api.logs(target.id, 300) }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Exception) {
-                                            logsError = e.message ?: e.toString()
-                                        } finally {
-                                            busyId = null
-                                        }
-                                    }
-                                }
-                            },
-                        )
+                        Text("Force remove (stops if running)", fontSize = 12.sp)
                     }
-                    logsError?.let { NoticeBanner(it, ErrRed) }
-                    SelectionContainer {
-                        Column(
-                            modifier = Modifier
-                                .heightIn(max = 360.dp)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            Text(
-                                text = logsText.ifBlank { "(no logs yet)" },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp,
-                            )
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = pendingRemoveVolumes,
+                            onCheckedChange = { pendingRemoveVolumes = it },
+                        )
+                        Text("Remove anonymous volumes", fontSize = 12.sp, color = WarnAmber)
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { logsFor = null }) { Text("Close") }
-            },
-        )
-    }
-
-    pendingRemove?.let { target ->
-        ConfirmActionDialog(
-            title = "Remove container?",
-            message = "Force-removes '${target.name}'. Volumes are kept.",
-            confirmLabel = "Remove",
-            onDismiss = { pendingRemove = null },
-            onConfirm = {
-                pendingRemove = null
-                if (api == null) {
-                    error = "Engine is stopped"
-                } else {
-                    scope.launch {
-                        busyId = target.id
-                        error = null
-                        try {
-                            withContext(Dispatchers.IO) {
-                                api.removeContainer(target.id, force = true, volumes = false)
+                TextButton(
+                    onClick = {
+                        val force = pendingRemoveForce
+                        val volumes = pendingRemoveVolumes
+                        pendingRemove = null
+                        if (api == null) {
+                            error = "Engine is stopped"
+                        } else {
+                            scope.launch {
+                                busyId = target.id
+                                error = null
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        api.removeContainer(target.id, force = force, volumes = volumes)
+                                    }
+                                    message = "Removed ${target.name}"
+                                    refresh()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    error = e.message ?: e.toString()
+                                } finally {
+                                    busyId = null
+                                }
                             }
-                            refresh()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            error = e.message ?: e.toString()
-                        } finally {
-                            busyId = null
                         }
-                    }
-                }
+                    },
+                ) { Text("Remove", color = ErrRed, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemove = null }) { Text("Cancel") }
             },
         )
     }
@@ -2199,11 +2503,26 @@ private fun CreateContainerDialog(
     val scope = rememberCoroutineScope()
     var image by remember(initialImage) { mutableStateOf(initialImage) }
     var name by remember { mutableStateOf("") }
+    var entrypoint by remember { mutableStateOf("") }
     var command by remember { mutableStateOf("") }
+    var commandShell by remember { mutableStateOf(true) }
     var binds by remember { mutableStateOf("") }
     var ports by remember { mutableStateOf("") }
     var env by remember { mutableStateOf("") }
+    var labels by remember { mutableStateOf("") }
     var workdir by remember { mutableStateOf("") }
+    var hostname by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var memoryMb by remember { mutableStateOf("") }
+    var cpuCores by remember { mutableStateOf("") }
+    var capAdd by remember { mutableStateOf("") }
+    var capDrop by remember { mutableStateOf("") }
+    var readOnly by remember { mutableStateOf(false) }
+    var autoRemove by remember { mutableStateOf(false) }
+    var privileged by remember { mutableStateOf(false) }
+    var initProcess by remember { mutableStateOf(false) }
+    var pullIfMissing by remember { mutableStateOf(true) }
+    var showAdvanced by remember { mutableStateOf(false) }
     var networkMode by remember { mutableStateOf("") }
     var restartPolicy by remember { mutableStateOf("") }
     var restartRetries by remember { mutableStateOf("") }
@@ -2238,11 +2557,36 @@ private fun CreateContainerDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
+                    value = entrypoint,
+                    onValueChange = { entrypoint = it },
+                    label = { Text("Entrypoint override (optional)") },
+                    placeholder = { Text("/usr/bin/my-app --flag") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
                     value = command,
                     onValueChange = { command = it },
                     label = { Text("Command (optional)") },
+                    placeholder = { Text(if (commandShell) "echo hello && sleep 30" else "/app/serve --port 8080") },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    FilterChip(
+                        selected = commandShell,
+                        onClick = { commandShell = true },
+                        label = { Text("Shell (/bin/sh -c)", fontSize = 11.sp) },
+                    )
+                    FilterChip(
+                        selected = !commandShell,
+                        onClick = { commandShell = false },
+                        label = { Text("Exec / argv", fontSize = 11.sp) },
+                    )
+                }
                 OutlinedTextField(
                     value = binds,
                     onValueChange = { binds = it },
@@ -2260,7 +2604,7 @@ private fun CreateContainerDialog(
                 OutlinedTextField(
                     value = env,
                     onValueChange = { env = it },
-                    label = { Text("Environment (KEY=VALUE)") },
+                    label = { Text("Environment (KEY=VALUE per line)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -2328,6 +2672,91 @@ private fun CreateContainerDialog(
                     Checkbox(checked = startNow, onCheckedChange = { startNow = it })
                     Text("Start after create", fontSize = 13.sp)
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = showAdvanced, onCheckedChange = { showAdvanced = it })
+                    Text("Advanced options", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                if (showAdvanced) {
+                    OutlinedTextField(
+                        value = hostname,
+                        onValueChange = { hostname = it },
+                        label = { Text("Hostname (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = user,
+                        onValueChange = { user = it },
+                        label = { Text("User / uid:gid (optional)") },
+                        placeholder = { Text("1000:1000") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = labels,
+                        onValueChange = { labels = it },
+                        label = { Text("Labels (KEY=VALUE per line)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = memoryMb,
+                            onValueChange = { memoryMb = it.filter(Char::isDigit).take(7) },
+                            label = { Text("Memory MB") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cpuCores,
+                            onValueChange = { value ->
+                                cpuCores = value.filter { it.isDigit() || it == '.' }.take(5)
+                            },
+                            label = { Text("CPUs") },
+                            placeholder = { Text("0.5") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = capAdd,
+                        onValueChange = { capAdd = it },
+                        label = { Text("Add capabilities (comma separated)") },
+                        placeholder = { Text("NET_ADMIN, SYS_TIME") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = capDrop,
+                        onValueChange = { capDrop = it },
+                        label = { Text("Drop capabilities (comma separated)") },
+                        placeholder = { Text("ALL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = pullIfMissing, onCheckedChange = { pullIfMissing = it })
+                        Text("Pull image if missing", fontSize = 13.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = readOnly, onCheckedChange = { readOnly = it })
+                        Text("Read-only root filesystem", fontSize = 13.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = autoRemove, onCheckedChange = { autoRemove = it })
+                        Text("Auto-remove when stopped", fontSize = 13.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = initProcess, onCheckedChange = { initProcess = it })
+                        Text("Run docker-init as PID 1", fontSize = 13.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = privileged, onCheckedChange = { privileged = it })
+                        Text("Privileged (full host devices/capabilities)", fontSize = 13.sp, color = ErrRed)
+                    }
+                }
                 error?.let { NoticeBanner(it, ErrRed) }
             }
         },
@@ -2339,13 +2768,31 @@ private fun CreateContainerDialog(
                         busy = true
                         error = null
                         try {
+                            if ((memoryMb.isNotBlank() && memoryMb.toLongOrNull() == null) ||
+                                (cpuCores.isNotBlank() && cpuCores.toDoubleOrNull() == null)
+                            ) {
+                                throw IllegalArgumentException("Invalid memory or CPU limit")
+                            }
+                            val entryTokens = if (entrypoint.isBlank()) emptyList() else splitCommandTokens(entrypoint.trim())
+                            val commandTokens = if (command.isBlank()) {
+                                emptyList()
+                            } else if (commandShell) {
+                                listOf("/bin/sh", "-c", command)
+                            } else {
+                                splitCommandTokens(command.trim())
+                            }
+                            val labelMap = parseKeyValueLines(labels, "Labels")
+                            val envList = parseKeyValueLines(env, "Environment").entries
+                                .map { "${it.key}=${it.value}" }
                             val req = JSONObject()
                                 .put("image", image.trim())
-                                .put("pullIfMissing", true)
+                                .put("pullIfMissing", pullIfMissing)
                                 .put("tty", tty)
                                 .put("openStdin", tty)
                             if (name.isNotBlank()) req.put("name", name.trim())
                             if (workdir.isNotBlank()) req.put("workdir", workdir.trim())
+                            if (hostname.isNotBlank()) req.put("hostname", hostname.trim())
+                            if (user.isNotBlank()) req.put("user", user.trim())
                             if (networkMode.isNotBlank()) req.put("networkMode", networkMode)
                             if (restartPolicy.isNotBlank()) {
                                 val policy = if (restartPolicy == "on-failure" && restartRetries.isNotBlank()) {
@@ -2355,17 +2802,31 @@ private fun CreateContainerDialog(
                                 }
                                 req.put("restartPolicy", policy)
                             }
+                            if (readOnly) req.put("readOnlyRootfs", true)
+                            if (autoRemove) req.put("autoRemove", true)
+                            if (privileged) req.put("privileged", true)
+                            if (initProcess) req.put("init", true)
+                            memoryMb.toLongOrNull()?.let { if (it > 0) req.put("memoryBytes", it * 1024 * 1024) }
+                            cpuCores.toDoubleOrNull()?.let { cores ->
+                                if (cores > 0) req.put("nanoCpus", (cores * 1_000_000_000.0).toLong())
+                            }
+                            val addedCaps = parseStringList(capAdd)
+                            if (addedCaps.isNotEmpty()) req.put("capAdd", JSONArray(addedCaps))
+                            val droppedCaps = parseStringList(capDrop)
+                            if (droppedCaps.isNotEmpty()) req.put("capDrop", JSONArray(droppedCaps))
                             val bindList = binds.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             if (bindList.isNotEmpty()) req.put("binds", JSONArray(bindList))
                             val portList = ports.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             if (portList.isNotEmpty()) req.put("ports", JSONArray(portList))
-                            val envList = env.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             if (envList.isNotEmpty()) req.put("env", JSONArray(envList))
-                            if (command.isNotBlank()) {
+                            if (labelMap.isNotEmpty()) req.put("labels", JSONObject(labelMap))
+                            if (entryTokens.isNotEmpty()) {
                                 req.put("overrideEntrypoint", true)
-                                req.put("entrypoint", JSONArray())
+                                req.put("entrypoint", JSONArray(entryTokens))
+                            }
+                            if (commandTokens.isNotEmpty()) {
                                 req.put("overrideCmd", true)
-                                req.put("cmd", JSONArray(listOf("/bin/sh", "-c", command)))
+                                req.put("cmd", JSONArray(commandTokens))
                             }
                             withContext(Dispatchers.IO) {
                                 val c = api.createContainer(req)
@@ -2398,6 +2859,9 @@ private fun CreateVolumeDialog(
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
     var driver by remember { mutableStateOf("local") }
+    var options by remember { mutableStateOf("") }
+    var labels by remember { mutableStateOf("") }
+    var showAdvanced by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val trimmedName = name.trim()
@@ -2407,7 +2871,12 @@ private fun CreateVolumeDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("New volume", style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -2432,6 +2901,25 @@ private fun CreateVolumeDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = showAdvanced, onCheckedChange = { showAdvanced = it })
+                    Text("Driver options & labels", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                if (showAdvanced) {
+                    OutlinedTextField(
+                        value = options,
+                        onValueChange = { options = it },
+                        label = { Text("Driver options (KEY=VALUE per line)") },
+                        placeholder = { Text("type=nfs\no=addr=10.0.0.2") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = labels,
+                        onValueChange = { labels = it },
+                        label = { Text("Labels (KEY=VALUE per line)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 error?.let { NoticeBanner(it, ErrRed) }
             }
         },
@@ -2443,8 +2931,15 @@ private fun CreateVolumeDialog(
                         busy = true
                         error = null
                         try {
+                            val optionMap = parseKeyValueLines(options, "Driver options")
+                            val labelMap = parseKeyValueLines(labels, "Labels")
                             withContext(Dispatchers.IO) {
-                                api.createVolume(trimmedName, driver.trim().ifBlank { "local" })
+                                api.createVolume(
+                                    name = trimmedName,
+                                    driver = driver.trim().ifBlank { "local" },
+                                    options = optionMap,
+                                    labels = labelMap,
+                                )
                             }
                             onCreated()
                         } catch (e: CancellationException) {
@@ -2476,6 +2971,10 @@ private fun CreateNetworkDialog(
     var driver by remember { mutableStateOf("bridge") }
     var subnet by remember { mutableStateOf("") }
     var gateway by remember { mutableStateOf("") }
+    var ipRange by remember { mutableStateOf("") }
+    var options by remember { mutableStateOf("") }
+    var labels by remember { mutableStateOf("") }
+    var showAdvanced by remember { mutableStateOf(false) }
     var internal by remember { mutableStateOf(false) }
     var attachable by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -2483,8 +2982,9 @@ private fun CreateNetworkDialog(
     val trimmedName = name.trim()
     val trimmedSubnet = subnet.trim()
     val trimmedGateway = gateway.trim()
+    val trimmedIpRange = ipRange.trim()
     val nameValid = networkNameRegex.matches(trimmedName)
-    val gatewayNeedsSubnet = trimmedGateway.isNotEmpty() && trimmedSubnet.isEmpty()
+    val needsSubnet = (trimmedGateway.isNotEmpty() || trimmedIpRange.isNotEmpty()) && trimmedSubnet.isEmpty()
 
     CompactDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -2537,7 +3037,7 @@ private fun CreateNetworkDialog(
                     placeholder = { Text("172.20.0.0/16") },
                     supportingText = { Text("IPv4 inside 172.16.0.0/12", fontSize = 10.sp) },
                     singleLine = true,
-                    isError = gatewayNeedsSubnet,
+                    isError = needsSubnet,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -2546,12 +3046,21 @@ private fun CreateNetworkDialog(
                     label = { Text("Gateway (optional)") },
                     placeholder = { Text("172.20.0.1") },
                     singleLine = true,
-                    isError = gatewayNeedsSubnet,
+                    isError = needsSubnet,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (gatewayNeedsSubnet) {
+                OutlinedTextField(
+                    value = ipRange,
+                    onValueChange = { ipRange = it },
+                    label = { Text("IP range (optional)") },
+                    placeholder = { Text("172.20.5.0/24") },
+                    singleLine = true,
+                    isError = needsSubnet,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (needsSubnet) {
                     Text(
-                        text = "Set a subnet to use a custom gateway.",
+                        text = "Set a subnet to use a custom gateway or IP range.",
                         fontSize = 11.sp,
                         color = ErrRed,
                     )
@@ -2564,17 +3073,46 @@ private fun CreateNetworkDialog(
                     Checkbox(checked = attachable, onCheckedChange = { attachable = it })
                     Text("Attachable", fontSize = 13.sp)
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = showAdvanced, onCheckedChange = { showAdvanced = it })
+                    Text("Driver options & labels", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                if (showAdvanced) {
+                    OutlinedTextField(
+                        value = options,
+                        onValueChange = { options = it },
+                        label = { Text("Options (KEY=VALUE per line)") },
+                        placeholder = {
+                            Text(
+                                if (driver == "macvlan") {
+                                    "parent=wlan0"
+                                } else {
+                                    "com.docker.network.bridge.name=br-app"
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = labels,
+                        onValueChange = { labels = it },
+                        label = { Text("Labels (KEY=VALUE per line)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 error?.let { NoticeBanner(it, ErrRed) }
             }
         },
         confirmButton = {
             Button(
-                enabled = !busy && nameValid && !gatewayNeedsSubnet,
+                enabled = !busy && nameValid && !needsSubnet,
                 onClick = {
                     scope.launch {
                         busy = true
                         error = null
                         try {
+                            val optionMap = parseKeyValueLines(options, "Options")
+                            val labelMap = parseKeyValueLines(labels, "Labels")
                             withContext(Dispatchers.IO) {
                                 api.createNetwork(
                                     name = trimmedName,
@@ -2583,6 +3121,9 @@ private fun CreateNetworkDialog(
                                     attachable = attachable,
                                     subnet = trimmedSubnet,
                                     gateway = trimmedGateway,
+                                    ipRange = trimmedIpRange,
+                                    options = optionMap,
+                                    labels = labelMap,
                                 )
                             }
                             onCreated()

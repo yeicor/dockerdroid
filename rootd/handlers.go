@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +39,9 @@ func (b *bridge) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/containers/{ref}/kill", b.handleContainerKill)
 	mux.HandleFunc("POST /v1/containers/{ref}/pause", b.handleContainerPause)
 	mux.HandleFunc("POST /v1/containers/{ref}/unpause", b.handleContainerUnpause)
+	mux.HandleFunc("POST /v1/containers/{ref}/rename", b.handleContainerRename)
+	mux.HandleFunc("POST /v1/containers/{ref}/update", b.handleContainerUpdate)
+	mux.HandleFunc("POST /v1/containers/{ref}/commit", b.handleContainerCommit)
 	mux.HandleFunc("DELETE /v1/containers/{ref}", b.handleContainerRemove)
 	mux.HandleFunc("GET /v1/containers/{ref}/logs", b.handleContainerLogs)
 	mux.HandleFunc("GET /v1/containers/{ref}/stats", b.handleContainerStats)
@@ -58,6 +62,7 @@ func (b *bridge) registerRoutes(mux *http.ServeMux) {
 	b.registerComposeRoutes(mux)
 	b.registerResourceRoutes(mux)
 	b.registerNetworkRoutes(mux)
+	b.registerSystemRoutes(mux)
 	b.registerFileRoutes(mux)
 }
 
@@ -371,6 +376,8 @@ func (b *bridge) handleContainerGet(w http.ResponseWriter, r *http.Request) {
 type createContainerRequest struct {
 	Image              string            `json:"image"`
 	Name               string            `json:"name"`
+	Hostname           string            `json:"hostname"`
+	User               string            `json:"user"`
 	Entrypoint         []string          `json:"entrypoint"`
 	OverrideEntrypoint bool              `json:"overrideEntrypoint"`
 	Cmd                []string          `json:"cmd"`
@@ -386,6 +393,57 @@ type createContainerRequest struct {
 	OpenStdin          bool              `json:"openStdin"`
 	NetworkMode        string            `json:"networkMode"`
 	RestartPolicy      string            `json:"restartPolicy"`
+	ReadOnlyRootfs     bool              `json:"readOnlyRootfs"`
+	AutoRemove         bool              `json:"autoRemove"`
+	Privileged         bool              `json:"privileged"`
+	Init               bool              `json:"init"`
+	CapAdd             []string          `json:"capAdd"`
+	CapDrop            []string          `json:"capDrop"`
+	MemoryBytes        int64             `json:"memoryBytes"`
+	NanoCpus           int64             `json:"nanoCpus"`
+}
+
+var capabilityRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+var hostnameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
+
+func normalizeContainerName(name string) (string, error) {
+	name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "/"))
+	if name == "" {
+		return "", fmt.Errorf("container name is required")
+	}
+	if !containerNameRe.MatchString(name) {
+		return "", fmt.Errorf("container name must start with a letter or digit and use letters, digits, '.', '-' or '_'")
+	}
+	return name, nil
+}
+
+func normalizeCapabilities(values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, raw := range values {
+		capName := strings.ToUpper(strings.TrimSpace(raw))
+		if capName == "" {
+			continue
+		}
+		if strings.HasPrefix(capName, "CAP_") {
+			capName = strings.TrimPrefix(capName, "CAP_")
+		}
+		if !capabilityRe.MatchString(capName) {
+			return nil, fmt.Errorf("invalid capability %q", raw)
+		}
+		if !seen[capName] {
+			seen[capName] = true
+			out = append(out, capName)
+		}
+	}
+	return out, nil
+}
+
+func validateHostname(hostname string) error {
+	if !hostnameRe.MatchString(hostname) {
+		return fmt.Errorf("hostname must start with a letter or digit and use letters, digits, '.' or '-'")
+	}
+	return nil
 }
 
 func bindDestination(spec string) string {
@@ -430,6 +488,40 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	restartPolicy, err := parseRestartPolicy(req.RestartPolicy)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name != "" {
+		var err error
+		name, err = normalizeContainerName(name)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	hostname := strings.TrimSpace(req.Hostname)
+	if hostname != "" {
+		if err := validateHostname(hostname); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	capAdd, err := normalizeCapabilities(req.CapAdd)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "capAdd: "+err.Error())
+		return
+	}
+	capDrop, err := normalizeCapabilities(req.CapDrop)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "capDrop: "+err.Error())
+		return
+	}
+	if req.MemoryBytes < 0 {
+		writeErr(w, http.StatusBadRequest, "memory limit cannot be negative")
+		return
+	}
+	if req.NanoCpus < 0 {
+		writeErr(w, http.StatusBadRequest, "CPU limit cannot be negative")
 		return
 	}
 	if req.PullIfMissing {
@@ -484,6 +576,30 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if restartPolicy != nil {
 		hostConfig["RestartPolicy"] = restartPolicy
 	}
+	if req.ReadOnlyRootfs {
+		hostConfig["ReadonlyRootfs"] = true
+	}
+	if req.AutoRemove {
+		hostConfig["AutoRemove"] = true
+	}
+	if req.Privileged {
+		hostConfig["Privileged"] = true
+	}
+	if req.Init {
+		hostConfig["Init"] = true
+	}
+	if len(capAdd) > 0 {
+		hostConfig["CapAdd"] = capAdd
+	}
+	if len(capDrop) > 0 {
+		hostConfig["CapDrop"] = capDrop
+	}
+	if req.MemoryBytes > 0 {
+		hostConfig["Memory"] = req.MemoryBytes
+	}
+	if req.NanoCpus > 0 {
+		hostConfig["NanoCpus"] = req.NanoCpus
+	}
 	body := map[string]any{
 		"Image":      req.Image,
 		"Tty":        req.Tty,
@@ -508,9 +624,15 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if req.Workdir != "" {
 		body["WorkingDir"] = req.Workdir
 	}
+	if hostname != "" {
+		body["Hostname"] = hostname
+	}
+	if strings.TrimSpace(req.User) != "" {
+		body["User"] = strings.TrimSpace(req.User)
+	}
 	path := "/containers/create"
-	if strings.TrimSpace(req.Name) != "" {
-		path += "?name=" + url.QueryEscape(strings.TrimSpace(req.Name))
+	if name != "" {
+		path += "?name=" + url.QueryEscape(name)
 	}
 	var resp struct {
 		Id       string   `json:"Id"`
@@ -627,6 +749,138 @@ func (b *bridge) handleContainerKill(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (b *bridge) handleContainerRename(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	name, err := normalizeContainerName(req.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	path := "/containers/" + url.PathEscape(ref) + "/rename?name=" + url.QueryEscape(name)
+	if _, _, err := b.d.doJSON(30*time.Second, "POST", path, nil, nil); err != nil {
+		if isDockerStatus(err, http.StatusConflict) {
+			writeErr(w, http.StatusConflict, "a container with that name already exists")
+			return
+		}
+		writeDockerErr(w, err)
+		return
+	}
+	b.respondContainer(w, name)
+}
+
+type containerUpdateRequest struct {
+	RestartPolicy *string `json:"restartPolicy"`
+	MemoryBytes   *int64  `json:"memoryBytes"`
+	NanoCpus      *int64  `json:"nanoCpus"`
+}
+
+func buildContainerUpdateBody(req containerUpdateRequest) (map[string]any, error) {
+	body := map[string]any{}
+	if req.RestartPolicy != nil {
+		policy, err := parseRestartPolicy(*req.RestartPolicy)
+		if err != nil {
+			return nil, err
+		}
+		if policy == nil {
+			policy = map[string]any{"Name": "no"}
+		}
+		body["RestartPolicy"] = policy
+	}
+	if req.MemoryBytes != nil {
+		if *req.MemoryBytes < 0 {
+			return nil, fmt.Errorf("memory limit cannot be negative")
+		}
+		body["Memory"] = *req.MemoryBytes
+		body["MemorySwap"] = *req.MemoryBytes
+	}
+	if req.NanoCpus != nil {
+		if *req.NanoCpus < 0 {
+			return nil, fmt.Errorf("CPU limit cannot be negative")
+		}
+		body["NanoCpus"] = *req.NanoCpus
+	}
+	if len(body) == 0 {
+		return nil, fmt.Errorf("no update fields provided")
+	}
+	return body, nil
+}
+
+func (b *bridge) handleContainerUpdate(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	var req containerUpdateRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	body, err := buildContainerUpdateBody(req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	path := "/containers/" + url.PathEscape(ref) + "/update"
+	if _, _, err := b.d.doJSON(60*time.Second, "POST", path, body, nil); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	b.respondContainer(w, ref)
+}
+
+func (b *bridge) handleContainerCommit(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	var req struct {
+		Repo    string `json:"repo"`
+		Tag     string `json:"tag"`
+		Message string `json:"message"`
+		Author  string `json:"author"`
+		Pause   *bool  `json:"pause"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	tag := strings.TrimSpace(req.Tag)
+	if tag == "" {
+		tag = "latest"
+	}
+	target := strings.TrimSpace(req.Repo) + ":" + tag
+	repo, normalizedTag, err := splitImageTagTarget(target)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	pause := true
+	if req.Pause != nil {
+		pause = *req.Pause
+	}
+	q := url.Values{}
+	q.Set("container", ref)
+	q.Set("repo", repo)
+	q.Set("tag", normalizedTag)
+	if msg := strings.TrimSpace(req.Message); msg != "" {
+		q.Set("comment", msg)
+	}
+	if author := strings.TrimSpace(req.Author); author != "" {
+		q.Set("author", author)
+	}
+	if !pause {
+		q.Set("pause", "0")
+	}
+	var raw map[string]any
+	if _, _, err := b.d.doJSON(120*time.Second, "POST", "/commit?"+q.Encode(), nil, &raw); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	imageRef := repo + ":" + normalizedTag
+	writeJSON(w, http.StatusOK, map[string]any{"image": b.imageInfo(imageRef), "id": asString(raw["Id"])})
+}
+
 func (b *bridge) handleContainerRemove(w http.ResponseWriter, r *http.Request) {
 	ref := r.PathValue("ref")
 	force := "0"
@@ -665,11 +919,15 @@ func demuxDockerLogs(data []byte) string {
 	return string(data)
 }
 
-func (b *bridge) containerLogsText(ctx context.Context, ref, tail string) (string, error) {
+func (b *bridge) containerLogsText(ctx context.Context, ref, tail string, timestamps bool) (string, error) {
 	if tail == "" {
 		tail = "200"
 	}
-	path := fmt.Sprintf("/containers/%s/logs?stdout=1&stderr=1&tail=%s", url.PathEscape(ref), url.QueryEscape(tail))
+	ts := "0"
+	if timestamps {
+		ts = "1"
+	}
+	path := fmt.Sprintf("/containers/%s/logs?stdout=1&stderr=1&timestamps=%s&tail=%s", url.PathEscape(ref), ts, url.QueryEscape(tail))
 	resp, err := b.d.doRaw(ctx, "GET", path, nil, nil)
 	if err != nil {
 		return "", err
@@ -700,9 +958,10 @@ func (b *bridge) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
 	if tail == "" {
 		tail = "200"
 	}
+	timestamps := r.URL.Query().Get("timestamps") == "1" || r.URL.Query().Get("timestamps") == "true"
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	text, err := b.containerLogsText(ctx, ref, tail)
+	text, err := b.containerLogsText(ctx, ref, tail, timestamps)
 	if err != nil {
 		writeDockerErr(w, err)
 		return

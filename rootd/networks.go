@@ -25,6 +25,7 @@ type networkEndpoint struct {
 type networkIPAMConfig struct {
 	Subnet  string `json:"subnet"`
 	Gateway string `json:"gateway"`
+	IPRange string `json:"ipRange"`
 }
 
 type networkInfo struct {
@@ -46,13 +47,16 @@ type networkInfo struct {
 }
 
 type createNetworkRequest struct {
-	Name       string `json:"name"`
-	Driver     string `json:"driver"`
-	Internal   bool   `json:"internal"`
-	Attachable bool   `json:"attachable"`
-	IPv6       bool   `json:"ipv6"`
-	Subnet     string `json:"subnet"`
-	Gateway    string `json:"gateway"`
+	Name       string            `json:"name"`
+	Driver     string            `json:"driver"`
+	Internal   bool              `json:"internal"`
+	Attachable bool              `json:"attachable"`
+	IPv6       bool              `json:"ipv6"`
+	Subnet     string            `json:"subnet"`
+	Gateway    string            `json:"gateway"`
+	IPRange    string            `json:"ipRange"`
+	Options    map[string]string `json:"options"`
+	Labels     map[string]string `json:"labels"`
 }
 
 func isBuiltinNetwork(name string) bool {
@@ -88,8 +92,12 @@ func normalizeCreateNetworkRequest(req createNetworkRequest) (createNetworkReque
 	}
 	req.Subnet = strings.TrimSpace(req.Subnet)
 	req.Gateway = strings.TrimSpace(req.Gateway)
+	req.IPRange = strings.TrimSpace(req.IPRange)
 	if req.Gateway != "" && req.Subnet == "" {
 		return req, fmt.Errorf("subnet is required when gateway is specified")
+	}
+	if req.IPRange != "" && req.Subnet == "" {
+		return req, fmt.Errorf("subnet is required when an IP range is specified")
 	}
 	if req.Subnet != "" {
 		subnet, err := validateContainerSubnet(req.Subnet)
@@ -102,8 +110,48 @@ func normalizeCreateNetworkRequest(req createNetworkRequest) (createNetworkReque
 				return req, err
 			}
 		}
+		if req.IPRange != "" {
+			ipRange, err := validateSubnetIPRange(req.Subnet, req.IPRange)
+			if err != nil {
+				return req, err
+			}
+			req.IPRange = ipRange
+		}
 	}
+	options, err := normalizeKeyValues(req.Options)
+	if err != nil {
+		return req, fmt.Errorf("options: %w", err)
+	}
+	req.Options = options
+	labels, err := normalizeKeyValues(req.Labels)
+	if err != nil {
+		return req, fmt.Errorf("labels: %w", err)
+	}
+	req.Labels = labels
 	return req, nil
+}
+
+func validateSubnetIPRange(subnet, value string) (string, error) {
+	ip, ipnet, err := net.ParseCIDR(value)
+	if err != nil || ip.To4() == nil || ipnet.IP.To4() == nil {
+		return "", fmt.Errorf("IP range must be an IPv4 CIDR such as 172.20.5.0/24")
+	}
+	if !ip.Equal(ipnet.IP) {
+		return "", fmt.Errorf("IP range must be a network address such as %s", ipnet.String())
+	}
+	_, parent, err := net.ParseCIDR(subnet)
+	if err != nil {
+		return "", fmt.Errorf("invalid subnet")
+	}
+	if !parent.Contains(ip) {
+		return "", fmt.Errorf("IP range %s is outside subnet %s", value, subnet)
+	}
+	parentOnes, _ := parent.Mask.Size()
+	rangeOnes, _ := ipnet.Mask.Size()
+	if rangeOnes < parentOnes {
+		return "", fmt.Errorf("IP range %s must be inside subnet %s", value, subnet)
+	}
+	return ipnet.String(), nil
 }
 
 // validateContainerSubnet keeps user-created bridge networks inside the
@@ -173,12 +221,14 @@ func mapNetworkFromRaw(raw map[string]any) networkInfo {
 			}
 			subnet := asString(cfg["Subnet"])
 			gateway := asString(cfg["Gateway"])
-			if subnet == "" && gateway == "" {
+			ipRange := asString(cfg["IPRange"])
+			if subnet == "" && gateway == "" && ipRange == "" {
 				continue
 			}
 			ipamConfig = append(ipamConfig, networkIPAMConfig{
 				Subnet:  subnet,
 				Gateway: gateway,
+				IPRange: ipRange,
 			})
 		}
 	}
@@ -333,18 +383,29 @@ func (b *bridge) handleNetworkCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	labels := req.Labels
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels["dockerdroid.created"] = "true"
 	body := map[string]any{
 		"Name":           req.Name,
 		"Driver":         req.Driver,
 		"Internal":       req.Internal,
 		"Attachable":     req.Attachable,
 		"CheckDuplicate": true,
-		"Labels":         map[string]string{"dockerdroid.created": "true"},
+		"Labels":         labels,
+	}
+	if len(req.Options) > 0 {
+		body["Options"] = req.Options
 	}
 	if req.Subnet != "" {
 		cfg := map[string]any{"Subnet": req.Subnet}
 		if req.Gateway != "" {
 			cfg["Gateway"] = req.Gateway
+		}
+		if req.IPRange != "" {
+			cfg["IPRange"] = req.IPRange
 		}
 		body["IPAM"] = map[string]any{
 			"Driver": "default",
@@ -376,11 +437,14 @@ func (b *bridge) handleNetworkCreate(w http.ResponseWriter, r *http.Request) {
 		IPAM:       []networkIPAMConfig{},
 		Endpoints:  []networkEndpoint{},
 		UsedBy:     []string{},
-		Labels:     map[string]string{"dockerdroid.created": "true"},
-		Options:    map[string]string{},
+		Labels:     labels,
+		Options:    req.Options,
+	}
+	if info.Options == nil {
+		info.Options = map[string]string{}
 	}
 	if req.Subnet != "" {
-		info.IPAM = []networkIPAMConfig{{Subnet: req.Subnet, Gateway: req.Gateway}}
+		info.IPAM = []networkIPAMConfig{{Subnet: req.Subnet, Gateway: req.Gateway, IPRange: req.IPRange}}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"network": info})
 }

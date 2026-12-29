@@ -19,6 +19,7 @@ import (
 )
 
 var composeProjectRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+var composeServiceRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
 const maxComposeFileBytes = 256 * 1024
 
@@ -56,6 +57,7 @@ func (b *bridge) registerComposeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/compose/projects/{name}/pause", b.handleComposePause)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/unpause", b.handleComposeUnpause)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/pull", b.handleComposePull)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/scale", b.handleComposeScale)
 	mux.HandleFunc("GET /v1/compose/projects/{name}/logs", b.handleComposeLogs)
 }
 
@@ -456,7 +458,9 @@ func (b *bridge) handleComposeUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Pull bool `json:"pull"`
+		Pull          bool `json:"pull"`
+		Build         bool `json:"build"`
+		ForceRecreate bool `json:"forceRecreate"`
 	}
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&req)
@@ -487,7 +491,14 @@ func (b *bridge) handleComposeUp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	upOut, err := b.runCompose(ctx, name, file, "up", "--detach", "--remove-orphans")
+	upArgs := []string{"up", "--detach", "--remove-orphans"}
+	if req.Build {
+		upArgs = append(upArgs, "--build")
+	}
+	if req.ForceRecreate {
+		upArgs = append(upArgs, "--force-recreate")
+	}
+	upOut, err := b.runCompose(ctx, name, file, upArgs...)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -777,6 +788,57 @@ func (b *bridge) handleComposePull(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"output": out})
 }
 
+func (b *bridge) handleComposeScale(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	var req struct {
+		Service  string `json:"service"`
+		Replicas *int   `json:"replicas"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	service := strings.TrimSpace(req.Service)
+	if !composeServiceRe.MatchString(service) {
+		writeErr(w, http.StatusBadRequest, "service name is required and must be a valid compose service")
+		return
+	}
+	if req.Replicas == nil {
+		writeErr(w, http.StatusBadRequest, "replicas count is required")
+		return
+	}
+	replicas := *req.Replicas
+	if replicas < 0 || replicas > 64 {
+		writeErr(w, http.StatusBadRequest, "replicas must be between 0 and 64")
+		return
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	if file == "" {
+		writeErr(w, http.StatusBadRequest, "compose file not found for this project")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+	defer cancel()
+	out, err := b.runCompose(ctx, name, file, "scale", fmt.Sprintf("%s=%d", service, replicas))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out, "service": service, "replicas": replicas})
+}
+
 func (b *bridge) handleComposeLogs(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !composeProjectRe.MatchString(name) {
@@ -804,10 +866,15 @@ func (b *bridge) handleComposeLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	timestamps := r.URL.Query().Get("timestamps") == "1" || r.URL.Query().Get("timestamps") == "true"
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 	if file != "" {
-		out, err := b.runCompose(ctx, name, file, "logs", "--no-color", "--tail", strconv.Itoa(tail))
+		args := []string{"logs", "--no-color", "--tail", strconv.Itoa(tail)}
+		if timestamps {
+			args = append(args, "--timestamps")
+		}
+		out, err := b.runCompose(ctx, name, file, args...)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -823,7 +890,7 @@ func (b *bridge) handleComposeLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := make([]string, 0, len(items))
 	for _, c := range items {
-		text, err := b.containerLogsText(ctx, c.ID, strconv.Itoa(tail))
+		text, err := b.containerLogsText(ctx, c.ID, strconv.Itoa(tail), timestamps)
 		if err != nil {
 			continue
 		}

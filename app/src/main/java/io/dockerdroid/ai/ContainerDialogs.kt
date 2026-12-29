@@ -16,10 +16,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -114,14 +118,75 @@ fun ContainerDetailDialog(
     onShell: () -> Unit,
     onFiles: () -> Unit,
     onAssistant: (() -> Unit)? = null,
+    onChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showMonitor by remember(target.id) { mutableStateOf(false) }
     var stats by remember(target.id) { mutableStateOf<ContainerStats?>(null) }
     var processes by remember(target.id) { mutableStateOf<ContainerProcesses?>(null) }
     var monitorError by remember(target.id) { mutableStateOf<String?>(null) }
     var monitorLoading by remember(target.id) { mutableStateOf(false) }
     var refreshTick by remember(target.id) { mutableStateOf(0) }
+    var busyAction by remember(target.id) { mutableStateOf<String?>(null) }
+    var actionError by remember(target.id) { mutableStateOf<String?>(null) }
+    var actionNotice by remember(target.id) { mutableStateOf<String?>(null) }
+    var confirmKill by remember(target.id) { mutableStateOf(false) }
+    var showRename by remember(target.id) { mutableStateOf(false) }
+    var renameValue by remember(target.id) { mutableStateOf(target.name) }
+    var showUpdate by remember(target.id) { mutableStateOf(false) }
+    var updatePolicy by remember(target.id) {
+        mutableStateOf(target.restartPolicy.substringBefore(":").ifBlank { "no" })
+    }
+    var updateRetries by remember(target.id) {
+        mutableStateOf(target.restartPolicy.substringAfter(":", "").takeIf { ":" in target.restartPolicy }.orEmpty())
+    }
+    var updateMemory by remember(target.id) {
+        mutableStateOf(if (target.memoryBytes > 0) (target.memoryBytes / (1024 * 1024)).toString() else "")
+    }
+    var updateCpu by remember(target.id) {
+        mutableStateOf(
+            if (target.nanoCpus > 0) {
+                String.format(Locale.US, "%.2f", target.cpuLimitCores).trimEnd('0').trimEnd('.')
+            } else {
+                ""
+            }
+        )
+    }
+    var showCommit by remember(target.id) { mutableStateOf(false) }
+    var commitRepo by remember(target.id) { mutableStateOf("") }
+    var commitTag by remember(target.id) { mutableStateOf("latest") }
+    var commitMessage by remember(target.id) { mutableStateOf("") }
+    var commitAuthor by remember(target.id) { mutableStateOf("") }
+    var commitPause by remember(target.id) { mutableStateOf(true) }
+
+    fun runAction(
+        key: String,
+        notice: String? = null,
+        block: suspend (EngineApi) -> Unit,
+    ) {
+        if (api == null) {
+            actionError = "Engine is stopped"
+            return
+        }
+        scope.launch {
+            busyAction = key
+            actionError = null
+            try {
+                withContext(Dispatchers.IO) { block(api) }
+                if (notice != null) actionNotice = notice
+                refreshTick++
+                onChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                actionError = e.message ?: e.toString()
+            } finally {
+                busyAction = null
+            }
+        }
+    }
+
     LaunchedEffect(showMonitor, refreshTick, target.id) {
         if (!showMonitor || !target.isRunning || api == null) return@LaunchedEffect
         monitorLoading = true
@@ -179,6 +244,16 @@ fun ContainerDetailDialog(
                         text = target.state + if (target.state == "exited") " ${target.exitCode}" else "",
                         color = color,
                     )
+                    if (target.health.isNotBlank()) {
+                        SmallTag(
+                            text = target.health,
+                            color = when (target.health.lowercase()) {
+                                "healthy" -> OkGreen
+                                "unhealthy" -> ErrRed
+                                else -> WarnAmber
+                            },
+                        )
+                    }
                     Text(
                         text = target.status,
                         fontSize = 12.sp,
@@ -187,6 +262,11 @@ fun ContainerDetailDialog(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (busyAction != null) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                actionNotice?.let { NoticeBanner(it, OkGreen) }
+                actionError?.let { NoticeBanner(it, ErrRed) }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -222,6 +302,105 @@ fun ContainerDetailDialog(
                         }
                     }
                 }
+                if (api != null) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (!target.isRunning && !target.isPaused) {
+                            CompactAction(
+                                text = "Start",
+                                color = OkGreen,
+                                enabled = busyAction == null,
+                                onClick = {
+                                    runAction("start", "Started ${target.name}") { engine ->
+                                        engine.startContainer(target.id)
+                                    }
+                                },
+                            )
+                        }
+                        if (target.isRunning) {
+                            CompactAction(
+                                text = "Stop",
+                                color = WarnAmber,
+                                enabled = busyAction == null,
+                                onClick = {
+                                    runAction("stop", "Stopped ${target.name}") { engine ->
+                                        engine.stopContainer(target.id, 8)
+                                    }
+                                },
+                            )
+                            CompactAction(
+                                text = "Pause",
+                                color = WarnAmber,
+                                enabled = busyAction == null,
+                                onClick = {
+                                    runAction("pause", "Paused ${target.name}") { engine ->
+                                        engine.pauseContainer(target.id)
+                                    }
+                                },
+                            )
+                        }
+                        if (target.isPaused) {
+                            CompactAction(
+                                text = "Unpause",
+                                color = OkGreen,
+                                enabled = busyAction == null,
+                                onClick = {
+                                    runAction("unpause", "Unpaused ${target.name}") { engine ->
+                                        engine.unpauseContainer(target.id)
+                                    }
+                                },
+                            )
+                        }
+                        if (!target.isPaused) {
+                            CompactAction(
+                                text = "Restart",
+                                enabled = busyAction == null,
+                                onClick = {
+                                    runAction("restart", "Restarted ${target.name}") { engine ->
+                                        engine.restartContainer(target.id, 8)
+                                    }
+                                },
+                            )
+                        }
+                        if (target.isRunning || target.isPaused) {
+                            CompactAction(
+                                text = "Kill",
+                                color = ErrRed,
+                                enabled = busyAction == null,
+                                onClick = { confirmKill = true },
+                            )
+                        }
+                        CompactAction(
+                            text = "Rename",
+                            enabled = busyAction == null,
+                            onClick = {
+                                renameValue = target.name
+                                actionError = null
+                                showRename = true
+                            },
+                        )
+                        CompactAction(
+                            text = "Update",
+                            enabled = busyAction == null,
+                            onClick = {
+                                actionError = null
+                                showUpdate = true
+                            },
+                        )
+                        CompactAction(
+                            text = "Commit",
+                            color = AccentBlue,
+                            enabled = busyAction == null,
+                            onClick = {
+                                actionError = null
+                                showCommit = true
+                            },
+                        )
+                    }
+                }
                 DetailLine("ID", target.id, mono = true)
                 DetailLine("Image", target.image)
                 if (target.command.isNotBlank()) {
@@ -234,6 +413,9 @@ fun ContainerDetailDialog(
                             if (target.composeService.isNotBlank()) " / ${target.composeService}" else "",
                     )
                 }
+                if (target.hostname.isNotBlank()) DetailLine("Hostname", target.hostname)
+                if (target.user.isNotBlank()) DetailLine("User", target.user)
+                if (target.workingDir.isNotBlank()) DetailLine("Working dir", target.workingDir, mono = true)
                 if (target.createdAt.isNotBlank()) {
                     DetailLine("Created", formatTimestamp(target.createdAt))
                 }
@@ -249,6 +431,29 @@ fun ContainerDetailDialog(
                 if (target.restartPolicy.isNotBlank()) {
                     DetailLine("Restart policy", target.restartPolicy)
                 }
+                if (target.memoryBytes > 0) {
+                    DetailLine("Memory limit", formatBytes(target.memoryBytes))
+                }
+                if (target.nanoCpus > 0) {
+                    DetailLine("CPU limit", String.format(Locale.US, "%.2f cores", target.cpuLimitCores))
+                }
+                val flags = buildList {
+                    if (target.readOnlyRootfs) add("read-only rootfs")
+                    if (target.autoRemove) add("auto-remove")
+                    if (target.privileged) add("privileged")
+                    if (target.init) add("docker-init")
+                }
+                if (flags.isNotEmpty()) DetailLine("Runtime flags", flags.joinToString(", "))
+                if (target.capAdd.isNotEmpty()) DetailLine("Cap add", target.capAdd.joinToString(", "), mono = true)
+                if (target.capDrop.isNotEmpty()) DetailLine("Cap drop", target.capDrop.joinToString(", "), mono = true)
+                if (target.networkMode.isNotBlank()) DetailLine("Network mode", target.networkMode, mono = true)
+                if (target.networks.isNotEmpty()) {
+                    DetailLine(
+                        "Networks",
+                        target.networks.toSortedMap().entries.joinToString("\n") { "${it.key} · ${it.value}" },
+                        mono = true,
+                    )
+                }
                 if (target.ports.isNotEmpty()) {
                     DetailLine("Ports", target.ports.joinToString("\n"), mono = true)
                 }
@@ -256,6 +461,16 @@ fun ContainerDetailDialog(
                     DetailLine(
                         "Mounts",
                         target.mounts.joinToString("\n") { it.summary },
+                        mono = true,
+                    )
+                }
+                if (target.env.isNotEmpty()) {
+                    DetailLine("Environment", target.env.joinToString("\n"), mono = true)
+                }
+                if (target.labels.isNotEmpty()) {
+                    DetailLine(
+                        "Labels",
+                        target.labels.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
                         mono = true,
                     )
                 }
@@ -309,6 +524,227 @@ fun ContainerDetailDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         },
     )
+
+    if (confirmKill) {
+        ConfirmActionDialog(
+            title = "Kill container?",
+            message = "Sends SIGKILL to '${target.name}'. Unsaved data may be lost.",
+            confirmLabel = "Kill",
+            onDismiss = { confirmKill = false },
+            onConfirm = {
+                confirmKill = false
+                runAction("kill", "Killed ${target.name}") { engine ->
+                    engine.killContainer(target.id, "KILL")
+                }
+            },
+        )
+    }
+
+    if (showRename) {
+        CompactDialog(
+            onDismissRequest = { if (busyAction == null) showRename = false },
+            title = { Text("Rename container", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = renameValue,
+                        onValueChange = { renameValue = it },
+                        label = { Text("New name") },
+                        singleLine = true,
+                        enabled = busyAction == null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    actionError?.let { NoticeBanner(it, ErrRed) }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = busyAction == null && renameValue.isNotBlank(),
+                    onClick = {
+                        val newName = renameValue.trim()
+                        showRename = false
+                        runAction("rename", "Renamed to $newName") { engine ->
+                            engine.renameContainer(target.id, newName)
+                        }
+                    },
+                ) { Text("Rename") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRename = false }, enabled = busyAction == null) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showUpdate) {
+        val parsedMemory = updateMemory.trim().toLongOrNull()
+        val parsedCpu = updateCpu.trim().toDoubleOrNull()
+        val memoryValid = updateMemory.isBlank() || (parsedMemory != null && parsedMemory >= 0)
+        val cpuValid = updateCpu.isBlank() || (parsedCpu != null && parsedCpu >= 0.0)
+        CompactDialog(
+            onDismissRequest = { if (busyAction == null) showUpdate = false },
+            title = { Text("Update container limits", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Applies to the running container. Leave limits blank to remove them.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        listOf("no", "on-failure", "always", "unless-stopped").forEach { item ->
+                            FilterChip(
+                                selected = updatePolicy == item,
+                                onClick = { updatePolicy = item },
+                                label = { Text(item, fontSize = 11.sp) },
+                            )
+                        }
+                    }
+                    if (updatePolicy == "on-failure") {
+                        OutlinedTextField(
+                            value = updateRetries,
+                            onValueChange = { updateRetries = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Max retries (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = updateMemory,
+                            onValueChange = { updateMemory = it.filter(Char::isDigit).take(7) },
+                            label = { Text("Memory MB") },
+                            singleLine = true,
+                            isError = !memoryValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = updateCpu,
+                            onValueChange = { value ->
+                                updateCpu = value.filter { it.isDigit() || it == '.' }.take(5)
+                            },
+                            label = { Text("CPUs") },
+                            singleLine = true,
+                            isError = !cpuValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = busyAction == null && memoryValid && cpuValid,
+                    onClick = {
+                        val policy = if (updatePolicy == "on-failure" && updateRetries.isNotBlank()) {
+                            "on-failure:${updateRetries.trim()}"
+                        } else {
+                            updatePolicy
+                        }
+                        val memoryBytes = (parsedMemory ?: 0L) * 1024 * 1024
+                        val nanoCpus = ((parsedCpu ?: 0.0) * 1_000_000_000.0).toLong()
+                        showUpdate = false
+                        runAction("update", "Updated ${target.name}") { engine ->
+                            engine.updateContainer(
+                                target.id,
+                                restartPolicy = policy,
+                                memoryBytes = memoryBytes,
+                                nanoCpus = nanoCpus,
+                            )
+                        }
+                    },
+                ) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUpdate = false }, enabled = busyAction == null) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showCommit) {
+        CompactDialog(
+            onDismissRequest = { if (busyAction == null) showCommit = false },
+            title = { Text("Commit container to image", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedTextField(
+                        value = commitRepo,
+                        onValueChange = { commitRepo = it },
+                        label = { Text("Repository") },
+                        placeholder = { Text("myapp/snapshot") },
+                        singleLine = true,
+                        enabled = busyAction == null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = commitTag,
+                        onValueChange = { commitTag = it },
+                        label = { Text("Tag") },
+                        placeholder = { Text("latest") },
+                        singleLine = true,
+                        enabled = busyAction == null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = commitMessage,
+                        onValueChange = { commitMessage = it },
+                        label = { Text("Commit message (optional)") },
+                        enabled = busyAction == null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = commitAuthor,
+                        onValueChange = { commitAuthor = it },
+                        label = { Text("Author (optional)") },
+                        enabled = busyAction == null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = commitPause,
+                            onCheckedChange = { commitPause = it },
+                            enabled = busyAction == null,
+                        )
+                        Text("Pause container while committing", fontSize = 12.sp)
+                    }
+                    actionError?.let { NoticeBanner(it, ErrRed) }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = busyAction == null && commitRepo.isNotBlank(),
+                    onClick = {
+                        val repo = commitRepo.trim()
+                        val tag = commitTag.trim().ifBlank { "latest" }
+                        showCommit = false
+                        runAction("commit", "Committed ${target.name} as $repo:$tag") { engine ->
+                            engine.commitContainer(
+                                target.id,
+                                repo = repo,
+                                tag = tag,
+                                message = commitMessage.trim(),
+                                author = commitAuthor.trim(),
+                                pause = commitPause,
+                            )
+                        }
+                    },
+                ) { Text("Commit") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCommit = false }, enabled = busyAction == null) { Text("Cancel") }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -321,6 +757,7 @@ fun ComposeProjectDetailDialog(
     onChanged: () -> Unit,
     onOpenShell: (ContainerInfo) -> Unit,
     onOpenLogs: (ContainerInfo) -> Unit,
+    onOpenProjectLogs: () -> Unit = {},
     onOpenContainerDetail: (ContainerInfo) -> Unit,
     onOpenEditor: (String) -> Unit,
     onOutput: (String, String) -> Unit,
@@ -335,11 +772,14 @@ fun ComposeProjectDetailDialog(
     var loadingContent by remember(project.name) { mutableStateOf(true) }
     var showConfig by remember(project.name) { mutableStateOf(false) }
     var confirmDown by remember(project.name) { mutableStateOf(false) }
-    var showLogs by remember(project.name) { mutableStateOf(false) }
-    var logsText by remember(project.name) { mutableStateOf("") }
-    var logsError by remember(project.name) { mutableStateOf<String?>(null) }
-    var logsLoading by remember(project.name) { mutableStateOf(false) }
-    var logsRefresh by remember(project.name) { mutableStateOf(0) }
+    var downRemoveVolumes by remember(project.name) { mutableStateOf(false) }
+    var showUpOptions by remember(project.name) { mutableStateOf(false) }
+    var upPull by remember(project.name) { mutableStateOf(false) }
+    var upBuild by remember(project.name) { mutableStateOf(false) }
+    var upForceRecreate by remember(project.name) { mutableStateOf(false) }
+    var showScale by remember(project.name) { mutableStateOf(false) }
+    var scaleService by remember(project.name) { mutableStateOf("") }
+    var scaleReplicas by remember(project.name) { mutableStateOf("1") }
 
     LaunchedEffect(project.name) {
         try {
@@ -352,21 +792,6 @@ fun ComposeProjectDetailDialog(
             error = e.message ?: e.toString()
         } finally {
             loadingContent = false
-        }
-    }
-
-    LaunchedEffect(showLogs, logsRefresh, project.name) {
-        if (!showLogs) return@LaunchedEffect
-        logsLoading = true
-        logsError = null
-        try {
-            logsText = withContext(Dispatchers.IO) { api.composeLogs(project.name, 300) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logsError = e.message ?: e.toString()
-        } finally {
-            logsLoading = false
         }
     }
 
@@ -541,11 +966,29 @@ fun ComposeProjectDetailDialog(
                                 }
                             },
                         )
+                        CompactAction(
+                            text = "Up options",
+                            color = AccentBlue,
+                            enabled = busy == null,
+                            onClick = { showUpOptions = true },
+                        )
+                        CompactAction(
+                            text = "Scale",
+                            color = AccentBlue,
+                            enabled = busy == null,
+                            onClick = {
+                                scaleService = sortedContainers.firstOrNull { it.composeService.isNotBlank() }
+                                    ?.composeService
+                                    ?: project.services.firstOrNull().orEmpty()
+                                scaleReplicas = "1"
+                                showScale = true
+                            },
+                        )
                     }
                     CompactAction(
                         text = "Logs",
                         enabled = busy == null && project.hasContainers,
-                        onClick = { showLogs = true },
+                        onClick = onOpenProjectLogs,
                     )
                     if (project.hasContainers) {
                         CompactAction(
@@ -817,70 +1260,156 @@ fun ComposeProjectDetailDialog(
     )
 
     if (confirmDown) {
-        ConfirmActionDialog(
-            title = "Take project down?",
-            message = "Stops and removes containers and networks for '${project.name}'. Named volumes are kept.",
-            confirmLabel = "Down",
-            onDismiss = { confirmDown = false },
-            onConfirm = {
-                confirmDown = false
-                runProjectAction("down", "Project ${project.name} stopped.") {
-                    api.composeDown(project.name, removeVolumes = false)
-                }
-            },
-        )
-    }
-
-    if (showLogs) {
         CompactDialog(
-            onDismissRequest = { showLogs = false },
-            title = { Text("Logs · ${project.name}", style = MaterialTheme.typography.titleMedium) },
+            onDismissRequest = { confirmDown = false },
+            title = { Text("Take project down?", style = MaterialTheme.typography.titleMedium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        CompactAction(
-                            text = "Copy",
-                            enabled = logsText.isNotBlank(),
-                            onClick = { copyTextToClipboard(context, "Compose logs", logsText) },
+                    Text(
+                        "Stops and removes containers and networks for '${project.name}'.",
+                        fontSize = 12.sp,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = downRemoveVolumes,
+                            onCheckedChange = { downRemoveVolumes = it },
                         )
-                        CompactAction(
-                            text = "Share",
-                            enabled = logsText.isNotBlank(),
-                            onClick = { shareText(context, "Logs · ${project.name}", logsText) },
-                        )
-                        CompactAction(
-                            text = "Refresh",
-                            enabled = !logsLoading,
-                            onClick = { logsRefresh++ },
-                        )
-                    }
-                    if (logsLoading) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    logsError?.let { NoticeBanner(it, ErrRed) }
-                    SelectionContainer {
-                        Column(
-                            modifier = Modifier
-                                .heightIn(max = 320.dp)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            Text(
-                                text = logsText.ifBlank { if (logsLoading) "Loading…" else "(no logs yet)" },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                            )
-                        }
+                        Text("Also remove named volumes (deletes data)", fontSize = 12.sp, color = ErrRed)
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showLogs = false }) { Text("Close") }
+                TextButton(
+                    onClick = {
+                        confirmDown = false
+                        val removeVolumes = downRemoveVolumes
+                        downRemoveVolumes = false
+                        runProjectAction("down", "Project ${project.name} stopped.") {
+                            api.composeDown(project.name, removeVolumes = removeVolumes)
+                        }
+                    },
+                ) { Text("Down", color = ErrRed, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDown = false; downRemoveVolumes = false }) { Text("Cancel") }
             },
         )
     }
+
+    if (showUpOptions) {
+        CompactDialog(
+            onDismissRequest = { showUpOptions = false },
+            title = { Text("Compose up options", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = upPull, onCheckedChange = { upPull = it })
+                        Text("Pull newer images before starting", fontSize = 12.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = upBuild, onCheckedChange = { upBuild = it })
+                        Text("Build images", fontSize = 12.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = upForceRecreate, onCheckedChange = { upForceRecreate = it })
+                        Text("Force recreate containers", fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showUpOptions = false
+                    val pull = upPull
+                    val build = upBuild
+                    val recreate = upForceRecreate
+                    val label = buildList {
+                        if (pull) add("pull")
+                        if (build) add("build")
+                        if (recreate) add("recreate")
+                    }.joinToString("+").ifBlank { "started" }
+                    runProjectAction("up", "Project ${project.name} $label.") {
+                        api.composeUp(
+                            project.name,
+                            pull = pull,
+                            build = build,
+                            forceRecreate = recreate,
+                        )
+                    }
+                }) { Text("Up") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUpOptions = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showScale) {
+        val services = (project.services + sortedContainers.map { it.composeService })
+            .filter { it.isNotBlank() }
+            .distinct()
+        val parsedReplicas = scaleReplicas.trim().toIntOrNull()
+        CompactDialog(
+            onDismissRequest = { showScale = false },
+            title = { Text("Scale service", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (services.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                        ) {
+                            services.forEach { service ->
+                                FilterChip(
+                                    selected = scaleService == service,
+                                    onClick = { scaleService = service },
+                                    label = { Text(service, fontSize = 11.sp) },
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = scaleService,
+                        onValueChange = { scaleService = it },
+                        label = { Text("Service") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = scaleReplicas,
+                        onValueChange = {
+                            scaleReplicas = it.filter(Char::isDigit).take(2)
+                        },
+                        label = { Text("Replicas (0–64)") },
+                        singleLine = true,
+                        isError = parsedReplicas == null || parsedReplicas !in 0..64,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Uses docker compose scale; other services are left untouched.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = busy == null && scaleService.isNotBlank() &&
+                        parsedReplicas != null && parsedReplicas in 0..64,
+                    onClick = {
+                        val service = scaleService.trim()
+                        val replicas = parsedReplicas ?: return@Button
+                        showScale = false
+                        runProjectAction("scale", "Scaled ${project.name}/$service to $replicas.") {
+                            api.composeScale(project.name, service, replicas)
+                        }
+                    },
+                ) { Text("Scale") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showScale = false }) { Text("Cancel") }
+            },
+        )
+    }
+
 }

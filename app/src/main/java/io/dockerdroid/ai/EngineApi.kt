@@ -6,6 +6,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+// Container control extensions
 
 class EngineApiException(message: String, val statusCode: Int = 0) : IOException(message)
 
@@ -91,16 +92,53 @@ data class ContainerInfo(
     val finishedAt: String = "",
     val restartCount: Int = 0,
     val restartPolicy: String = "",
+    val env: List<String> = emptyList(),
+    val labels: Map<String, String> = emptyMap(),
+    val health: String = "",
+    val networks: Map<String, String> = emptyMap(),
+    val user: String = "",
+    val workingDir: String = "",
+    val hostname: String = "",
+    val memoryBytes: Long = 0,
+    val nanoCpus: Long = 0,
+    val readOnlyRootfs: Boolean = false,
+    val autoRemove: Boolean = false,
+    val privileged: Boolean = false,
+    val init: Boolean = false,
+    val networkMode: String = "",
+    val capAdd: List<String> = emptyList(),
+    val capDrop: List<String> = emptyList(),
 ) {
     val shortId: String get() = id.take(12)
     val isRunning: Boolean get() = state == "running"
     val isPaused: Boolean get() = state == "paused"
+    val cpuLimitCores: Double get() = nanoCpus / 1_000_000_000.0
 }
 
 data class ImagePruneResult(
     val deleted: List<String>,
     val reclaimedBytes: Long,
     val danglingOnly: Boolean,
+)
+
+data class SystemUsage(
+    val layersSize: Long,
+    val images: Int,
+    val imageBytes: Long,
+    val containers: Int,
+    val containerBytes: Long,
+    val volumes: Int,
+    val volumeBytes: Long,
+    val buildCache: Int,
+    val buildCacheBytes: Long,
+) {
+    val totalBytes: Long get() = imageBytes + containerBytes + volumeBytes + buildCacheBytes
+}
+
+data class BuildPruneResult(
+    val deleted: List<String>,
+    val reclaimedBytes: Long,
+    val all: Boolean,
 )
 
 data class ContainerStats(
@@ -182,6 +220,9 @@ data class VolumeInfo(
     val project: String,
     val inUse: Boolean,
     val usedBy: List<String> = emptyList(),
+    val options: Map<String, String> = emptyMap(),
+    val labels: Map<String, String> = emptyMap(),
+    val scope: String = "",
 )
 
 data class VolumePruneResult(
@@ -199,6 +240,7 @@ data class NetworkEndpoint(
 data class NetworkIpamConfig(
     val subnet: String,
     val gateway: String,
+    val ipRange: String = "",
 )
 
 data class NetworkInfo(
@@ -386,6 +428,22 @@ private fun parseContainer(o: JSONObject): ContainerInfo {
         finishedAt = o.str("finishedAt"),
         restartCount = o.optInt("restartCount", 0),
         restartPolicy = o.str("restartPolicy"),
+        env = o.arrayVal("env").strings(),
+        labels = parseStringMap(o.optJSONObject("labels")),
+        health = o.str("health"),
+        networks = parseStringMap(o.optJSONObject("networks")),
+        user = o.str("user"),
+        workingDir = o.str("workingDir"),
+        hostname = o.str("hostname"),
+        memoryBytes = o.longVal("memoryBytes"),
+        nanoCpus = o.longVal("nanoCpus"),
+        readOnlyRootfs = o.boolVal("readOnlyRootfs"),
+        autoRemove = o.boolVal("autoRemove"),
+        privileged = o.boolVal("privileged"),
+        init = o.boolVal("init"),
+        networkMode = o.str("networkMode"),
+        capAdd = o.arrayVal("capAdd").strings(),
+        capDrop = o.arrayVal("capDrop").strings(),
     )
 }
 
@@ -472,6 +530,9 @@ private fun parseVolume(o: JSONObject): VolumeInfo = VolumeInfo(
     project = o.str("project"),
     inUse = o.boolVal("inUse"),
     usedBy = o.arrayVal("usedBy").strings(),
+    options = parseStringMap(o.optJSONObject("options")),
+    labels = parseStringMap(o.optJSONObject("labels")),
+    scope = o.str("scope"),
 )
 
 private fun parseNetwork(o: JSONObject): NetworkInfo {
@@ -479,7 +540,13 @@ private fun parseNetwork(o: JSONObject): NetworkInfo {
     val ipamArray = o.arrayVal("ipam")
     for (i in 0 until ipamArray.length()) {
         val item = ipamArray.optJSONObject(i) ?: continue
-        ipam.add(NetworkIpamConfig(subnet = item.str("subnet"), gateway = item.str("gateway")))
+        ipam.add(
+            NetworkIpamConfig(
+                subnet = item.str("subnet"),
+                gateway = item.str("gateway"),
+                ipRange = item.str("ipRange"),
+            )
+        )
     }
     val endpoints = ArrayList<NetworkEndpoint>()
     val endpointArray = o.arrayVal("endpoints")
@@ -628,6 +695,33 @@ class EngineApi(val handshake: Handshake) {
 
     fun info(): EngineInfo = parseInfo(JSONObject(request("GET", "/v1/info")))
 
+    fun systemDf(): SystemUsage {
+        val o = JSONObject(request("GET", "/v1/system/df", timeoutMs = 60_000))
+        val usage = o.getJSONObject("usage")
+        return SystemUsage(
+            layersSize = usage.longVal("layersSize"),
+            images = usage.optInt("images"),
+            imageBytes = usage.longVal("imageBytes"),
+            containers = usage.optInt("containers"),
+            containerBytes = usage.longVal("containerBytes"),
+            volumes = usage.optInt("volumes"),
+            volumeBytes = usage.longVal("volumeBytes"),
+            buildCache = usage.optInt("buildCache"),
+            buildCacheBytes = usage.longVal("buildCacheBytes"),
+        )
+    }
+
+    fun pruneBuildCache(all: Boolean = false, keepStorageBytes: Long = 0L): BuildPruneResult {
+        val body = JSONObject().put("all", all)
+        if (keepStorageBytes > 0) body.put("keepStorageBytes", keepStorageBytes)
+        val o = JSONObject(request("POST", "/v1/build/prune", body, timeoutMs = 360_000))
+        return BuildPruneResult(
+            deleted = o.arrayVal("deleted").strings(),
+            reclaimedBytes = o.longVal("reclaimedBytes"),
+            all = o.boolVal("all"),
+        )
+    }
+
     fun pullImage(ref: String, platform: String = ""): ImageInfo {
         val body = JSONObject().put("ref", ref)
         if (platform.isNotBlank()) body.put("platform", platform)
@@ -761,6 +855,43 @@ class EngineApi(val handshake: Handshake) {
         request("DELETE", "/v1/containers/${seg(ref)}$q")
     }
 
+    fun renameContainer(ref: String, name: String): ContainerInfo {
+        val resp = JSONObject(request("POST", "/v1/containers/${seg(ref)}/rename", JSONObject().put("name", name)))
+        return parseContainer(resp.getJSONObject("container"))
+    }
+
+    fun updateContainer(
+        ref: String,
+        restartPolicy: String? = null,
+        memoryBytes: Long? = null,
+        nanoCpus: Long? = null,
+    ): ContainerInfo {
+        val body = JSONObject()
+        if (restartPolicy != null) body.put("restartPolicy", restartPolicy)
+        if (memoryBytes != null) body.put("memoryBytes", memoryBytes)
+        if (nanoCpus != null) body.put("nanoCpus", nanoCpus)
+        val resp = JSONObject(request("POST", "/v1/containers/${seg(ref)}/update", body, timeoutMs = 60_000))
+        return parseContainer(resp.getJSONObject("container"))
+    }
+
+    fun commitContainer(
+        ref: String,
+        repo: String,
+        tag: String,
+        message: String = "",
+        author: String = "",
+        pause: Boolean = true,
+    ): ImageInfo {
+        val body = JSONObject()
+            .put("repo", repo)
+            .put("tag", tag)
+            .put("pause", pause)
+        if (message.isNotBlank()) body.put("message", message)
+        if (author.isNotBlank()) body.put("author", author)
+        val resp = JSONObject(request("POST", "/v1/containers/${seg(ref)}/commit", body, timeoutMs = 120_000))
+        return parseImage(resp.getJSONObject("image"))
+    }
+
     fun listComposeProjects(): List<ComposeProject> {
         val arr = JSONObject(request("GET", "/v1/compose/projects")).arrayVal("projects")
         val out = ArrayList<ComposeProject>(arr.length())
@@ -786,8 +917,16 @@ class EngineApi(val handshake: Handshake) {
         request("DELETE", "/v1/compose/projects/${seg(name)}")
     }
 
-    fun composeUp(name: String, pull: Boolean = false): String {
-        val body = if (pull) JSONObject().put("pull", true) else JSONObject()
+    fun composeUp(
+        name: String,
+        pull: Boolean = false,
+        build: Boolean = false,
+        forceRecreate: Boolean = false,
+    ): String {
+        val body = JSONObject()
+        if (pull) body.put("pull", true)
+        if (build) body.put("build", true)
+        if (forceRecreate) body.put("forceRecreate", true)
         return JSONObject(
             request("POST", "/v1/compose/projects/${seg(name)}/up", body, timeoutMs = 600_000)
         ).str("output")
@@ -825,12 +964,22 @@ class EngineApi(val handshake: Handshake) {
             request("POST", "/v1/compose/projects/${seg(name)}/pull", JSONObject(), timeoutMs = 600_000)
         ).str("output")
 
-    fun composeLogs(name: String, tail: Int = 200): String =
+    fun composeLogs(name: String, tail: Int = 200, timestamps: Boolean = false): String =
         request(
             "GET",
-            "/v1/compose/projects/${seg(name)}/logs?tail=$tail",
+            "/v1/compose/projects/${seg(name)}/logs?tail=$tail&timestamps=${if (timestamps) 1 else 0}",
             timeoutMs = 60_000,
         )
+
+    fun composeScale(name: String, service: String, replicas: Int): String =
+        JSONObject(
+            request(
+                "POST",
+                "/v1/compose/projects/${seg(name)}/scale",
+                JSONObject().put("service", service).put("replicas", replicas),
+                timeoutMs = 600_000,
+            )
+        ).str("output")
 
     fun listVolumes(): List<VolumeInfo> {
         val arr = JSONObject(request("GET", "/v1/volumes")).arrayVal("volumes")
@@ -839,9 +988,16 @@ class EngineApi(val handshake: Handshake) {
         return out
     }
 
-    fun createVolume(name: String, driver: String = "local"): VolumeInfo {
+    fun createVolume(
+        name: String,
+        driver: String = "local",
+        options: Map<String, String> = emptyMap(),
+        labels: Map<String, String> = emptyMap(),
+    ): VolumeInfo {
         val body = JSONObject().put("name", name)
         if (driver.isNotBlank()) body.put("driver", driver)
+        if (options.isNotEmpty()) body.put("options", JSONObject(options))
+        if (labels.isNotEmpty()) body.put("labels", JSONObject(labels))
         val o = JSONObject(request("POST", "/v1/volumes", body, timeoutMs = 60_000))
         return parseVolume(o.getJSONObject("volume"))
     }
@@ -873,6 +1029,9 @@ class EngineApi(val handshake: Handshake) {
         attachable: Boolean = true,
         subnet: String = "",
         gateway: String = "",
+        ipRange: String = "",
+        options: Map<String, String> = emptyMap(),
+        labels: Map<String, String> = emptyMap(),
     ): NetworkInfo {
         val body = JSONObject()
             .put("name", name)
@@ -881,6 +1040,9 @@ class EngineApi(val handshake: Handshake) {
             .put("attachable", attachable)
         if (subnet.isNotBlank()) body.put("subnet", subnet)
         if (gateway.isNotBlank()) body.put("gateway", gateway)
+        if (ipRange.isNotBlank()) body.put("ipRange", ipRange)
+        if (options.isNotEmpty()) body.put("options", JSONObject(options))
+        if (labels.isNotEmpty()) body.put("labels", JSONObject(labels))
         val o = JSONObject(request("POST", "/v1/networks", body, timeoutMs = 60_000))
         return parseNetwork(o.getJSONObject("network"))
     }
@@ -905,8 +1067,12 @@ class EngineApi(val handshake: Handshake) {
         return NetworkPruneResult(deleted = o.arrayVal("deleted").strings())
     }
 
-    fun logs(ref: String, tail: Int = 200): String =
-        request("GET", "/v1/containers/${seg(ref)}/logs?tail=$tail", timeoutMs = 30_000)
+    fun logs(ref: String, tail: Int = 200, timestamps: Boolean = false): String =
+        request(
+            "GET",
+            "/v1/containers/${seg(ref)}/logs?tail=$tail&timestamps=${if (timestamps) 1 else 0}",
+            timeoutMs = 30_000,
+        )
 
     fun exec(
         containerId: String,

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -17,16 +18,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +48,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private fun diagnosticsReport(info: EngineInfo): String = buildString {
@@ -207,8 +214,39 @@ fun DashboardScreen(
     onOpenContainers: (ResourceSection) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var info by remember { mutableStateOf<EngineInfo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var usage by remember { mutableStateOf<SystemUsage?>(null) }
+    var usageError by remember { mutableStateOf<String?>(null) }
+    var usageRefresh by remember { mutableStateOf(0) }
+    var showPruneBuild by remember { mutableStateOf(false) }
+    var pruneBuildAll by remember { mutableStateOf(false) }
+    var pruneKeepMb by remember { mutableStateOf("") }
+    var pruneBusy by remember { mutableStateOf(false) }
+    var pruneError by remember { mutableStateOf<String?>(null) }
+    var pruneNotice by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(status, usageRefresh) {
+        val running = status as? EngineStatus.Running
+        if (running == null) {
+            usage = null
+            usageError = null
+            return@LaunchedEffect
+        }
+        val api = EngineApi(running.handshake)
+        while (isActive) {
+            try {
+                usage = withContext(Dispatchers.IO) { api.systemDf() }
+                usageError = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                usageError = e.message ?: e.toString()
+            }
+            delay(15000)
+        }
+    }
 
     LaunchedEffect(status) {
         val running = status as? EngineStatus.Running
@@ -254,7 +292,88 @@ fun DashboardScreen(
             NoticeBanner("Refresh error: $it", ErrRed)
         }
 
+        pruneNotice?.let { NoticeBanner(it, OkGreen) }
+        usageError?.let { NoticeBanner("Disk usage unavailable: $it", ErrRed) }
+
         if (status is EngineStatus.Running) {
+            usage?.let { u ->
+                SectionCard(
+                    title = "Disk usage",
+                    trailing = {
+                        SmallTag("${formatBytes(u.totalBytes)} used", AccentBlue)
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        StatTile(
+                            label = "Images (${u.images})",
+                            value = formatBytes(u.imageBytes),
+                            modifier = Modifier.weight(1f),
+                        )
+                        StatTile(
+                            label = "Containers (${u.containers})",
+                            value = formatBytes(u.containerBytes),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        StatTile(
+                            label = "Volumes (${u.volumes})",
+                            value = formatBytes(u.volumeBytes),
+                            modifier = Modifier.weight(1f),
+                        )
+                        StatTile(
+                            label = "Build cache (${u.buildCache})",
+                            value = formatBytes(u.buildCacheBytes),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (u.layersSize > 0) {
+                        KV("Image layers", formatBytes(u.layersSize))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CompactAction(
+                            text = "Refresh",
+                            onClick = { usageRefresh++ },
+                        )
+                        CompactAction(
+                            text = "Prune build cache",
+                            color = WarnAmber,
+                            onClick = {
+                                pruneError = null
+                                pruneKeepMb = ""
+                                showPruneBuild = true
+                            },
+                        )
+                        CompactAction(
+                            text = "Share usage",
+                            onClick = {
+                                shareText(
+                                    context,
+                                    "Docker disk usage",
+                                    buildString {
+                                        appendLine("Images: ${u.images} · ${formatBytes(u.imageBytes)}")
+                                        appendLine("Containers: ${u.containers} · ${formatBytes(u.containerBytes)}")
+                                        appendLine("Volumes: ${u.volumes} · ${formatBytes(u.volumeBytes)}")
+                                        appendLine("Build cache: ${u.buildCache} · ${formatBytes(u.buildCacheBytes)}")
+                                        appendLine("Image layers: ${formatBytes(u.layersSize)}")
+                                    },
+                                )
+                            },
+                        )
+                    }
+                }
+            }
             info?.let { i ->
                 SectionCard("Overview") {
                     Row(
@@ -385,6 +504,88 @@ fun DashboardScreen(
                     )
                 }
             }
+        }
+
+        if (showPruneBuild) {
+            val keepMb = pruneKeepMb.trim().toLongOrNull()
+            val keepValid = pruneKeepMb.isBlank() || (keepMb != null && keepMb >= 0)
+            CompactDialog(
+                onDismissRequest = { if (!pruneBusy) showPruneBuild = false },
+                title = { Text("Prune build cache", style = MaterialTheme.typography.titleMedium) },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "Removes unused build cache entries. Images, containers and volumes are kept.",
+                            fontSize = 12.sp,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = pruneBuildAll,
+                                onCheckedChange = { pruneBuildAll = it },
+                                enabled = !pruneBusy,
+                            )
+                            Text("Remove all build cache (not just dangling)", fontSize = 12.sp)
+                        }
+                        OutlinedTextField(
+                            value = pruneKeepMb,
+                            onValueChange = { pruneKeepMb = it.filter(Char::isDigit).take(8) },
+                            label = { Text("Keep storage MB (optional)") },
+                            placeholder = { Text("0 = keep none") },
+                            singleLine = true,
+                            isError = !keepValid,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (pruneBusy) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        pruneError?.let { NoticeBanner(it, ErrRed) }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !pruneBusy && keepValid,
+                        onClick = {
+                            val running = status as? EngineStatus.Running
+                            if (running == null) {
+                                pruneError = "Engine is stopped"
+                            } else {
+                                pruneBusy = true
+                                pruneError = null
+                                scope.launch {
+                                    try {
+                                        val all = pruneBuildAll
+                                        val keepBytes = (keepMb ?: 0L) * 1024 * 1024
+                                        val result = withContext(Dispatchers.IO) {
+                                            EngineApi(running.handshake).pruneBuildCache(all, keepBytes)
+                                        }
+                                        showPruneBuild = false
+                                        pruneNotice = "Reclaimed ${formatBytes(result.reclaimedBytes)} " +
+                                            "(${result.deleted.size} entries)"
+                                        usageRefresh++
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        pruneError = e.message ?: e.toString()
+                                    } finally {
+                                        pruneBusy = false
+                                    }
+                                }
+                            }
+                        },
+                    ) { Text(if (pruneBusy) "Pruning…" else "Prune") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showPruneBuild = false },
+                        enabled = !pruneBusy,
+                    ) { Text("Cancel") }
+                },
+            )
         }
     }
 }

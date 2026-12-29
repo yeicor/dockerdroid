@@ -124,6 +124,7 @@ fun AppRoot(activity: MainActivity) {
     var tabName by rememberSaveable { mutableStateOf(AppTab.Engine.name) }
     var showAssistantQuick by rememberSaveable { mutableStateOf(false) }
     val tab = AppTab.values().firstOrNull { it.name == tabName } ?: AppTab.Engine
+    var terminalMounted by rememberSaveable { mutableStateOf(tab == AppTab.Terminal) }
     val immersive = tab == AppTab.Terminal && fullscreen
 
     LaunchedEffect(status, assistantProvider) {
@@ -138,7 +139,11 @@ fun AppRoot(activity: MainActivity) {
         AppNavigation.consumeTabRequest()
     }
     LaunchedEffect(tab) {
-        if (tab != AppTab.Terminal) TerminalController.setFullscreen(false)
+        if (tab == AppTab.Terminal) {
+            terminalMounted = true
+        } else {
+            TerminalController.setFullscreen(false)
+        }
     }
     DisposableEffect(immersive) {
         applyImmersive(activity, immersive)
@@ -162,22 +167,35 @@ fun AppRoot(activity: MainActivity) {
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                when (tab) {
-                    AppTab.Engine -> DashboardScreen(
-                        status = status,
-                        onOpenImages = { AppNavigation.requestResourceSection(ResourceSection.Images) },
-                        onOpenContainers = { section -> AppNavigation.requestResourceSection(section) },
-                    )
-                    AppTab.Resources -> ResourcesScreen(
-                        status = status,
-                        onOpenTerminal = { tabName = AppTab.Terminal.name },
-                        onOpenAssistant = { tabName = AppTab.Assistant.name },
-                    )
-                    AppTab.Assistant -> AssistantScreen(status) {
-                        tabName = AppTab.Terminal.name
+                if (terminalMounted) {
+                    Box(
+                        modifier = if (tab == AppTab.Terminal) {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier.size(0.dp)
+                        },
+                    ) {
+                        TerminalScreen()
                     }
-                    AppTab.Terminal -> TerminalScreen()
-                    AppTab.Settings -> SettingsScreen(status, activity)
+                }
+                if (tab != AppTab.Terminal) {
+                    when (tab) {
+                        AppTab.Engine -> DashboardScreen(
+                            status = status,
+                            onOpenImages = { AppNavigation.requestResourceSection(ResourceSection.Images) },
+                            onOpenContainers = { section -> AppNavigation.requestResourceSection(section) },
+                        )
+                        AppTab.Resources -> ResourcesScreen(
+                            status = status,
+                            onOpenTerminal = { tabName = AppTab.Terminal.name },
+                            onOpenAssistant = { tabName = AppTab.Assistant.name },
+                        )
+                        AppTab.Assistant -> AssistantScreen(status) {
+                            tabName = AppTab.Terminal.name
+                        }
+                        AppTab.Settings -> SettingsScreen(status, activity)
+                        AppTab.Terminal -> Unit
+                    }
                 }
             }
             if (!immersive) {

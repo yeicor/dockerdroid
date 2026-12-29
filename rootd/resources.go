@@ -15,6 +15,8 @@ type volumeInfo struct {
 	Mountpoint string            `json:"mountpoint"`
 	CreatedAt  string            `json:"createdAt"`
 	Labels     map[string]string `json:"labels"`
+	Options    map[string]string `json:"options"`
+	Scope      string            `json:"scope"`
 	Project    string            `json:"project"`
 	InUse      bool              `json:"inUse"`
 	UsedBy     []string          `json:"usedBy"`
@@ -36,12 +38,21 @@ func volumeInfoFromRaw(raw map[string]any, usedBy []string) volumeInfo {
 	if usedBy == nil {
 		usedBy = []string{}
 	}
+	options := stringMap(raw["Options"])
+	if options == nil {
+		options = map[string]string{}
+	}
+	if labels == nil {
+		labels = map[string]string{}
+	}
 	return volumeInfo{
 		Name:       asString(raw["Name"]),
 		Driver:     driver,
 		Mountpoint: asString(raw["Mountpoint"]),
 		CreatedAt:  asString(raw["CreatedAt"]),
 		Labels:     labels,
+		Options:    options,
+		Scope:      asString(raw["Scope"]),
 		Project:    labels["com.docker.compose.project"],
 		InUse:      len(usedBy) > 0,
 		UsedBy:     usedBy,
@@ -121,8 +132,10 @@ func (b *bridge) handleVolumesList(w http.ResponseWriter, r *http.Request) {
 
 func (b *bridge) handleVolumeCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name   string `json:"name"`
-		Driver string `json:"driver"`
+		Name    string            `json:"name"`
+		Driver  string            `json:"driver"`
+		Options map[string]string `json:"options"`
+		Labels  map[string]string `json:"labels"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
@@ -141,11 +154,28 @@ func (b *bridge) handleVolumeCreate(w http.ResponseWriter, r *http.Request) {
 	if driver == "" {
 		driver = "local"
 	}
-	var raw map[string]any
-	if _, _, err := b.d.doJSON(60*time.Second, "POST", "/volumes/create", map[string]any{
+	options, err := normalizeKeyValues(req.Options)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "options: "+err.Error())
+		return
+	}
+	labels, err := normalizeKeyValues(req.Labels)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "labels: "+err.Error())
+		return
+	}
+	body := map[string]any{
 		"Name":   name,
 		"Driver": driver,
-	}, &raw); err != nil {
+	}
+	if len(options) > 0 {
+		body["DriverOpts"] = options
+	}
+	if len(labels) > 0 {
+		body["Labels"] = labels
+	}
+	var raw map[string]any
+	if _, _, err := b.d.doJSON(60*time.Second, "POST", "/volumes/create", body, &raw); err != nil {
 		if isDockerStatus(err, http.StatusConflict) {
 			writeErr(w, http.StatusConflict, "volume already exists")
 			return

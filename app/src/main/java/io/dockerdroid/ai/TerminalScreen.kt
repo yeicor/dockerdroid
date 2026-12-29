@@ -23,20 +23,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,9 +52,16 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -68,21 +82,65 @@ private val specialKeys = listOf(
     SpecialKey("delete", "DEL"),
 )
 
+private fun tabStatusColor(status: String): ComposeColor = when {
+    status == "Connected" || status.startsWith("Live") -> OkGreen
+    status.startsWith("Connecting") || status.startsWith("Loading") ||
+        status.startsWith("Resuming") -> WarnAmber
+    status == "Paused" || status == "No terminal session" ||
+        status.startsWith("Exited") -> DimText
+    else -> ErrRed
+}
+
+private fun appendTerminalText(view: WebView?, tabId: String, text: String) {
+    if (view == null || text.isEmpty()) return
+    val idJson = JSONObject.quote(tabId)
+    var index = 0
+    while (index < text.length) {
+        val hardEnd = minOf(text.length, index + 16_000)
+        var end = hardEnd
+        if (hardEnd < text.length) {
+            val newline = text.lastIndexOf('\n', hardEnd - 1)
+            if (newline > index) end = newline + 1
+        }
+        val chunk = text.substring(index, end)
+        view.evaluateJavascript(
+            "window.appendTerminal($idJson, ${JSONObject.quote(chunk)})",
+            null,
+        )
+        index = end
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun TerminalScreen() {
     val context = LocalContext.current
-    val request by TerminalController.request.collectAsState()
-    val connectionStatus by TerminalController.connectionStatus.collectAsState()
+    val tabs by TerminalController.tabs.collectAsState()
+    val activeTabId by TerminalController.activeTabId.collectAsState()
     val fullscreen by TerminalController.fullscreen.collectAsState()
+    val logRevision by TerminalController.logRevision.collectAsState()
+    val engineStatus by EngineController.status.collectAsState()
+    val api = (engineStatus as? EngineStatus.Running)?.let { EngineApi(it.handshake) }
+    val activeTab = tabs.firstOrNull { it.id == activeTabId }
+    val activeLogSnapshot = remember(activeTab?.id, logRevision) {
+        activeTab?.takeIf { it.kind == TerminalTabKind.LOG }
+            ?.let { TerminalController.logSnapshot(it.id) }
+            .orEmpty()
+    }
 
     var pageReady by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var openedTabIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var hasSelection by remember { mutableStateOf(false) }
     var modCtrl by remember { mutableStateOf(false) }
     var modAlt by remember { mutableStateOf(false) }
     var modShift by remember { mutableStateOf(false) }
+    var showNewShell by remember { mutableStateOf(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    LaunchedEffect(activeTabId) {
+        hasSelection = false
+    }
 
     fun copyClipboardText(text: String) {
         try {
@@ -150,37 +208,34 @@ fun TerminalScreen() {
         }
     }
 
-    val connectionColor = when {
-        connectionStatus == "Connected" -> OkGreen
-        connectionStatus.startsWith("Connecting") -> WarnAmber
-        connectionStatus == "No terminal session" || connectionStatus.startsWith("Exited") -> DimText
-        else -> ErrRed
-    }
+    val activeStatus = activeTab?.status ?: "No terminal session"
+    val connectionColor = tabStatusColor(activeStatus)
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (!fullscreen) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = request?.label ?: "Terminal",
+                            text = activeTab?.label ?: "Terminal",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp,
                             lineHeight = 20.sp,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -193,16 +248,101 @@ fun TerminalScreen() {
                                     .background(connectionColor),
                             )
                             Text(
-                                text = connectionStatus,
+                                text = activeStatus,
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                     CompactAction(
+                        text = "+ Shell",
+                        color = AccentBlue,
+                        onClick = { showNewShell = true },
+                    )
+                    CompactAction(
                         text = "⛶ Fullscreen",
                         onClick = { TerminalController.setFullscreen(true) },
                     )
+                }
+                if (tabs.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        tabs.forEach { tab ->
+                            val selected = tab.id == activeTab?.id
+                            val dotColor = tabStatusColor(tab.status)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                    },
+                                ),
+                                modifier = Modifier.height(30.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clickable { TerminalController.selectTab(tab.id) }
+                                            .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor),
+                                        )
+                                        Text(
+                                            text = tab.label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 128.dp),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clickable { TerminalController.closeTab(tab.id) }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "×",
+                                            fontSize = 14.sp,
+                                            lineHeight = 14.sp,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -211,36 +351,87 @@ fun TerminalScreen() {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CompactAction(
-                        text = "Keyboard",
-                        enabled = request != null,
-                        onClick = { showTerminalKeyboard(webViewRef) },
-                    )
-                    CompactAction(
-                        text = "Copy",
-                        enabled = request != null && hasSelection,
-                        onClick = { webViewRef?.evaluateJavascript("window.copySelection()", null) },
-                    )
-                    CompactAction(
-                        text = "Paste",
-                        enabled = request != null,
-                        onClick = { pasteFromClipboard() },
-                    )
-                    CompactAction(
-                        text = "Select all",
-                        enabled = request != null,
-                        onClick = { webViewRef?.evaluateJavascript("window.selectAllTerminal()", null) },
-                    )
-                    CompactAction(
-                        text = "Clear",
-                        enabled = request != null,
-                        onClick = { webViewRef?.evaluateJavascript("window.clearTerminal()", null) },
-                    )
-                    CompactAction(
-                        text = "Reconnect",
-                        enabled = request != null,
-                        onClick = { webViewRef?.evaluateJavascript("window.reconnectSession()", null) },
-                    )
+                    when (activeTab?.kind) {
+                        TerminalTabKind.SHELL -> {
+                            CompactAction(
+                                text = "Keyboard",
+                                onClick = { showTerminalKeyboard(webViewRef) },
+                            )
+                            CompactAction(
+                                text = "Copy",
+                                enabled = hasSelection,
+                                onClick = { webViewRef?.evaluateJavascript("window.copySelection()", null) },
+                            )
+                            CompactAction(
+                                text = "Paste",
+                                onClick = { pasteFromClipboard() },
+                            )
+                            CompactAction(
+                                text = "Select all",
+                                onClick = { webViewRef?.evaluateJavascript("window.selectAllTerminal()", null) },
+                            )
+                            CompactAction(
+                                text = "Clear",
+                                onClick = { webViewRef?.evaluateJavascript("window.clearTerminal()", null) },
+                            )
+                            CompactAction(
+                                text = "Reconnect",
+                                onClick = { webViewRef?.evaluateJavascript("window.reconnectSession()", null) },
+                            )
+                        }
+                        TerminalTabKind.LOG -> activeTab?.let { tab ->
+                            CompactAction(
+                                text = "Copy",
+                                enabled = hasSelection,
+                                onClick = { webViewRef?.evaluateJavascript("window.copySelection()", null) },
+                            )
+                            CompactAction(
+                                text = "Copy all",
+                                enabled = activeLogSnapshot.isNotBlank(),
+                                onClick = {
+                                    copyTextToClipboard(context, tab.label, activeLogSnapshot)
+                                },
+                            )
+                            CompactAction(
+                                text = "Share",
+                                enabled = activeLogSnapshot.isNotBlank(),
+                                onClick = {
+                                    shareText(context, tab.label, activeLogSnapshot)
+                                },
+                            )
+                            CompactAction(
+                                text = "Select all",
+                                onClick = { webViewRef?.evaluateJavascript("window.selectAllTerminal()", null) },
+                            )
+                            CompactAction(
+                                text = "Clear",
+                                onClick = {
+                                    webViewRef?.evaluateJavascript(
+                                        "window.clearTerminalById(${JSONObject.quote(tab.id)})",
+                                        null,
+                                    )
+                                },
+                            )
+                            CompactAction(
+                                text = if (tab.tailing) "Pause tail" else "Resume tail",
+                                color = if (tab.tailing) OkGreen else AccentBlue,
+                                onClick = { TerminalController.setLogTailing(tab.id, !tab.tailing) },
+                            )
+                            CompactAction(
+                                text = if (tab.timestamps) "Timestamps on" else "Timestamps",
+                                color = if (tab.timestamps) AccentBlue else MaterialTheme.colorScheme.onSurface,
+                                onClick = {
+                                    webViewRef?.evaluateJavascript(
+                                        "window.clearTerminalById(${JSONObject.quote(tab.id)})",
+                                        null,
+                                    )
+                                    TerminalController.resetLogSnapshot(tab.id)
+                                    TerminalController.setLogTimestamps(tab.id, !tab.timestamps)
+                                },
+                            )
+                        }
+                        null -> {}
+                    }
                 }
             }
         }
@@ -250,7 +441,6 @@ fun TerminalScreen() {
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     WebView(ctx).apply {
-                        val self = this
                         isFocusable = true
                         isFocusableInTouchMode = true
                         settings.javaScriptEnabled = true
@@ -284,23 +474,27 @@ fun TerminalScreen() {
                         addJavascriptInterface(
                             object {
                                 @JavascriptInterface
-                                fun reportStatus(status: String) {
-                                    TerminalController.reportStatus(status)
+                                fun reportStatus(id: String, status: String) {
+                                    TerminalController.reportStatus(id, status)
                                 }
 
                                 @JavascriptInterface
-                                fun reportExit(code: Int) {
-                                    TerminalController.reportExit(code)
+                                fun reportExit(id: String, code: Int) {
+                                    TerminalController.reportExit(id, code)
                                 }
 
                                 @JavascriptInterface
-                                fun reportError(message: String) {
-                                    TerminalController.reportError(message)
+                                fun reportError(id: String, message: String) {
+                                    TerminalController.reportError(id, message)
                                 }
 
                                 @JavascriptInterface
-                                fun reportSelection(has: Boolean) {
-                                    mainHandler.post { hasSelection = has }
+                                fun reportSelection(id: String, has: Boolean) {
+                                    mainHandler.post {
+                                        if (TerminalController.activeTabId.value == id) {
+                                            hasSelection = has
+                                        }
+                                    }
                                 }
 
                                 @JavascriptInterface
@@ -357,7 +551,7 @@ fun TerminalScreen() {
                     webViewRef = view
                 },
             )
-            if (request == null) {
+            if (tabs.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -367,7 +561,7 @@ fun TerminalScreen() {
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = "No terminal session",
@@ -377,15 +571,20 @@ fun TerminalScreen() {
                             textAlign = TextAlign.Center,
                         )
                         Text(
-                            text = "Open one from Containers or Assistant.",
+                            text = "Open a container shell or logs from Containers, Compose or Assistant, or start a new shell tab.",
                             color = DimText,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center,
                         )
+                        CompactAction(
+                            text = "+ New shell",
+                            color = AccentBlue,
+                            onClick = { showNewShell = true },
+                        )
                     }
                 }
             }
-            if (fullscreen) {
+            if (fullscreen && activeTab != null) {
                 Surface(
                     onClick = { TerminalController.setFullscreen(false) },
                     shape = RoundedCornerShape(50),
@@ -406,66 +605,291 @@ fun TerminalScreen() {
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TerminalChip("Ctrl", active = modCtrl) {
-                val next = !modCtrl
-                modCtrl = next
-                syncModifiers(next, modAlt, modShift)
-            }
-            TerminalChip("Alt", active = modAlt) {
-                val next = !modAlt
-                modAlt = next
-                syncModifiers(modCtrl, next, modShift)
-            }
-            TerminalChip("Shift", active = modShift) {
-                val next = !modShift
-                modShift = next
-                syncModifiers(modCtrl, modAlt, next)
-            }
-            Box(
+        if (!fullscreen && activeTab?.kind == TerminalTabKind.SHELL) {
+            Row(
                 modifier = Modifier
-                    .padding(horizontal = 2.dp)
-                    .size(width = 1.dp, height = 22.dp)
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                    content = {},
-                )
-            }
-            specialKeys.forEach { key ->
-                TerminalChip(key.label, active = false, mono = true) {
-                    webViewRef?.evaluateJavascript(
-                        "window.terminalSpecialKey(${JSONObject.quote(key.id)})",
-                        null,
+                TerminalChip("Ctrl", active = modCtrl) {
+                    val next = !modCtrl
+                    modCtrl = next
+                    syncModifiers(next, modAlt, modShift)
+                }
+                TerminalChip("Alt", active = modAlt) {
+                    val next = !modAlt
+                    modAlt = next
+                    syncModifiers(modCtrl, next, modShift)
+                }
+                TerminalChip("Shift", active = modShift) {
+                    val next = !modShift
+                    modShift = next
+                    syncModifiers(modCtrl, modAlt, next)
+                }
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 2.dp)
+                        .size(width = 1.dp, height = 22.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        content = {},
                     )
+                }
+                specialKeys.forEach { key ->
+                    TerminalChip(key.label, active = false, mono = true) {
+                        webViewRef?.evaluateJavascript(
+                            "window.terminalSpecialKey(${JSONObject.quote(key.id)})",
+                            null,
+                        )
+                    }
                 }
             }
         }
     }
 
-    LaunchedEffect(pageReady, request) {
-        val req = request
-        val view = webViewRef
-        if (pageReady && req != null && view != null) {
+    val tabSpecs = tabs.map { listOf(it.id, it.kind.name, it.wsUrl) }
+    LaunchedEffect(pageReady, tabSpecs) {
+        val view = webViewRef ?: return@LaunchedEffect
+        if (!pageReady) return@LaunchedEffect
+        val currentIds = tabs.map { it.id }.toSet()
+        (openedTabIds - currentIds).forEach { id ->
+            view.evaluateJavascript("window.closeTerminal(${JSONObject.quote(id)})", null)
+        }
+        tabs.filter { it.id !in openedTabIds }.forEach { tab ->
+            val mode = if (tab.kind == TerminalTabKind.SHELL) "shell" else "log"
             view.evaluateJavascript(
-                "window.startSession(${JSONObject.quote(req.wsUrl)}, ${JSONObject.quote(req.label)})",
+                "window.openTerminal(" +
+                    "${JSONObject.quote(tab.id)}, " +
+                    "${JSONObject.quote(mode)}, " +
+                    "${JSONObject.quote(tab.wsUrl)}, " +
+                    "${JSONObject.quote(tab.label)})",
                 null,
             )
         }
+        openedTabIds = currentIds
+        view.evaluateJavascript(
+            "window.selectTerminal(${JSONObject.quote(activeTabId.orEmpty())})",
+            null,
+        )
     }
-    LaunchedEffect(request) {
-        if (request == null) {
-            webViewRef?.evaluateJavascript("window.closeSession()", null)
+
+    LaunchedEffect(pageReady, activeTabId, openedTabIds) {
+        val view = webViewRef ?: return@LaunchedEffect
+        if (!pageReady) return@LaunchedEffect
+        view.evaluateJavascript(
+            "window.selectTerminal(${JSONObject.quote(activeTabId.orEmpty())})",
+            null,
+        )
+    }
+
+    tabs.forEach { tab ->
+        if (tab.kind == TerminalTabKind.LOG && tab.log != null &&
+            pageReady && tab.id in openedTabIds
+        ) {
+            key(tab.id, tab.tailing, tab.timestamps) {
+                LogTabPoller(tab = tab, api = api, webView = webViewRef)
+            }
         }
     }
+
+    if (showNewShell) {
+        NewShellDialog(
+            api = api,
+            onDismiss = { showNewShell = false },
+            onOpened = { showNewShell = false },
+        )
+    }
+}
+
+@Composable
+private fun LogTabPoller(tab: TerminalTab, api: EngineApi?, webView: WebView?) {
+    val log = tab.log ?: return
+    LaunchedEffect(
+        tab.id,
+        tab.tailing,
+        tab.timestamps,
+        api?.handshake?.token,
+        log.running,
+        webView,
+    ) {
+        if (api == null) {
+            TerminalController.setLogStatus(tab.id, "Engine stopped")
+            return@LaunchedEffect
+        }
+        if (!tab.tailing) {
+            TerminalController.setLogStatus(tab.id, "Paused")
+            return@LaunchedEffect
+        }
+        TerminalController.setLogStatus(tab.id, "Loading…")
+        while (isActive) {
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    when (log.kind) {
+                        TerminalLogKind.CONTAINER ->
+                            api.logs(log.ref, 1000, tab.timestamps)
+                        TerminalLogKind.COMPOSE ->
+                            api.composeLogs(log.ref, 1000, tab.timestamps)
+                    }
+                }
+                val lines = TerminalController.consumeLogUpdate(tab.id, text)
+                if (lines.isNotEmpty()) {
+                    val payload = buildString {
+                        lines.forEach { line ->
+                            append(line)
+                            append("\r\n")
+                        }
+                    }
+                    appendTerminalText(webView, tab.id, payload)
+                }
+                TerminalController.setLogStatus(
+                    tab.id,
+                    if (log.running) "Live · tailing" else "Live · snapshot",
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TerminalController.setLogStatus(tab.id, "Error: ${e.message ?: e.toString()}")
+            }
+            delay(if (log.running) 1500L else 5000L)
+        }
+    }
+}
+
+@Composable
+private fun NewShellDialog(
+    api: EngineApi?,
+    onDismiss: () -> Unit,
+    onOpened: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var containers by remember { mutableStateOf<List<ContainerInfo>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var opening by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(api?.handshake?.token) {
+        loading = true
+        error = null
+        if (api == null) {
+            containers = emptyList()
+            error = "Start the engine first."
+            loading = false
+            return@LaunchedEffect
+        }
+        try {
+            containers = withContext(Dispatchers.IO) { api.listContainers(false) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: e.toString()
+        } finally {
+            loading = false
+        }
+    }
+
+    CompactDialog(
+        onDismissRequest = { if (opening == null) onDismiss() },
+        title = { Text("New shell tab", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Opens /bin/sh in a running container.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (loading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                error?.let { NoticeBanner(it, ErrRed) }
+                if (!loading && error == null && containers.isEmpty()) {
+                    Text(
+                        "No running containers.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (containers.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        containers.forEach { container ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    Text(
+                                        text = container.name,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = container.image,
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                CompactAction(
+                                    text = if (opening == container.id) "Opening…" else "Shell",
+                                    color = AccentBlue,
+                                    enabled = opening == null && api != null,
+                                    onClick = {
+                                        if (api == null) return@CompactAction
+                                        scope.launch {
+                                            opening = container.id
+                                            error = null
+                                            try {
+                                                val session = withContext(Dispatchers.IO) {
+                                                    api.exec(
+                                                        containerId = container.id,
+                                                        cmd = listOf("/bin/sh"),
+                                                        tty = true,
+                                                        openStdin = true,
+                                                        workdir = "/",
+                                                    )
+                                                }
+                                                TerminalController.open(
+                                                    wsUrl = api.buildSessionWebSocketUrl(session.id),
+                                                    label = "shell · ${container.name}",
+                                                    sessionId = session.id,
+                                                )
+                                                onOpened()
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                error = e.message ?: e.toString()
+                                            } finally {
+                                                opening = null
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, enabled = opening == null) { Text("Close") }
+        },
+    )
 }
 
 @Composable
