@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -88,7 +87,7 @@ private fun formatProcessTable(p: ContainerProcesses): String {
 
 @Composable
 private fun DetailLine(label: String, value: String, mono: Boolean = false) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Text(
             text = label,
             fontSize = 10.sp,
@@ -98,7 +97,7 @@ private fun DetailLine(label: String, value: String, mono: Boolean = false) {
             Text(
                 text = value,
                 fontSize = 12.sp,
-                lineHeight = 17.sp,
+                lineHeight = 16.sp,
                 fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
             )
         }
@@ -148,7 +147,7 @@ fun ContainerDetailDialog(
             monitorLoading = false
         }
     }
-    AlertDialog(
+    CompactDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -163,7 +162,7 @@ fun ContainerDetailDialog(
                 modifier = Modifier
                     .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -336,6 +335,11 @@ fun ComposeProjectDetailDialog(
     var loadingContent by remember(project.name) { mutableStateOf(true) }
     var showConfig by remember(project.name) { mutableStateOf(false) }
     var confirmDown by remember(project.name) { mutableStateOf(false) }
+    var showLogs by remember(project.name) { mutableStateOf(false) }
+    var logsText by remember(project.name) { mutableStateOf("") }
+    var logsError by remember(project.name) { mutableStateOf<String?>(null) }
+    var logsLoading by remember(project.name) { mutableStateOf(false) }
+    var logsRefresh by remember(project.name) { mutableStateOf(0) }
 
     LaunchedEffect(project.name) {
         try {
@@ -348,6 +352,21 @@ fun ComposeProjectDetailDialog(
             error = e.message ?: e.toString()
         } finally {
             loadingContent = false
+        }
+    }
+
+    LaunchedEffect(showLogs, logsRefresh, project.name) {
+        if (!showLogs) return@LaunchedEffect
+        logsLoading = true
+        logsError = null
+        try {
+            logsText = withContext(Dispatchers.IO) { api.composeLogs(project.name, 300) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logsError = e.message ?: e.toString()
+        } finally {
+            logsLoading = false
         }
     }
 
@@ -392,10 +411,10 @@ fun ComposeProjectDetailDialog(
     )
     val configText = content.orEmpty()
 
-    AlertDialog(
+    CompactDialog(
         onDismissRequest = { if (busy == null) onDismiss() },
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "Project · ${project.name}",
                     style = MaterialTheme.typography.titleMedium,
@@ -404,11 +423,14 @@ fun ComposeProjectDetailDialog(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     SmallTag(composeStatusLabel(project.status), tagColor)
                     Text(
-                        text = "${project.running}/${project.total} running",
+                        text = buildString {
+                            append("${project.running}/${project.total} running")
+                            if (project.paused > 0) append(" · ${project.paused} paused")
+                        },
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -420,7 +442,7 @@ fun ComposeProjectDetailDialog(
                 modifier = Modifier
                     .heightIn(max = 500.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (project.configFile.isNotBlank()) {
                     DetailLine(
@@ -436,14 +458,14 @@ fun ComposeProjectDetailDialog(
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    if (!project.isRunning) {
+                    if (!project.isRunning && !project.isPaused && project.configFile.isNotBlank()) {
                         CompactAction(
                             text = "Start",
                             color = OkGreen,
-                            enabled = busy == null && project.configFile.isNotBlank(),
+                            enabled = busy == null,
                             onClick = {
                                 runProjectAction("up", "Project ${project.name} started.") {
                                     api.composeUp(project.name)
@@ -451,14 +473,38 @@ fun ComposeProjectDetailDialog(
                             },
                         )
                     }
-                    if (project.configFile.isNotBlank()) {
+                    if (project.running > 0) {
                         CompactAction(
-                            text = "Update",
-                            color = AccentBlue,
+                            text = "Pause",
+                            color = WarnAmber,
                             enabled = busy == null,
                             onClick = {
-                                runProjectAction("update", "Project ${project.name} updated.") {
-                                    api.composeUp(project.name, pull = true)
+                                runProjectAction("pause", "Project ${project.name} paused.") {
+                                    api.composePause(project.name)
+                                }
+                            },
+                        )
+                    }
+                    if (project.paused > 0) {
+                        CompactAction(
+                            text = "Unpause",
+                            color = OkGreen,
+                            enabled = busy == null,
+                            onClick = {
+                                runProjectAction("unpause", "Project ${project.name} unpaused.") {
+                                    api.composeUnpause(project.name)
+                                }
+                            },
+                        )
+                    }
+                    if (project.activeCount > 0) {
+                        CompactAction(
+                            text = "Stop",
+                            color = WarnAmber,
+                            enabled = busy == null,
+                            onClick = {
+                                runProjectAction("stop", "Project ${project.name} stopped.") {
+                                    api.composeStop(project.name)
                                 }
                             },
                         )
@@ -473,6 +519,35 @@ fun ComposeProjectDetailDialog(
                                 }
                             },
                         )
+                    }
+                    if (project.configFile.isNotBlank()) {
+                        CompactAction(
+                            text = "Pull",
+                            color = AccentBlue,
+                            enabled = busy == null,
+                            onClick = {
+                                runProjectAction("pull", "Project ${project.name} images pulled.") {
+                                    api.composePull(project.name)
+                                }
+                            },
+                        )
+                        CompactAction(
+                            text = "Update",
+                            color = AccentBlue,
+                            enabled = busy == null,
+                            onClick = {
+                                runProjectAction("update", "Project ${project.name} updated.") {
+                                    api.composeUp(project.name, pull = true)
+                                }
+                            },
+                        )
+                    }
+                    CompactAction(
+                        text = "Logs",
+                        enabled = busy == null && project.hasContainers,
+                        onClick = { showLogs = true },
+                    )
+                    if (project.hasContainers) {
                         CompactAction(
                             text = "Down",
                             color = WarnAmber,
@@ -510,8 +585,8 @@ fun ComposeProjectDetailDialog(
                 }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     CompactAction(
                         text = if (showConfig) "Hide" else "Preview",
@@ -555,15 +630,15 @@ fun ComposeProjectDetailDialog(
                             ),
                         ) {
                             Text(
-                                text = configText,
+                                text = highlightYaml(configText),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
-                                lineHeight = 16.sp,
+                                lineHeight = 15.sp,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(max = 220.dp)
                                     .verticalScroll(rememberScrollState())
-                                    .padding(10.dp),
+                                    .padding(7.dp),
                             )
                         }
                     }
@@ -603,8 +678,8 @@ fun ComposeProjectDetailDialog(
                         ),
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -662,10 +737,10 @@ fun ComposeProjectDetailDialog(
                             }
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                if (!c.isRunning) {
+                                if (!c.isRunning && !c.isPaused) {
                                     CompactAction(
                                         text = "Start",
                                         color = OkGreen,
@@ -674,7 +749,8 @@ fun ComposeProjectDetailDialog(
                                             runContainerAction(c, "start") { api.startContainer(c.id) }
                                         },
                                     )
-                                } else {
+                                }
+                                if (c.isRunning) {
                                     CompactAction(
                                         text = "Stop",
                                         color = WarnAmber,
@@ -683,14 +759,34 @@ fun ComposeProjectDetailDialog(
                                             runContainerAction(c, "stop") { api.stopContainer(c.id, 8) }
                                         },
                                     )
+                                    CompactAction(
+                                        text = "Pause",
+                                        color = WarnAmber,
+                                        enabled = busy == null,
+                                        onClick = {
+                                            runContainerAction(c, "pause") { api.pauseContainer(c.id) }
+                                        },
+                                    )
                                 }
-                                CompactAction(
-                                    text = "Restart",
-                                    enabled = busy == null,
-                                    onClick = {
-                                        runContainerAction(c, "restart") { api.restartContainer(c.id, 8) }
-                                    },
-                                )
+                                if (c.isPaused) {
+                                    CompactAction(
+                                        text = "Unpause",
+                                        color = OkGreen,
+                                        enabled = busy == null,
+                                        onClick = {
+                                            runContainerAction(c, "unpause") { api.unpauseContainer(c.id) }
+                                        },
+                                    )
+                                }
+                                if (!c.isPaused) {
+                                    CompactAction(
+                                        text = "Restart",
+                                        enabled = busy == null,
+                                        onClick = {
+                                            runContainerAction(c, "restart") { api.restartContainer(c.id, 8) }
+                                        },
+                                    )
+                                }
                                 CompactAction(
                                     text = "Logs",
                                     enabled = busy == null,
@@ -731,6 +827,59 @@ fun ComposeProjectDetailDialog(
                 runProjectAction("down", "Project ${project.name} stopped.") {
                     api.composeDown(project.name, removeVolumes = false)
                 }
+            },
+        )
+    }
+
+    if (showLogs) {
+        CompactDialog(
+            onDismissRequest = { showLogs = false },
+            title = { Text("Logs · ${project.name}", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        CompactAction(
+                            text = "Copy",
+                            enabled = logsText.isNotBlank(),
+                            onClick = { copyTextToClipboard(context, "Compose logs", logsText) },
+                        )
+                        CompactAction(
+                            text = "Share",
+                            enabled = logsText.isNotBlank(),
+                            onClick = { shareText(context, "Logs · ${project.name}", logsText) },
+                        )
+                        CompactAction(
+                            text = "Refresh",
+                            enabled = !logsLoading,
+                            onClick = { logsRefresh++ },
+                        )
+                    }
+                    if (logsLoading) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    logsError?.let { NoticeBanner(it, ErrRed) }
+                    SelectionContainer {
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(
+                                text = logsText.ifBlank { if (logsLoading) "Loading…" else "(no logs yet)" },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLogs = false }) { Text("Close") }
             },
         )
     }

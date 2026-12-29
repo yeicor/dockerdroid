@@ -28,21 +28,21 @@ type networkIPAMConfig struct {
 }
 
 type networkInfo struct {
-	ID         string               `json:"id"`
-	Name       string               `json:"name"`
-	Driver     string               `json:"driver"`
-	Scope      string               `json:"scope"`
-	CreatedAt  string               `json:"createdAt"`
-	Internal   bool                 `json:"internal"`
-	Attachable bool                 `json:"attachable"`
-	IPv6       bool                 `json:"ipv6"`
-	Builtin    bool                 `json:"builtin"`
-	IPAM       []networkIPAMConfig  `json:"ipam"`
-	Endpoints  []networkEndpoint    `json:"endpoints"`
-	UsedBy     []string             `json:"usedBy"`
-	Labels     map[string]string    `json:"labels"`
-	Options    map[string]string    `json:"options"`
-	Project    string               `json:"project"`
+	ID         string              `json:"id"`
+	Name       string              `json:"name"`
+	Driver     string              `json:"driver"`
+	Scope      string              `json:"scope"`
+	CreatedAt  string              `json:"createdAt"`
+	Internal   bool                `json:"internal"`
+	Attachable bool                `json:"attachable"`
+	IPv6       bool                `json:"ipv6"`
+	Builtin    bool                `json:"builtin"`
+	IPAM       []networkIPAMConfig `json:"ipam"`
+	Endpoints  []networkEndpoint   `json:"endpoints"`
+	UsedBy     []string            `json:"usedBy"`
+	Labels     map[string]string   `json:"labels"`
+	Options    map[string]string   `json:"options"`
+	Project    string              `json:"project"`
 }
 
 type createNetworkRequest struct {
@@ -251,10 +251,37 @@ func sortNetworks(items []networkInfo) {
 	})
 }
 
+type networkEndpointRequest struct {
+	Container   string `json:"container"`
+	IPv4Address string `json:"ipv4Address"`
+	Force       bool   `json:"force"`
+}
+
+func normalizeNetworkEndpointRequest(req networkEndpointRequest) (networkEndpointRequest, error) {
+	req.Container = strings.TrimSpace(req.Container)
+	if req.Container == "" {
+		return req, fmt.Errorf("container is required")
+	}
+	if !networkNameRe.MatchString(req.Container) {
+		return req, fmt.Errorf("invalid container name or id")
+	}
+	req.IPv4Address = strings.TrimSpace(req.IPv4Address)
+	if req.IPv4Address != "" {
+		ip := net.ParseIP(req.IPv4Address)
+		if ip == nil || ip.To4() == nil {
+			return req, fmt.Errorf("endpoint IPv4 address is invalid")
+		}
+	}
+	return req, nil
+}
+
 func (b *bridge) registerNetworkRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/networks", b.handleNetworksList)
 	mux.HandleFunc("POST /v1/networks", b.handleNetworkCreate)
+	mux.HandleFunc("POST /v1/networks/prune", b.handleNetworksPrune)
 	mux.HandleFunc("DELETE /v1/networks/{name}", b.handleNetworkRemove)
+	mux.HandleFunc("POST /v1/networks/{name}/connect", b.handleNetworkConnect)
+	mux.HandleFunc("POST /v1/networks/{name}/disconnect", b.handleNetworkDisconnect)
 }
 
 func (b *bridge) inspectNetwork(ref string) (networkInfo, bool) {
@@ -378,6 +405,78 @@ func (b *bridge) handleNetworkRemove(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusConflict, "network is in use or cannot be removed: "+err.Error())
 			return
 		}
+		writeDockerErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (b *bridge) handleNetworksPrune(w http.ResponseWriter, r *http.Request) {
+	var resp struct {
+		NetworksDeleted []string `json:"NetworksDeleted"`
+	}
+	if _, _, err := b.d.doJSON(120*time.Second, "POST", "/networks/prune", nil, &resp); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	deleted := resp.NetworksDeleted
+	if deleted == nil {
+		deleted = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
+
+func (b *bridge) handleNetworkConnect(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !networkNameRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid network name")
+		return
+	}
+	if name == "host" || name == "none" {
+		writeErr(w, http.StatusBadRequest, "containers cannot be connected to the host or none network")
+		return
+	}
+	var req networkEndpointRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	req, err := normalizeNetworkEndpointRequest(req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	body := map[string]any{"Container": req.Container}
+	if req.IPv4Address != "" {
+		body["EndpointConfig"] = map[string]any{"IPv4Address": req.IPv4Address}
+	}
+	path := "/networks/" + url.PathEscape(name) + "/connect"
+	if _, _, err := b.d.doJSON(60*time.Second, "POST", path, body, nil); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (b *bridge) handleNetworkDisconnect(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !networkNameRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid network name")
+		return
+	}
+	var req networkEndpointRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	req, err := normalizeNetworkEndpointRequest(req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	body := map[string]any{"Container": req.Container, "Force": req.Force}
+	path := "/networks/" + url.PathEscape(name) + "/disconnect"
+	if _, _, err := b.d.doJSON(60*time.Second, "POST", path, body, nil); err != nil {
 		writeDockerErr(w, err)
 		return
 	}

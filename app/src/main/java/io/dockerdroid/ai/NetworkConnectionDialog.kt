@@ -1,0 +1,217 @@
+package io.dockerdroid.ai
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun NetworkConnectionDialog(
+    api: EngineApi,
+    network: NetworkInfo,
+    containers: List<ContainerInfo>,
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var busyKey by remember(network.name) { mutableStateOf<String?>(null) }
+    var error by remember(network.name) { mutableStateOf<String?>(null) }
+    val restricted = network.name == "host" || network.name == "none"
+
+    fun runAction(key: String, block: suspend () -> Unit) {
+        scope.launch {
+            busyKey = key
+            error = null
+            try {
+                withContext(Dispatchers.IO) { block() }
+                onChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                busyKey = null
+            }
+        }
+    }
+
+    val available = containers
+        .filter { c -> network.endpoints.none { it.id == c.id || it.name == c.name } }
+        .sortedBy { it.name }
+
+    CompactDialog(
+        onDismissRequest = { if (busyKey == null) onDismiss() },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Network · ${network.name}",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${network.endpoints.size} connected · ${network.driver}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (busyKey != null) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                error?.let { NoticeBanner(it, ErrRed) }
+                if (restricted) {
+                    NoticeBanner("This built-in network cannot be changed.", DimText)
+                }
+
+                Text(
+                    text = "Connected containers",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (network.endpoints.isEmpty()) {
+                    Text(
+                        text = "No containers connected.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                network.endpoints.forEach { ep ->
+                    val linked = containers.firstOrNull { it.id == ep.id || it.name == ep.name }
+                    val address = ep.ipv4.ifBlank { ep.ipv6 }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = ep.name.ifBlank { ep.id.take(12) },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val details = buildList {
+                                if (address.isNotBlank()) add(address)
+                                if (linked != null) add(linked.state)
+                            }.joinToString(" · ")
+                            if (details.isNotBlank()) {
+                                Text(
+                                    text = details,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        CompactAction(
+                            text = "Disconnect",
+                            color = WarnAmber,
+                            enabled = busyKey == null && !restricted,
+                            onClick = {
+                                runAction("dis:${ep.id}") {
+                                    api.disconnectNetwork(network.name, linked?.id ?: ep.id)
+                                }
+                            },
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Add container",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (restricted) {
+                    Text(
+                        text = "Not available for this network.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (available.isEmpty()) {
+                    Text(
+                        text = "Every container is already connected.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                available.forEach { c ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = c.name,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${c.state} · ${c.image}",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        CompactAction(
+                            text = "Connect",
+                            color = AccentBlue,
+                            enabled = busyKey == null,
+                            onClick = {
+                                runAction("con:${c.id}") {
+                                    api.connectNetwork(network.name, c.id)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, enabled = busyKey == null) { Text("Close") }
+        },
+    )
+}

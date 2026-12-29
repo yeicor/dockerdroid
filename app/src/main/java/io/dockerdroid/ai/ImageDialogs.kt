@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
@@ -73,11 +72,11 @@ fun TagImageDialog(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    CompactDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Tag image", style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Source: $sourceRef",
                     fontSize = 12.sp,
@@ -139,11 +138,11 @@ fun PruneImagesDialog(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    CompactDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Prune images", style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -219,7 +218,7 @@ fun ImageDetailsDialog(
         }
     }
 
-    AlertDialog(
+    CompactDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -233,15 +232,15 @@ fun ImageDetailsDialog(
                 modifier = Modifier
                     .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 error?.let { NoticeBanner(it, ErrRed) }
                 detail?.let { d ->
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         CompactAction(
                             text = "Copy",

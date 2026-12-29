@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,8 +120,10 @@ fun ResourcesScreen(
     var pendingImageRemove by remember { mutableStateOf<ImageInfo?>(null) }
     var assistantResource by remember { mutableStateOf<AssistantResource?>(null) }
     var showCreate by remember { mutableStateOf(false) }
+    var createSeed by remember { mutableStateOf("") }
     var showCreateVolume by remember { mutableStateOf(false) }
     var showCreateNetwork by remember { mutableStateOf(false) }
+    var connectionsFor by remember { mutableStateOf<NetworkInfo?>(null) }
     var filterQuery by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -134,12 +136,14 @@ fun ResourcesScreen(
     var logsError by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
     var pendingRemove by remember { mutableStateOf<ContainerInfo?>(null) }
+    var pendingKill by remember { mutableStateOf<ContainerInfo?>(null) }
     var editorState by remember { mutableStateOf<ComposeEditorState?>(null) }
     var pendingComposeDown by remember { mutableStateOf<ComposeProject?>(null) }
     var pendingComposeDelete by remember { mutableStateOf<ComposeProject?>(null) }
     var pendingVolumeRemove by remember { mutableStateOf<VolumeInfo?>(null) }
     var pendingNetworkRemove by remember { mutableStateOf<NetworkInfo?>(null) }
     var confirmPruneVolumes by remember { mutableStateOf(false) }
+    var confirmPruneNetworks by remember { mutableStateOf(false) }
     var outputDialog by remember { mutableStateOf<OutputDialogData?>(null) }
     var detailFor by remember { mutableStateOf<ContainerInfo?>(null) }
     var detailProjectName by remember { mutableStateOf<String?>(null) }
@@ -334,6 +338,58 @@ fun ResourcesScreen(
         }
     }
 
+    fun runBulkContainerAction(
+        doneLabel: String,
+        targets: List<ContainerInfo>,
+        action: suspend (EngineApi, ContainerInfo) -> Unit,
+    ) {
+        if (api == null || targets.isEmpty()) return
+        scope.launch {
+            busyId = "*"
+            error = null
+            message = null
+            try {
+                withContext(Dispatchers.IO) {
+                    targets.forEach { action(api, it) }
+                }
+                message = "$doneLabel ${formatCount(targets.size, "container")}"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                busyId = null
+                refresh()
+            }
+        }
+    }
+
+    fun runBulkComposeAction(
+        doneLabel: String,
+        targets: List<ComposeProject>,
+        action: suspend (EngineApi, ComposeProject) -> Unit,
+    ) {
+        if (api == null || targets.isEmpty()) return
+        scope.launch {
+            busyProject = "*"
+            error = null
+            message = null
+            try {
+                withContext(Dispatchers.IO) {
+                    targets.forEach { action(api, it) }
+                }
+                message = "$doneLabel ${formatCount(targets.size, "project")}"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                busyProject = null
+                refresh()
+            }
+        }
+    }
+
     val query = filterQuery.trim().lowercase()
     val filteredContainers = remember(containers, query) {
         if (query.isEmpty()) {
@@ -432,13 +488,13 @@ fun ResourcesScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ScreenHeader("Resources") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (api != null) {
                     SmallTag(countLabel, AccentBlue)
@@ -448,9 +504,13 @@ fun ResourcesScreen(
                         CompactAction("Prune", onClick = { showPrune = true })
                         CompactAction("Build", onClick = { showBuild = true })
                     }
-                    ResourceSection.Containers -> Button(onClick = { showCreate = true }, enabled = api != null) {
-                        Text("New")
-                    }
+                    ResourceSection.Containers -> Button(
+                        onClick = {
+                            createSeed = ""
+                            showCreate = true
+                        },
+                        enabled = api != null,
+                    ) { Text("New") }
                     ResourceSection.Compose -> Button(
                         onClick = { editorState = ComposeEditorState("", "", editing = false) },
                         enabled = api != null,
@@ -465,10 +525,18 @@ fun ResourcesScreen(
                             onClick = { confirmPruneVolumes = true },
                         )
                     }
-                    ResourceSection.Networks -> Button(
-                        onClick = { showCreateNetwork = true },
-                        enabled = api != null,
-                    ) { Text("New") }
+                    ResourceSection.Networks -> {
+                        Button(
+                            onClick = { showCreateNetwork = true },
+                            enabled = api != null,
+                        ) { Text("New") }
+                        CompactAction(
+                            text = "Prune",
+                            enabled = api != null && busyNetwork == null &&
+                                networks.any { !it.builtin && it.usedBy.isEmpty() },
+                            onClick = { confirmPruneNetworks = true },
+                        )
+                    }
                 }
             }
         }
@@ -484,7 +552,7 @@ fun ResourcesScreen(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ResourceSection.values().forEach { item ->
@@ -492,7 +560,7 @@ fun ResourcesScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(38.dp)
+                        .height(34.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(
                             if (selected) {
@@ -533,11 +601,11 @@ fun ResourcesScreen(
             placeholder = {
                 Text(
                     text = section.filterHint,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                 )
             },
-            textStyle = MaterialTheme.typography.bodyMedium,
-            shape = MaterialTheme.shapes.medium,
+            textStyle = TextStyle(fontSize = 13.sp),
+            shape = MaterialTheme.shapes.small,
             trailingIcon = if (filterQuery.isNotEmpty()) {
                 {
                     TextButton(
@@ -550,6 +618,76 @@ fun ResourcesScreen(
             },
             modifier = Modifier.fillMaxWidth(),
         )
+
+        if (section == ResourceSection.Containers && containers.isNotEmpty()) {
+            val pausable = filteredContainers.filter { it.isRunning }
+            val unpausable = filteredContainers.filter { it.isPaused }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                CompactAction(
+                    text = "Pause all (${pausable.size})",
+                    color = WarnAmber,
+                    enabled = busyId == null && pausable.isNotEmpty(),
+                    onClick = {
+                        runBulkContainerAction("Paused", pausable) { engine, c ->
+                            engine.pauseContainer(c.id)
+                        }
+                    },
+                )
+                CompactAction(
+                    text = "Unpause all (${unpausable.size})",
+                    color = OkGreen,
+                    enabled = busyId == null && unpausable.isNotEmpty(),
+                    onClick = {
+                        runBulkContainerAction("Unpaused", unpausable) { engine, c ->
+                            engine.unpauseContainer(c.id)
+                        }
+                    },
+                )
+            }
+            if (busyId == "*") {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+
+        if (section == ResourceSection.Compose && projects.isNotEmpty()) {
+            val pausableProjects = filteredProjects.filter { it.running > 0 }
+            val unpausableProjects = filteredProjects.filter { it.paused > 0 }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                CompactAction(
+                    text = "Pause all (${pausableProjects.size})",
+                    color = WarnAmber,
+                    enabled = busyProject == null && pausableProjects.isNotEmpty(),
+                    onClick = {
+                        runBulkComposeAction("Paused", pausableProjects) { engine, project ->
+                            engine.composePause(project.name)
+                        }
+                    },
+                )
+                CompactAction(
+                    text = "Unpause all (${unpausableProjects.size})",
+                    color = OkGreen,
+                    enabled = busyProject == null && unpausableProjects.isNotEmpty(),
+                    onClick = {
+                        runBulkComposeAction("Unpaused", unpausableProjects) { engine, project ->
+                            engine.composeUnpause(project.name)
+                        }
+                    },
+                )
+            }
+            if (busyProject == "*") {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
 
         if (section == ResourceSection.Images) {
             SectionCard("Pull image") {
@@ -600,7 +738,7 @@ fun ResourcesScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(filteredImages, key = { it.id }) { img ->
                             Card(
@@ -610,8 +748,8 @@ fun ResourcesScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -645,9 +783,17 @@ fun ResourcesScreen(
                                     }
                                     FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
+                                        CompactAction(
+                                            text = "Run",
+                                            color = OkGreen,
+                                            onClick = {
+                                                createSeed = img.repoTags.firstOrNull() ?: img.id
+                                                showCreate = true
+                                            },
+                                        )
                                         CompactAction(
                                             text = "Details",
                                             color = AccentBlue,
@@ -696,7 +842,7 @@ fun ResourcesScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(filteredContainers, key = { it.id }) { c ->
                             val tagColor = stateColor(c.state)
@@ -707,8 +853,8 @@ fun ResourcesScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -855,6 +1001,14 @@ fun ResourcesScreen(
                                                 onClick = { openShell(c) },
                                             )
                                         }
+                                        if (c.isRunning || c.isPaused) {
+                                            CompactAction(
+                                                text = "Kill",
+                                                color = ErrRed,
+                                                enabled = busyId == null,
+                                                onClick = { pendingKill = c },
+                                            )
+                                        }
                                         if (assistantReady) {
                                             CompactAction(
                                                 text = "Assistant",
@@ -895,7 +1049,7 @@ fun ResourcesScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(filteredProjects, key = { it.name }) { project ->
                             val tagColor = composeStatusColor(project.status)
@@ -907,8 +1061,8 @@ fun ResourcesScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -952,7 +1106,11 @@ fun ResourcesScreen(
                                         project.services.joinToString(", ")
                                     }
                                     Text(
-                                        text = "${project.running}/${project.total} running · $services",
+                                        text = buildString {
+                                            append("${project.running}/${project.total} running")
+                                            if (project.paused > 0) append(" · ${project.paused} paused")
+                                            append(" · $services")
+                                        },
                                         fontSize = 12.sp,
                                         lineHeight = 16.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -964,10 +1122,10 @@ fun ResourcesScreen(
                                     }
                                     FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
-                                        if (!project.isRunning) {
+                                        if (!project.isRunning && !project.isPaused) {
                                             CompactAction(
                                                 text = "Start",
                                                 color = OkGreen,
@@ -979,7 +1137,53 @@ fun ResourcesScreen(
                                                 },
                                             )
                                         }
+                                        if (project.running > 0) {
+                                            CompactAction(
+                                                text = "Pause",
+                                                color = WarnAmber,
+                                                enabled = busyProject == null,
+                                                onClick = {
+                                                    runComposeAction(project, "Project ${project.name} paused.") {
+                                                        it.composePause(project.name)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        if (project.paused > 0) {
+                                            CompactAction(
+                                                text = "Unpause",
+                                                color = OkGreen,
+                                                enabled = busyProject == null,
+                                                onClick = {
+                                                    runComposeAction(project, "Project ${project.name} unpaused.") {
+                                                        it.composeUnpause(project.name)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        if (project.activeCount > 0) {
+                                            CompactAction(
+                                                text = "Stop",
+                                                color = WarnAmber,
+                                                enabled = busyProject == null,
+                                                onClick = {
+                                                    runComposeAction(project, "Project ${project.name} stopped.") {
+                                                        it.composeStop(project.name)
+                                                    }
+                                                },
+                                            )
+                                        }
                                         if (project.configFile.isNotBlank()) {
+                                            CompactAction(
+                                                text = "Pull",
+                                                color = AccentBlue,
+                                                enabled = busyProject == null,
+                                                onClick = {
+                                                    runComposeAction(project, "Images pulled.") {
+                                                        it.composePull(project.name)
+                                                    }
+                                                },
+                                            )
                                             CompactAction(
                                                 text = "Update",
                                                 color = AccentBlue,
@@ -987,6 +1191,17 @@ fun ResourcesScreen(
                                                 onClick = {
                                                     runComposeAction(project, "Project ${project.name} updated.") {
                                                         it.composeUp(project.name, pull = true)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        if (project.hasContainers) {
+                                            CompactAction(
+                                                text = "Logs",
+                                                enabled = busyProject == null,
+                                                onClick = {
+                                                    runComposeAction(project, "No logs yet.") {
+                                                        it.composeLogs(project.name)
                                                     }
                                                 },
                                             )
@@ -1089,7 +1304,7 @@ fun ResourcesScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(filteredVolumes, key = { it.name }) { volume ->
                             Card(
@@ -1099,8 +1314,8 @@ fun ResourcesScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1211,7 +1426,7 @@ fun ResourcesScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(filteredNetworks, key = { it.id.ifBlank { it.name } }) { network ->
                             Card(
@@ -1221,8 +1436,8 @@ fun ResourcesScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1270,6 +1485,19 @@ fun ResourcesScreen(
                                             )
                                         }
                                     }
+                                    if (network.options.isNotEmpty()) {
+                                        Text(
+                                            text = network.options.entries.joinToString(" · ") {
+                                                "${it.key}=${it.value}"
+                                            },
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 10.sp,
+                                            lineHeight = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                     if (network.endpoints.isNotEmpty()) {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             network.endpoints.forEach { ep ->
@@ -1290,30 +1518,34 @@ fun ResourcesScreen(
                                     if (busyNetwork == network.name) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    if (assistantReady || !network.builtin) {
-                                        FlowRow(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            if (assistantReady) {
-                                                CompactAction(
-                                                    text = "Assistant",
-                                                    color = AccentBlue,
-                                                    enabled = busyNetwork == null,
-                                                    onClick = {
-                                                        assistantResource = AssistantResource.Network(network)
-                                                    },
-                                                )
-                                            }
-                                            if (!network.builtin) {
-                                                CompactAction(
-                                                    text = "Remove",
-                                                    color = ErrRed,
-                                                    enabled = busyNetwork == null && network.usedBy.isEmpty(),
-                                                    onClick = { pendingNetworkRemove = network },
-                                                )
-                                            }
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        CompactAction(
+                                            text = "Connect",
+                                            color = AccentBlue,
+                                            enabled = busyNetwork == null,
+                                            onClick = { connectionsFor = network },
+                                        )
+                                        if (assistantReady) {
+                                            CompactAction(
+                                                text = "Assistant",
+                                                color = AccentBlue,
+                                                enabled = busyNetwork == null,
+                                                onClick = {
+                                                    assistantResource = AssistantResource.Network(network)
+                                                },
+                                            )
+                                        }
+                                        if (!network.builtin) {
+                                            CompactAction(
+                                                text = "Remove",
+                                                color = ErrRed,
+                                                enabled = busyNetwork == null && network.usedBy.isEmpty(),
+                                                onClick = { pendingNetworkRemove = network },
+                                            )
                                         }
                                     }
                                 }
@@ -1444,9 +1676,14 @@ fun ResourcesScreen(
         CreateContainerDialog(
             api = api,
             networks = networks,
-            onDismiss = { showCreate = false },
+            initialImage = createSeed,
+            onDismiss = {
+                showCreate = false
+                createSeed = ""
+            },
             onCreated = {
                 showCreate = false
+                createSeed = ""
                 refresh()
             },
         )
@@ -1729,15 +1966,15 @@ fun ResourcesScreen(
     }
 
     outputDialog?.let { data ->
-        AlertDialog(
+        CompactDialog(
             onDismissRequest = { outputDialog = null },
             title = { Text(data.title, style = MaterialTheme.typography.titleMedium) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         CompactAction(
                             text = "Copy",
@@ -1771,11 +2008,11 @@ fun ResourcesScreen(
     }
 
     logsFor?.let { target ->
-        AlertDialog(
+        CompactDialog(
             onDismissRequest = { logsFor = null },
             title = { Text("Logs · ${target.name}", style = MaterialTheme.typography.titleMedium) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1867,6 +2104,87 @@ fun ResourcesScreen(
             },
         )
     }
+
+    pendingKill?.let { target ->
+        ConfirmActionDialog(
+            title = "Kill container?",
+            message = "Sends SIGKILL to '${target.name}'. The container stops immediately and unsaved data may be lost.",
+            confirmLabel = "Kill",
+            onDismiss = { pendingKill = null },
+            onConfirm = {
+                pendingKill = null
+                if (api == null) {
+                    error = "Engine is stopped"
+                } else {
+                    scope.launch {
+                        busyId = target.id
+                        error = null
+                        try {
+                            withContext(Dispatchers.IO) { api.killContainer(target.id, "KILL") }
+                            message = "Killed ${target.name}"
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busyId = null
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    connectionsFor?.let { selected ->
+        if (api != null) {
+            val latest = networks.firstOrNull { it.name == selected.name } ?: selected
+            NetworkConnectionDialog(
+                api = api,
+                network = latest,
+                containers = containers,
+                onDismiss = { connectionsFor = null },
+                onChanged = { refresh() },
+            )
+        }
+    }
+
+    if (confirmPruneNetworks) {
+        ConfirmActionDialog(
+            title = "Prune unused networks?",
+            message = "Removes every unused non-built-in network. Compose networks for stopped projects may be removed.",
+            confirmLabel = "Prune",
+            onDismiss = { confirmPruneNetworks = false },
+            onConfirm = {
+                confirmPruneNetworks = false
+                if (api == null) {
+                    error = "Engine is stopped"
+                } else {
+                    scope.launch {
+                        busyNetwork = "*"
+                        error = null
+                        try {
+                            val result = withContext(Dispatchers.IO) { api.pruneNetworks() }
+                            val text = if (result.deleted.isEmpty()) {
+                                "No unused networks."
+                            } else {
+                                "Deleted ${formatCount(result.deleted.size, "network")}\n\n" +
+                                    result.deleted.joinToString("\n")
+                            }
+                            outputDialog = OutputDialogData("Networks pruned", text)
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busyNetwork = null
+                        }
+                    }
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1874,11 +2192,12 @@ fun ResourcesScreen(
 private fun CreateContainerDialog(
     api: EngineApi,
     networks: List<NetworkInfo>,
+    initialImage: String = "",
     onDismiss: () -> Unit,
     onCreated: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var image by remember { mutableStateOf("") }
+    var image by remember(initialImage) { mutableStateOf(initialImage) }
     var name by remember { mutableStateOf("") }
     var command by remember { mutableStateOf("") }
     var binds by remember { mutableStateOf("") }
@@ -1893,7 +2212,7 @@ private fun CreateContainerDialog(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    CompactDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("New container", style = MaterialTheme.typography.titleMedium) },
         text = {
@@ -2084,7 +2403,7 @@ private fun CreateVolumeDialog(
     val trimmedName = name.trim()
     val nameValid = volumeNameRegex.matches(trimmedName)
 
-    AlertDialog(
+    CompactDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("New volume", style = MaterialTheme.typography.titleMedium) },
         text = {
@@ -2167,7 +2486,7 @@ private fun CreateNetworkDialog(
     val nameValid = networkNameRegex.matches(trimmedName)
     val gatewayNeedsSubnet = trimmedGateway.isNotEmpty() && trimmedSubnet.isEmpty()
 
-    AlertDialog(
+    CompactDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("New network", style = MaterialTheme.typography.titleMedium) },
         text = {

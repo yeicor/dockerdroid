@@ -665,29 +665,22 @@ func demuxDockerLogs(data []byte) string {
 	return string(data)
 }
 
-func (b *bridge) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
-	ref := r.PathValue("ref")
-	tail := r.URL.Query().Get("tail")
+func (b *bridge) containerLogsText(ctx context.Context, ref, tail string) (string, error) {
 	if tail == "" {
 		tail = "200"
 	}
 	path := fmt.Sprintf("/containers/%s/logs?stdout=1&stderr=1&tail=%s", url.PathEscape(ref), url.QueryEscape(tail))
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
 	resp, err := b.d.doRaw(ctx, "GET", path, nil, nil)
 	if err != nil {
-		writeDockerErr(w, err)
-		return
+		return "", err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		writeDockerErr(w, err)
-		return
+		return "", err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		writeErr(w, resp.StatusCode, dockerErrorMessage(data, resp.StatusCode))
-		return
+		return "", &dockerStatusError{Status: resp.StatusCode, Message: dockerErrorMessage(data, resp.StatusCode)}
 	}
 	text := demuxDockerLogs(data)
 	var inspect struct {
@@ -697,6 +690,22 @@ func (b *bridge) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, _, err := b.d.doJSON(5*time.Second, "GET", "/containers/"+url.PathEscape(ref)+"/json", nil, &inspect); err == nil && inspect.Config.Tty {
 		text = string(data)
+	}
+	return text, nil
+}
+
+func (b *bridge) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	tail := r.URL.Query().Get("tail")
+	if tail == "" {
+		tail = "200"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	text, err := b.containerLogsText(ctx, ref, tail)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = io.WriteString(w, text)

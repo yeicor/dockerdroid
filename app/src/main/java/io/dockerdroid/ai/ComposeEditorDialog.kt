@@ -5,7 +5,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,9 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -120,6 +121,7 @@ fun ComposeEditorDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val yamlTransform = remember { YamlVisualTransformation() }
     var name by remember { mutableStateOf(state.name) }
     var content by remember { mutableStateOf(state.content) }
     var startAfterSave by remember { mutableStateOf(!state.editing) }
@@ -128,6 +130,9 @@ fun ComposeEditorDialog(
     var confirmDiscard by remember { mutableStateOf(false) }
     val normalizedName = name.trim()
     val nameValid = composeNameRegex.matches(normalizedName)
+    val lineCount = if (content.isEmpty()) 0 else content.count { it == '\n' } + 1
+    val byteCount = content.toByteArray(Charsets.UTF_8).size
+    val contentTooLarge = byteCount > MAX_COMPOSE_BYTES
 
     fun requestDismiss() {
         if (busy) return
@@ -176,27 +181,30 @@ fun ComposeEditorDialog(
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (state.editing) "Edit compose file" else "New Compose project",
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
                         )
                         Text(
-                            text = "Saved in app-private Compose storage.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "$lineCount lines · $byteCount B · stored app-privately" +
+                                if (contentTooLarge) " · over 256 KiB limit" else "",
+                            fontSize = 10.sp,
+                            color = if (contentTooLarge) ErrRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
                         )
                     }
                     CompactAction(
-                        text = "Import file",
+                        text = "Import",
                         enabled = !busy,
                         color = AccentBlue,
                         onClick = { importLauncher.launch(arrayOf("*/*")) },
@@ -206,17 +214,19 @@ fun ComposeEditorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Project name") },
-                    placeholder = { Text("myapp") },
+                    label = { Text("Project name", fontSize = 12.sp) },
+                    placeholder = { Text("myapp", fontSize = 13.sp) },
                     singleLine = true,
+                    textStyle = TextStyle(fontSize = 13.sp),
                     enabled = !state.editing && !busy,
                     isError = name.isNotEmpty() && !nameValid,
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (name.isNotEmpty() && !nameValid) {
                     Text(
                         text = "Use lowercase letters, digits, '-' or '_'.",
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         color = ErrRed,
                     )
                 }
@@ -225,14 +235,13 @@ fun ComposeEditorDialog(
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = "Templates",
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(end = 2.dp),
                         )
                         composeTemplates.forEach { (label, yaml) ->
                             CompactAction(
@@ -250,28 +259,65 @@ fun ComposeEditorDialog(
                 }
                 error?.let { NoticeBanner(it, ErrRed) }
 
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    label = { Text("compose.yaml") },
-                    placeholder = {
-                        Text("services:\n  app:\n    image: alpine:latest\n    command: sleep 3600")
-                    },
-                    textStyle = TextStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                    ),
-                    enabled = !busy,
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                )
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+                    ),
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Text(
+                            text = "compose.yaml",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp, top = 5.dp, end = 8.dp),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            BasicTextField(
+                                value = content,
+                                onValueChange = { content = it },
+                                enabled = !busy,
+                                textStyle = TextStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(AccentBlue),
+                                visualTransformation = yamlTransform,
+                                modifier = Modifier.fillMaxSize(),
+                                decorationBox = { innerTextField ->
+                                    if (content.isEmpty()) {
+                                        Text(
+                                            text = "services:\n  app:\n    image: alpine:latest\n    command: sleep 3600",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        )
+                                    }
+                                    innerTextField()
+                                },
+                            )
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Checkbox(
                         checked = startAfterSave,
@@ -280,21 +326,16 @@ fun ComposeEditorDialog(
                     )
                     Text(
                         text = "Start after save",
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         modifier = Modifier.weight(1f),
                     )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                ) {
                     OutlinedButton(
                         onClick = { requestDismiss() },
                         enabled = !busy,
-                    ) { Text("Cancel") }
+                    ) { Text("Cancel", fontSize = 12.sp) }
                     Button(
-                        enabled = !busy && normalizedName.isNotEmpty() && nameValid && content.isNotBlank(),
+                        enabled = !busy && normalizedName.isNotEmpty() && nameValid &&
+                            content.isNotBlank() && !contentTooLarge,
                         onClick = {
                             scope.launch {
                                 busy = true
@@ -316,11 +357,12 @@ fun ComposeEditorDialog(
                         },
                     ) {
                         Text(
-                            when {
+                            fontSize = 12.sp,
+                            text = when {
                                 busy -> "Working…"
                                 startAfterSave -> "Save & start"
                                 else -> "Save"
-                            }
+                            },
                         )
                     }
                 }
@@ -329,7 +371,7 @@ fun ComposeEditorDialog(
     }
 
     if (confirmDiscard) {
-        AlertDialog(
+        CompactDialog(
             onDismissRequest = { confirmDiscard = false },
             title = { Text("Discard changes?", style = MaterialTheme.typography.titleMedium) },
             text = { Text("Unsaved compose file changes will be lost.") },

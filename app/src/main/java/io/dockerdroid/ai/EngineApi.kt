@@ -160,9 +160,12 @@ data class ComposeProject(
     val total: Int,
     val services: List<String>,
     val updatedAt: Long,
+    val paused: Int = 0,
 ) {
     val isRunning: Boolean get() = status == "running"
+    val isPaused: Boolean get() = status == "paused"
     val hasContainers: Boolean get() = total > 0
+    val activeCount: Int get() = running + paused
     val fileName: String get() = configFile.substringAfterLast('/')
 }
 
@@ -212,9 +215,15 @@ data class NetworkInfo(
     val endpoints: List<NetworkEndpoint>,
     val usedBy: List<String>,
     val project: String,
+    val labels: Map<String, String> = emptyMap(),
+    val options: Map<String, String> = emptyMap(),
 ) {
     val shortId: String get() = id.take(12)
 }
+
+data class NetworkPruneResult(
+    val deleted: List<String>,
+)
 
 data class SecureSessionStatus(
     val configured: Boolean,
@@ -452,6 +461,7 @@ private fun parseComposeProject(o: JSONObject): ComposeProject = ComposeProject(
     total = o.optInt("total"),
     services = o.arrayVal("services").strings(),
     updatedAt = o.longVal("updatedAt"),
+    paused = o.optInt("paused"),
 )
 
 private fun parseVolume(o: JSONObject): VolumeInfo = VolumeInfo(
@@ -498,6 +508,8 @@ private fun parseNetwork(o: JSONObject): NetworkInfo {
         endpoints = endpoints,
         usedBy = o.arrayVal("usedBy").strings(),
         project = o.str("project"),
+        labels = parseStringMap(o.optJSONObject("labels")),
+        options = parseStringMap(o.optJSONObject("options")),
     )
 }
 
@@ -793,6 +805,33 @@ class EngineApi(val handshake: Handshake) {
             request("POST", "/v1/compose/projects/${seg(name)}/restart", JSONObject(), timeoutMs = 600_000)
         ).str("output")
 
+    fun composeStop(name: String): String =
+        JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/stop", JSONObject(), timeoutMs = 600_000)
+        ).str("output")
+
+    fun composePause(name: String): String =
+        JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/pause", JSONObject(), timeoutMs = 120_000)
+        ).str("output")
+
+    fun composeUnpause(name: String): String =
+        JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/unpause", JSONObject(), timeoutMs = 120_000)
+        ).str("output")
+
+    fun composePull(name: String): String =
+        JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/pull", JSONObject(), timeoutMs = 600_000)
+        ).str("output")
+
+    fun composeLogs(name: String, tail: Int = 200): String =
+        request(
+            "GET",
+            "/v1/compose/projects/${seg(name)}/logs?tail=$tail",
+            timeoutMs = 60_000,
+        )
+
     fun listVolumes(): List<VolumeInfo> {
         val arr = JSONObject(request("GET", "/v1/volumes")).arrayVal("volumes")
         val out = ArrayList<VolumeInfo>(arr.length())
@@ -848,6 +887,22 @@ class EngineApi(val handshake: Handshake) {
 
     fun removeNetwork(name: String) {
         request("DELETE", "/v1/networks/${seg(name)}", timeoutMs = 60_000)
+    }
+
+    fun connectNetwork(name: String, container: String, ipv4: String = "") {
+        val body = JSONObject().put("container", container)
+        if (ipv4.isNotBlank()) body.put("ipv4Address", ipv4)
+        request("POST", "/v1/networks/${seg(name)}/connect", body, timeoutMs = 60_000)
+    }
+
+    fun disconnectNetwork(name: String, container: String, force: Boolean = false) {
+        val body = JSONObject().put("container", container).put("force", force)
+        request("POST", "/v1/networks/${seg(name)}/disconnect", body, timeoutMs = 60_000)
+    }
+
+    fun pruneNetworks(): NetworkPruneResult {
+        val o = JSONObject(request("POST", "/v1/networks/prune", JSONObject(), timeoutMs = 120_000))
+        return NetworkPruneResult(deleted = o.arrayVal("deleted").strings())
     }
 
     fun logs(ref: String, tail: Int = 200): String =

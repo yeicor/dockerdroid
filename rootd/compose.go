@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,6 +28,7 @@ type composeProject struct {
 	Managed    bool     `json:"managed"`
 	ConfigFile string   `json:"configFile"`
 	Running    int      `json:"running"`
+	Paused     int      `json:"paused"`
 	Total      int      `json:"total"`
 	Services   []string `json:"services"`
 	UpdatedAt  int64    `json:"updatedAt"`
@@ -35,6 +37,7 @@ type composeProject struct {
 type composeProjectSummary struct {
 	project    composeProject
 	running    int
+	paused     int
 	total      int
 	services   map[string]bool
 	configFile string
@@ -49,18 +52,25 @@ func (b *bridge) registerComposeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/compose/projects/{name}/up", b.handleComposeUp)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/down", b.handleComposeDown)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/restart", b.handleComposeRestart)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/stop", b.handleComposeStop)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/pause", b.handleComposePause)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/unpause", b.handleComposeUnpause)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/pull", b.handleComposePull)
+	mux.HandleFunc("GET /v1/compose/projects/{name}/logs", b.handleComposeLogs)
 }
 
-func composeStatus(running, total int) string {
+func composeStatus(running, paused, total int) string {
 	switch {
 	case total == 0:
 		return "stopped"
 	case running == total:
 		return "running"
-	case running > 0:
-		return "partial"
-	default:
+	case running == 0 && paused == 0:
 		return "stopped"
+	case running == 0 && paused == total:
+		return "paused"
+	default:
+		return "partial"
 	}
 }
 
@@ -72,10 +82,11 @@ func (s *composeProjectSummary) view() composeProject {
 	sort.Strings(services)
 	return composeProject{
 		Name:       s.project.Name,
-		Status:     composeStatus(s.running, s.total),
+		Status:     composeStatus(s.running, s.paused, s.total),
 		Managed:    s.project.Managed,
 		ConfigFile: s.configFile,
 		Running:    s.running,
+		Paused:     s.paused,
 		Total:      s.total,
 		Services:   services,
 		UpdatedAt:  s.updatedAt,
@@ -168,8 +179,11 @@ func (b *bridge) composeProjects() ([]composeProject, error) {
 		}
 		s := ensure(project)
 		s.total++
-		if strings.ToLower(asString(item["State"])) == "running" {
+		switch strings.ToLower(asString(item["State"])) {
+		case "running":
 			s.running++
+		case "paused":
+			s.paused++
 		}
 		if service := labels["com.docker.compose.service"]; service != "" {
 			s.services[service] = true
@@ -597,4 +611,232 @@ func (b *bridge) handleComposeRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+type composeContainer struct {
+	ID    string
+	Name  string
+	State string
+}
+
+func (b *bridge) composeContainers(name string) ([]composeContainer, error) {
+	items, err := b.d.listContainers(true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]composeContainer, 0)
+	for _, item := range items {
+		labels := stringMap(item["Labels"])
+		if labels["com.docker.compose.project"] != name {
+			continue
+		}
+		id := asString(item["Id"])
+		if id == "" {
+			continue
+		}
+		name := ""
+		if names := stringSlice(item["Names"]); len(names) > 0 {
+			name = strings.TrimPrefix(names[0], "/")
+		}
+		out = append(out, composeContainer{
+			ID:    id,
+			Name:  name,
+			State: strings.ToLower(asString(item["State"])),
+		})
+	}
+	return out, nil
+}
+
+func (b *bridge) handleComposeStop(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+	defer cancel()
+	if file != "" {
+		out, err := b.runCompose(ctx, name, file, "stop")
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"output": out})
+		return
+	}
+	items, err := b.composeContainers(name)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	stopped := 0
+	for _, c := range items {
+		if c.State == "paused" {
+			_, _, _ = b.d.doJSON(15*time.Second, "POST", "/containers/"+url.PathEscape(c.ID)+"/unpause", nil, nil)
+		}
+		if c.State != "running" && c.State != "paused" {
+			continue
+		}
+		if _, _, err := b.d.doJSON(90*time.Second, "POST", "/containers/"+url.PathEscape(c.ID)+"/stop?t=8", nil, nil); err != nil {
+			writeDockerErr(w, err)
+			return
+		}
+		stopped++
+	}
+	out := fmt.Sprintf("Stopped %d container(s) for project %s.", stopped, name)
+	if stopped == 0 {
+		out = "No running containers for this project."
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+func (b *bridge) handleComposeContainerStateAction(w http.ResponseWriter, r *http.Request, action string) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	if _, err := b.findComposeProject(name); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	items, err := b.composeContainers(name)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	want, verb, past := "running", "Pause", "Paused"
+	if action == "unpause" {
+		want, verb, past = "paused", "Unpause", "Unpaused"
+	}
+	affected := 0
+	for _, c := range items {
+		if c.State != want {
+			continue
+		}
+		if _, _, err := b.d.doJSON(30*time.Second, "POST", "/containers/"+url.PathEscape(c.ID)+"/"+action, nil, nil); err != nil {
+			writeDockerErr(w, err)
+			return
+		}
+		affected++
+	}
+	out := fmt.Sprintf("%s %d container(s).", past, affected)
+	if affected == 0 {
+		out = fmt.Sprintf("No %s containers to %s.", want, strings.ToLower(verb))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+func (b *bridge) handleComposePause(w http.ResponseWriter, r *http.Request) {
+	b.handleComposeContainerStateAction(w, r, "pause")
+}
+
+func (b *bridge) handleComposeUnpause(w http.ResponseWriter, r *http.Request) {
+	b.handleComposeContainerStateAction(w, r, "unpause")
+}
+
+func (b *bridge) handleComposePull(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	if file == "" {
+		writeErr(w, http.StatusBadRequest, "compose file not found for this project")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+	defer cancel()
+	out, err := b.runCompose(ctx, name, file, "pull")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+func (b *bridge) handleComposeLogs(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	tail := 200
+	if raw := strings.TrimSpace(r.URL.Query().Get("tail")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			tail = parsed
+		}
+	}
+	if tail < 1 {
+		tail = 1
+	}
+	if tail > 2000 {
+		tail = 2000
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	if file != "" {
+		out, err := b.runCompose(ctx, name, file, "logs", "--no-color", "--tail", strconv.Itoa(tail))
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = fmt.Fprint(w, capOutput(out, 256*1024))
+		return
+	}
+	items, err := b.composeContainers(name)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	parts := make([]string, 0, len(items))
+	for _, c := range items {
+		text, err := b.containerLogsText(ctx, c.ID, strconv.Itoa(tail))
+		if err != nil {
+			continue
+		}
+		label := c.Name
+		if label == "" {
+			label = c.ID[:min(12, len(c.ID))]
+		}
+		parts = append(parts, "==> "+label+" <==\n"+strings.TrimRight(text, "\r\n"))
+	}
+	out := strings.Join(parts, "\n\n")
+	if out == "" {
+		out = "No container logs for this project."
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = fmt.Fprint(w, capOutput(out, 256*1024))
 }

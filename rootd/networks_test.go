@@ -121,6 +121,31 @@ func TestMapNetworkFromRaw(t *testing.T) {
 	}
 }
 
+func TestNormalizeNetworkEndpointRequest(t *testing.T) {
+	got, err := normalizeNetworkEndpointRequest(networkEndpointRequest{
+		Container:   "  web  ",
+		IPv4Address: " 172.20.0.9 ",
+		Force:       true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.Container != "web" || got.IPv4Address != "172.20.0.9" || !got.Force {
+		t.Fatalf("normalized = %#v", got)
+	}
+	bad := []networkEndpointRequest{
+		{Container: ""},
+		{Container: "-bad"},
+		{Container: "web", IPv4Address: "not-an-ip"},
+		{Container: "web", IPv4Address: "fd00::1"},
+	}
+	for _, req := range bad {
+		if _, err := normalizeNetworkEndpointRequest(req); err == nil {
+			t.Fatalf("expected error for %#v", req)
+		}
+	}
+}
+
 func TestSortNetworks(t *testing.T) {
 	items := []networkInfo{
 		{Name: "zeta"},

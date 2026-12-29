@@ -28,17 +28,21 @@ func TestComposeNameFromFile(t *testing.T) {
 }
 
 func TestComposeStatus(t *testing.T) {
-	if got := composeStatus(0, 0); got != "stopped" {
-		t.Fatalf("empty status = %q", got)
+	cases := []struct {
+		running, paused, total int
+		want                   string
+	}{
+		{0, 0, 0, "stopped"},
+		{2, 0, 2, "running"},
+		{1, 1, 2, "partial"},
+		{0, 2, 2, "paused"},
+		{0, 1, 2, "partial"},
+		{0, 0, 2, "stopped"},
 	}
-	if got := composeStatus(2, 2); got != "running" {
-		t.Fatalf("full status = %q", got)
-	}
-	if got := composeStatus(1, 2); got != "partial" {
-		t.Fatalf("partial status = %q", got)
-	}
-	if got := composeStatus(0, 2); got != "stopped" {
-		t.Fatalf("stopped status = %q", got)
+	for _, tc := range cases {
+		if got := composeStatus(tc.running, tc.paused, tc.total); got != tc.want {
+			t.Fatalf("composeStatus(%d,%d,%d) = %q, want %q", tc.running, tc.paused, tc.total, got, tc.want)
+		}
 	}
 }
 
@@ -63,6 +67,7 @@ func TestComposeProjectViewSortsServices(t *testing.T) {
 	summary := &composeProjectSummary{
 		project:    composeProject{Name: "demo", Managed: true},
 		running:    1,
+		paused:     1,
 		total:      2,
 		services:   map[string]bool{"web": true, "api": true},
 		configFile: composeDir + "/demo.yaml",
@@ -75,6 +80,7 @@ func TestComposeProjectViewSortsServices(t *testing.T) {
 		Managed:    true,
 		ConfigFile: composeDir + "/demo.yaml",
 		Running:    1,
+		Paused:     1,
 		Total:      2,
 		Services:   []string{"api", "web"},
 		UpdatedAt:  1234,

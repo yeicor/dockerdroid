@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -120,7 +119,7 @@ fun BuildImageDialog(
         }
     }
 
-    AlertDialog(
+    CompactDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Build image", style = MaterialTheme.typography.titleMedium) },
         text = {
@@ -128,7 +127,7 @@ fun BuildImageDialog(
                 modifier = Modifier
                     .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 OutlinedTextField(
                     value = context,
@@ -140,8 +139,8 @@ fun BuildImageDialog(
                 )
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     CompactAction("/workspace", enabled = !busy, onClick = { context = "/workspace" })
                     CompactAction("/compose", enabled = !busy, onClick = { context = "/compose" })
