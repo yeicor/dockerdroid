@@ -114,6 +114,7 @@ fun ContainerDetailDialog(
     onLogs: () -> Unit,
     onShell: () -> Unit,
     onFiles: () -> Unit,
+    onAssistant: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var showMonitor by remember(target.id) { mutableStateOf(false) }
@@ -199,6 +200,13 @@ fun ContainerDetailDialog(
                         },
                     )
                     CompactAction(text = "Logs", onClick = onLogs)
+                    if (onAssistant != null) {
+                        CompactAction(
+                            text = "Assistant",
+                            color = AccentBlue,
+                            onClick = onAssistant,
+                        )
+                    }
                     if (target.isRunning) {
                         CompactAction(text = "Shell", color = AccentBlue, onClick = onShell)
                         CompactAction(
@@ -318,6 +326,7 @@ fun ComposeProjectDetailDialog(
     onOpenEditor: (String) -> Unit,
     onOutput: (String, String) -> Unit,
     onOpenFiles: (String) -> Unit,
+    onAssistant: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -469,6 +478,14 @@ fun ComposeProjectDetailDialog(
                             color = WarnAmber,
                             enabled = busy == null,
                             onClick = { confirmDown = true },
+                        )
+                    }
+                    if (onAssistant != null) {
+                        CompactAction(
+                            text = "Assistant",
+                            color = AccentBlue,
+                            enabled = busy == null,
+                            onClick = onAssistant,
                         )
                     }
                 }

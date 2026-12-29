@@ -197,6 +197,7 @@ fun ImageDetailsDialog(
     api: EngineApi,
     image: ImageInfo,
     onDismiss: () -> Unit,
+    onAssistant: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val ref = image.repoTags.firstOrNull() ?: image.id
@@ -248,6 +249,13 @@ fun ImageDetailsDialog(
                                 copyTextToClipboard(context, "Image inspect", imageDetailText(d))
                             },
                         )
+                        if (onAssistant != null) {
+                            CompactAction(
+                                text = "Assistant",
+                                color = AccentBlue,
+                                onClick = onAssistant,
+                            )
+                        }
                     }
                     SelectionContainer {
                         Text(

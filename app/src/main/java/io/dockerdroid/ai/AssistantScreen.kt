@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,7 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -507,7 +510,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             }
 
             SectionCard(
-                title = "Configuration",
+                title = "${basePreset.provider.label} settings",
                 trailing = {
                     CompactAction(
                         text = "Save",
@@ -541,6 +544,10 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+
+            if (basePreset.provider == AssistantProvider.OPENCODE && AppPrefs.developerMode(context)) {
+                OpenCodeDevSession(status)
             }
 
             if (container != null) {
@@ -632,6 +639,7 @@ fun AssistantQuickDialog(
     onDismiss: () -> Unit,
     onOpenTerminal: () -> Unit,
     onOpenAssistant: () -> Unit,
+    resource: AssistantResource? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -651,7 +659,13 @@ fun AssistantQuickDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("${provider.label} assistant", style = MaterialTheme.typography.titleMedium) },
+        title = {
+            Text(
+                if (resource == null) "${provider.label} assistant" else "Assistant · ${resource.title}",
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -659,6 +673,14 @@ fun AssistantQuickDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (resource != null) {
+                    Text(
+                        resource.summary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 OutlinedTextField(
                     value = workdir,
                     onValueChange = { workdir = it },
@@ -691,14 +713,18 @@ fun AssistantQuickDialog(
                 OutlinedTextField(
                     value = task,
                     onValueChange = { task = it },
-                    label = { Text("Task (optional)") },
+                    label = { Text(if (resource == null) "Task (optional)" else "Ask / request (optional)") },
                     singleLine = false,
                     maxLines = 4,
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    "Writes .dockerdroid/assistant-context.md · Docker, Compose and Buildx available.",
+                    if (resource == null) {
+                        "Writes .dockerdroid/assistant-context.md · Docker, Compose and Buildx available."
+                    } else {
+                        "Resource context included · Docker, Compose and Buildx available."
+                    },
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                     color = DimText,
@@ -726,7 +752,8 @@ fun AssistantQuickDialog(
                                     throw IOException("Could not create workdir $ws")
                                 }
                                 if (!dir.isDirectory) throw IOException("Workdir is not a directory: $ws")
-                                writeAssistantContext(preset, ws, workspaceRoot, task)
+                                val resourceContext = resource?.buildContext(api)
+                                writeAssistantContext(preset, ws, workspaceRoot, task, resourceContext)
                             }
                             val info = withContext(Dispatchers.IO) {
                                 ensureAssistantRunning(
@@ -780,6 +807,322 @@ fun AssistantFab(onClick: () -> Unit) {
                 painter = painterResource(R.drawable.ic_tab_opencode),
                 contentDescription = "Assistant",
                 modifier = Modifier.size(21.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OpenCodeDevSession(status: EngineStatus) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val running = status as? EngineStatus.Running
+
+    var secureStatus by remember { mutableStateOf<SecureSessionStatus?>(null) }
+    var secureFieldsLoaded by remember { mutableStateOf(false) }
+    var secureEnabled by remember { mutableStateOf(AppPrefs.secureSessionEnabled(context)) }
+    var secureRepo by remember { mutableStateOf(AppPrefs.secureSessionRepository(context)) }
+    var secureWorkflow by remember { mutableStateOf(AppPrefs.secureSessionWorkflow(context)) }
+    var secureRef by remember { mutableStateOf(AppPrefs.secureSessionRef(context)) }
+    var securePort by remember { mutableStateOf(AppPrefs.secureSessionProxyPort(context).toString()) }
+    var secureToken by remember { mutableStateOf("") }
+    var secureVaultKey by remember { mutableStateOf("") }
+    var sessionMessage by remember { mutableStateOf<String?>(null) }
+    var sessionError by remember { mutableStateOf<String?>(null) }
+    var sessionBusy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(status) {
+        val active = status as? EngineStatus.Running
+        if (active == null) {
+            secureStatus = null
+            secureFieldsLoaded = false
+            return@LaunchedEffect
+        }
+        val api = EngineApi(active.handshake)
+        while (isActive) {
+            try {
+                val st = withContext(Dispatchers.IO) { api.secureSessionStatus() }
+                secureStatus = st
+                if (!secureFieldsLoaded) {
+                    secureRepo = st.repository
+                    secureWorkflow = st.workflow
+                    secureRef = st.ref
+                    securePort = st.proxyPort.toString()
+                    secureEnabled = st.enabled
+                    secureFieldsLoaded = true
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+            delay(3000)
+        }
+    }
+
+    val secureTag = when {
+        secureEnabled && secureStatus?.state == "active" -> "active" to OkGreen
+        secureEnabled && running == null -> "stopped" to DimText
+        secureEnabled -> (secureStatus?.state?.ifBlank { "starting" } ?: "starting") to WarnAmber
+        secureStatus?.configured == true -> "disabled" to DimText
+        else -> "off" to DimText
+    }
+
+    CollapsibleCard(
+        title = "Dev session",
+        initiallyExpanded = false,
+        trailing = { SmallTag(secureTag.first, secureTag.second) },
+    ) {
+        val st = secureStatus
+        OutlinedTextField(
+            value = secureRepo,
+            onValueChange = { secureRepo = it },
+            label = { Text("Repository") },
+            placeholder = { Text("owner/repo") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = secureWorkflow,
+                onValueChange = { secureWorkflow = it },
+                label = { Text("Workflow") },
+                singleLine = true,
+                modifier = Modifier.weight(1.3f),
+            )
+            OutlinedTextField(
+                value = secureRef,
+                onValueChange = { secureRef = it },
+                label = { Text("Ref") },
+                singleLine = true,
+                modifier = Modifier.weight(0.9f),
+            )
+        }
+        OutlinedTextField(
+            value = securePort,
+            onValueChange = { securePort = it.filter(Char::isDigit) },
+            label = { Text("Port") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = secureToken,
+            onValueChange = { secureToken = it },
+            label = { Text("GitHub token") },
+            placeholder = {
+                Text(if (st?.hasGithubToken == true) "Configured" else "github_pat_…")
+            },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = secureVaultKey,
+            onValueChange = { secureVaultKey = it },
+            label = { Text("Vault key") },
+            placeholder = {
+                Text(if (st?.hasVaultKey == true) "Configured" else "Base64url key")
+            },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Enabled",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = secureEnabled,
+                onCheckedChange = { secureEnabled = it },
+                enabled = !sessionBusy,
+            )
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                enabled = !sessionBusy,
+                onClick = {
+                    val api = running?.let { EngineApi(it.handshake) }
+                    if (api == null) {
+                        sessionError = "Start the engine first"
+                        sessionMessage = null
+                    } else {
+                        val port = securePort.trim().toIntOrNull()
+                        val repo = secureRepo.trim()
+                        val tokenInput = secureToken.trim()
+                        val keyInput = secureVaultKey.trim()
+                        val containerName = AppPrefs.openCodeName(context)
+                        val workflowName = secureWorkflow.trim().ifBlank { "session.yml" }
+                        val gitRef = secureRef.trim().ifBlank { "main" }
+                        when {
+                            repo.isEmpty() || !repo.contains('/') -> {
+                                sessionError = "Invalid repository"
+                                sessionMessage = null
+                            }
+                            port == null || port !in 1024..65535 -> {
+                                sessionError = "Port 1024–65535"
+                                sessionMessage = null
+                            }
+                            secureEnabled && tokenInput.isEmpty() && st?.hasGithubToken != true -> {
+                                sessionError = "Token required"
+                                sessionMessage = null
+                            }
+                            secureEnabled && keyInput.isEmpty() && st?.hasVaultKey != true -> {
+                                sessionError = "Vault key required"
+                                sessionMessage = null
+                            }
+                            else -> {
+                                scope.launch {
+                                    sessionBusy = true
+                                    try {
+                                        val result = withContext(Dispatchers.IO) {
+                                            api.configureSecureSession(
+                                                enabled = secureEnabled,
+                                                repository = repo,
+                                                workflow = workflowName,
+                                                ref = gitRef,
+                                                container = containerName,
+                                                githubToken = tokenInput,
+                                                vaultKey = keyInput,
+                                                proxyPort = port,
+                                            )
+                                        }
+                                        AppPrefs.setSecureSessionEnabled(context, secureEnabled)
+                                        AppPrefs.setSecureSessionRepository(context, repo)
+                                        AppPrefs.setSecureSessionWorkflow(context, workflowName)
+                                        AppPrefs.setSecureSessionRef(context, gitRef)
+                                        AppPrefs.setSecureSessionProxyPort(context, port)
+                                        secureStatus = result
+                                        secureToken = ""
+                                        secureVaultKey = ""
+                                        secureFieldsLoaded = true
+                                        try {
+                                            secureStatus = withContext(Dispatchers.IO) { api.secureSessionStatus() }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                        }
+                                        sessionMessage = if (secureEnabled) "Saved" else "Disabled"
+                                        sessionError = null
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        sessionError = e.message ?: e.toString()
+                                    } finally {
+                                        sessionBusy = false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            ) { Text("Save") }
+            OutlinedButton(
+                enabled = !sessionBusy && running != null && st?.configured == true,
+                onClick = {
+                    val api = running?.let { EngineApi(it.handshake) }
+                    if (api == null) {
+                        sessionError = "Start the engine first"
+                    } else {
+                        scope.launch {
+                            sessionBusy = true
+                            try {
+                                val result = withContext(Dispatchers.IO) { api.restartSecureSession() }
+                                secureStatus = result
+                                sessionMessage = "Restart requested"
+                                sessionError = null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                sessionError = e.message ?: e.toString()
+                            } finally {
+                                sessionBusy = false
+                            }
+                        }
+                    }
+                },
+            ) { Text("Restart") }
+            OutlinedButton(
+                enabled = !sessionBusy && running != null,
+                onClick = {
+                    val api = running?.let { EngineApi(it.handshake) }
+                    if (api == null) {
+                        sessionError = "Start the engine first"
+                    } else {
+                        val port = securePort.trim().toIntOrNull() ?: AppPrefs.secureSessionProxyPort(context)
+                        val containerName = AppPrefs.openCodeName(context)
+                        val workflowName = secureWorkflow.trim().ifBlank { "session.yml" }
+                        val gitRef = secureRef.trim().ifBlank { "main" }
+                        scope.launch {
+                            sessionBusy = true
+                            try {
+                                val result = withContext(Dispatchers.IO) {
+                                    api.configureSecureSession(
+                                        enabled = false,
+                                        repository = secureRepo.trim(),
+                                        workflow = workflowName,
+                                        ref = gitRef,
+                                        container = containerName,
+                                        proxyPort = port,
+                                        clearCredentials = true,
+                                    )
+                                }
+                                secureStatus = result
+                                secureEnabled = false
+                                secureToken = ""
+                                secureVaultKey = ""
+                                AppPrefs.setSecureSessionEnabled(context, false)
+                                sessionMessage = "Disabled; credentials cleared"
+                                sessionError = null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                sessionError = e.message ?: e.toString()
+                            } finally {
+                                sessionBusy = false
+                            }
+                        }
+                    }
+                },
+            ) { Text("Disable & forget") }
+        }
+        sessionMessage?.let { NoticeBanner(it, OkGreen) }
+        sessionError?.let { NoticeBanner(it, ErrRed) }
+        st?.let { current ->
+            Text(
+                "${current.state.ifBlank { "unknown" }}${if (current.enabled) " · enabled" else " · disabled"} · " +
+                    "token ${if (current.hasGithubToken) "yes" else "no"} · vault ${if (current.hasVaultKey) "yes" else "no"} · " +
+                    "${current.container.ifBlank { AppPrefs.openCodeName(context) }}${if (current.containerRunning) " (running)" else ""}" +
+                    (if (current.proxyId.isNotBlank()) " · ${current.proxyId}" else ""),
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (current.detail.isNotBlank()) {
+                Text(current.detail, fontSize = 11.sp, lineHeight = 16.sp, color = WarnAmber)
+            }
+            Text(
+                text = current.log.ifBlank { "(no output)" },
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 180.dp)
+                    .verticalScroll(rememberScrollState()),
             )
         }
     }

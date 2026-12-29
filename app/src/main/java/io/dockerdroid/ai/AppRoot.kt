@@ -42,8 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class AppTab(val title: String) {
     Engine("Engine"),
-    Images("Images"),
-    Containers("Containers"),
+    Resources("Resources"),
     Assistant("Assistant"),
     Terminal("Terminal"),
     Settings("Settings"),
@@ -51,8 +50,7 @@ enum class AppTab(val title: String) {
 
 private fun AppTab.iconRes(): Int = when (this) {
     AppTab.Engine -> R.drawable.ic_tab_engine
-    AppTab.Images -> R.drawable.ic_tab_images
-    AppTab.Containers -> R.drawable.ic_tab_containers
+    AppTab.Resources -> R.drawable.ic_tab_containers
     AppTab.Assistant -> R.drawable.ic_tab_opencode
     AppTab.Terminal -> R.drawable.ic_tab_terminal
     AppTab.Settings -> R.drawable.ic_tab_settings
@@ -67,8 +65,8 @@ data class ComposeImportDraft(
 object AppNavigation {
     private val _tabRequest = MutableStateFlow<String?>(null)
     val tabRequest: StateFlow<String?> = _tabRequest
-    private val _containerSectionRequest = MutableStateFlow<ContainerSection?>(null)
-    val containerSectionRequest: StateFlow<ContainerSection?> = _containerSectionRequest
+    private val _resourceSectionRequest = MutableStateFlow<ResourceSection?>(null)
+    val resourceSectionRequest: StateFlow<ResourceSection?> = _resourceSectionRequest
     private val _composeImportDraft = MutableStateFlow<ComposeImportDraft?>(null)
     val composeImportDraft: StateFlow<ComposeImportDraft?> = _composeImportDraft
 
@@ -80,18 +78,18 @@ object AppNavigation {
         _tabRequest.value = null
     }
 
-    fun requestContainerSection(section: ContainerSection) {
-        _containerSectionRequest.value = section
-        requestTab(AppTab.Containers)
+    fun requestResourceSection(section: ResourceSection) {
+        _resourceSectionRequest.value = section
+        requestTab(AppTab.Resources)
     }
 
-    fun consumeContainerSection() {
-        _containerSectionRequest.value = null
+    fun consumeResourceSection() {
+        _resourceSectionRequest.value = null
     }
 
     fun requestComposeImport(draft: ComposeImportDraft) {
         _composeImportDraft.value = draft
-        requestContainerSection(ContainerSection.Compose)
+        requestResourceSection(ResourceSection.Compose)
     }
 
     fun consumeComposeImportDraft() {
@@ -167,13 +165,14 @@ fun AppRoot(activity: MainActivity) {
                 when (tab) {
                     AppTab.Engine -> DashboardScreen(
                         status = status,
-                        onOpenImages = { tabName = AppTab.Images.name },
-                        onOpenContainers = { section -> AppNavigation.requestContainerSection(section) },
+                        onOpenImages = { AppNavigation.requestResourceSection(ResourceSection.Images) },
+                        onOpenContainers = { section -> AppNavigation.requestResourceSection(section) },
                     )
-                    AppTab.Images -> ImagesScreen(status)
-                    AppTab.Containers -> ContainersScreen(status) {
-                        tabName = AppTab.Terminal.name
-                    }
+                    AppTab.Resources -> ResourcesScreen(
+                        status = status,
+                        onOpenTerminal = { tabName = AppTab.Terminal.name },
+                        onOpenAssistant = { tabName = AppTab.Assistant.name },
+                    )
                     AppTab.Assistant -> AssistantScreen(status) {
                         tabName = AppTab.Terminal.name
                     }
@@ -257,7 +256,7 @@ fun AppRoot(activity: MainActivity) {
 
         val showAssistantFab = assistantProvider != AssistantProvider.NONE &&
             status is EngineStatus.Running &&
-            (tab == AppTab.Engine || tab == AppTab.Images || tab == AppTab.Containers) &&
+            (tab == AppTab.Engine || tab == AppTab.Resources) &&
             !immersive
         if (showAssistantFab) {
             Box(

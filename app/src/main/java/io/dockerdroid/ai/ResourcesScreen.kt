@@ -11,13 +11,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -26,11 +29,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Tab
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,8 +46,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,11 +63,12 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class ContainerSection(val label: String) {
-    Containers("Containers"),
-    Compose("Compose"),
-    Volumes("Volumes"),
-    Networks("Networks"),
+enum class ResourceSection(val label: String, val filterHint: String, val iconRes: Int) {
+    Images("Images", "Filter images", R.drawable.ic_tab_images),
+    Containers("Containers", "Filter containers", R.drawable.ic_tab_containers),
+    Compose("Compose", "Filter compose projects", R.drawable.ic_resource_compose),
+    Volumes("Volumes", "Filter volumes", R.drawable.ic_resource_volumes),
+    Networks("Networks", "Filter networks", R.drawable.ic_resource_networks),
 }
 
 private data class OutputDialogData(
@@ -77,6 +81,7 @@ private data class LoadedResources(
     val projects: List<ComposeProject>,
     val volumes: List<VolumeInfo>,
     val networks: List<NetworkInfo>,
+    val images: List<ImageInfo>,
 )
 
 private val volumeNameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -84,17 +89,36 @@ private val networkNameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
+fun ResourcesScreen(
+    status: EngineStatus,
+    onOpenTerminal: () -> Unit,
+    onOpenAssistant: () -> Unit,
+) {
     val context = LocalContext.current
     val running = status as? EngineStatus.Running
     val api = running?.let { EngineApi(it.handshake) }
     val scope = rememberCoroutineScope()
 
-    var section by remember { mutableStateOf(ContainerSection.Containers) }
+    val assistantRevision by AssistantState.revision.collectAsState()
+    val assistantProvider = remember(assistantRevision) { AppPrefs.assistantProvider(context) }
+    val assistantReady = remember(assistantRevision) { assistantConfigured(context) }
+    val quickImage = AppPrefs.assistantImage(context, assistantProvider)
+
+    var section by remember { mutableStateOf(ResourceSection.Containers) }
     var containers by remember { mutableStateOf<List<ContainerInfo>>(emptyList()) }
     var projects by remember { mutableStateOf<List<ComposeProject>>(emptyList()) }
     var volumes by remember { mutableStateOf<List<VolumeInfo>>(emptyList()) }
     var networks by remember { mutableStateOf<List<NetworkInfo>>(emptyList()) }
+    var images by remember { mutableStateOf<List<ImageInfo>>(emptyList()) }
+    var pullRef by remember { mutableStateOf(quickImage) }
+    var pulling by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var showBuild by remember { mutableStateOf(false) }
+    var showPrune by remember { mutableStateOf(false) }
+    var imageDetailsFor by remember { mutableStateOf<ImageInfo?>(null) }
+    var tagForImage by remember { mutableStateOf<ImageInfo?>(null) }
+    var pendingImageRemove by remember { mutableStateOf<ImageInfo?>(null) }
+    var assistantResource by remember { mutableStateOf<AssistantResource?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var showCreateVolume by remember { mutableStateOf(false) }
     var showCreateNetwork by remember { mutableStateOf(false) }
@@ -120,12 +144,16 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     var detailFor by remember { mutableStateOf<ContainerInfo?>(null) }
     var detailProjectName by remember { mutableStateOf<String?>(null) }
 
-    val sectionRequest by AppNavigation.containerSectionRequest.collectAsState()
+    LaunchedEffect(assistantProvider) {
+        pullRef = AppPrefs.assistantImage(context, assistantProvider)
+    }
+
+    val sectionRequest by AppNavigation.resourceSectionRequest.collectAsState()
     LaunchedEffect(sectionRequest) {
         val requested = sectionRequest ?: return@LaunchedEffect
         section = requested
         filterQuery = ""
-        AppNavigation.consumeContainerSection()
+        AppNavigation.consumeResourceSection()
     }
 
     val composeImportDraft by AppNavigation.composeImportDraft.collectAsState()
@@ -146,6 +174,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             projects = emptyList()
             volumes = emptyList()
             networks = emptyList()
+            images = emptyList()
             error = null
             loadError = null
             return@LaunchedEffect
@@ -158,12 +187,14 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                         projects = api.listComposeProjects(),
                         volumes = api.listVolumes(),
                         networks = api.listNetworks(),
+                        images = api.listImages().sortedByDescending { it.created },
                     )
                 }
                 containers = loaded.containers
                 projects = loaded.projects
                 volumes = loaded.volumes
                 networks = loaded.networks
+                images = loaded.images
                 loadError = null
             } catch (e: CancellationException) {
                 throw e
@@ -176,6 +207,36 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
 
     fun refresh() {
         refreshTick++
+    }
+
+    fun doPull() {
+        val ref = pullRef.trim()
+        if (ref.isEmpty()) {
+            error = "Enter an image reference"
+            return
+        }
+        val active = api
+        if (active == null) {
+            error = "Start the engine first"
+            return
+        }
+        scope.launch {
+            pulling = true
+            error = null
+            message = "Pulling $ref…"
+            try {
+                val img = withContext(Dispatchers.IO) { active.pullImage(ref) }
+                message = "Pulled ${img.repoTags.firstOrNull() ?: img.shortId}"
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+                message = null
+            } finally {
+                pulling = false
+            }
+        }
     }
 
     fun openLogs(c: ContainerInfo) {
@@ -335,17 +396,32 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             }
         }
     }
+    val filteredImages = remember(images, query) {
+        if (query.isEmpty()) {
+            images
+        } else {
+            images.filter { img ->
+                img.repoTags.any { it.lowercase().contains(query) } ||
+                    img.shortId.lowercase().contains(query) ||
+                    img.id.lowercase().contains(query) ||
+                    img.platform.lowercase().contains(query) ||
+                    img.source.lowercase().contains(query)
+            }
+        }
+    }
     val totalCount = when (section) {
-        ContainerSection.Containers -> containers.size
-        ContainerSection.Compose -> projects.size
-        ContainerSection.Volumes -> volumes.size
-        ContainerSection.Networks -> networks.size
+        ResourceSection.Images -> images.size
+        ResourceSection.Containers -> containers.size
+        ResourceSection.Compose -> projects.size
+        ResourceSection.Volumes -> volumes.size
+        ResourceSection.Networks -> networks.size
     }
     val shownCount = when (section) {
-        ContainerSection.Containers -> filteredContainers.size
-        ContainerSection.Compose -> filteredProjects.size
-        ContainerSection.Volumes -> filteredVolumes.size
-        ContainerSection.Networks -> filteredNetworks.size
+        ResourceSection.Images -> filteredImages.size
+        ResourceSection.Containers -> filteredContainers.size
+        ResourceSection.Compose -> filteredProjects.size
+        ResourceSection.Volumes -> filteredVolumes.size
+        ResourceSection.Networks -> filteredNetworks.size
     }
     val countLabel = if (query.isNotEmpty() && shownCount != totalCount) {
         "$shownCount/$totalCount"
@@ -359,7 +435,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ScreenHeader("Containers") {
+        ScreenHeader("Resources") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -368,14 +444,18 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     SmallTag(countLabel, AccentBlue)
                 }
                 when (section) {
-                    ContainerSection.Containers -> Button(onClick = { showCreate = true }, enabled = api != null) {
+                    ResourceSection.Images -> if (api != null) {
+                        CompactAction("Prune", onClick = { showPrune = true })
+                        CompactAction("Build", onClick = { showBuild = true })
+                    }
+                    ResourceSection.Containers -> Button(onClick = { showCreate = true }, enabled = api != null) {
                         Text("New")
                     }
-                    ContainerSection.Compose -> Button(
+                    ResourceSection.Compose -> Button(
                         onClick = { editorState = ComposeEditorState("", "", editing = false) },
                         enabled = api != null,
                     ) { Text("New") }
-                    ContainerSection.Volumes -> {
+                    ResourceSection.Volumes -> {
                         Button(onClick = { showCreateVolume = true }, enabled = api != null) {
                             Text("New")
                         }
@@ -385,7 +465,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                             onClick = { confirmPruneVolumes = true },
                         )
                     }
-                    ContainerSection.Networks -> Button(
+                    ResourceSection.Networks -> Button(
                         onClick = { showCreateNetwork = true },
                         enabled = api != null,
                     ) { Text("New") }
@@ -393,6 +473,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             }
         }
         (loadError ?: error)?.let { NoticeBanner(it, ErrRed) }
+        message?.let { NoticeBanner(it, OkGreen) }
         if (api == null) {
             EngineRequiredCard(
                 status = status,
@@ -401,31 +482,47 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             return@Column
         }
 
-        PrimaryTabRow(
-            selectedTabIndex = section.ordinal,
-            containerColor = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.primary,
-            divider = {},
+        Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            ContainerSection.values().forEach { item ->
+            ResourceSection.values().forEach { item ->
                 val selected = item == section
-                Tab(
-                    selected = selected,
-                    onClick = {
-                        section = item
-                        filterQuery = ""
-                    },
-                    text = {
-                        Text(
-                            text = item.label,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            }
                         )
-                    },
-                    selectedContentColor = MaterialTheme.colorScheme.primary,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = {
+                                section = item
+                                filterQuery = ""
+                                message = null
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(item.iconRes),
+                        contentDescription = item.label,
+                        tint = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
 
@@ -435,12 +532,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             singleLine = true,
             placeholder = {
                 Text(
-                    text = when (section) {
-                        ContainerSection.Containers -> "Filter containers"
-                        ContainerSection.Compose -> "Filter projects"
-                        ContainerSection.Volumes -> "Filter volumes"
-                        ContainerSection.Networks -> "Filter networks"
-                    },
+                    text = section.filterHint,
                     fontSize = 13.sp,
                 )
             },
@@ -459,8 +551,134 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         )
 
+        if (section == ResourceSection.Images) {
+            SectionCard("Pull image") {
+                OutlinedTextField(
+                    value = pullRef,
+                    onValueChange = { pullRef = it },
+                    placeholder = { Text("Image reference") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(onClick = { doPull() }, enabled = !pulling) {
+                        Text(if (pulling) "Pulling…" else "Pull")
+                    }
+                    CompactAction(
+                        text = if (assistantProvider == AssistantProvider.NONE) "OpenCode image"
+                        else "${assistantProvider.label} image",
+                        onClick = { pullRef = AppPrefs.assistantImage(context, assistantProvider) },
+                        enabled = !pulling,
+                    )
+                }
+                if (pulling) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+
         when (section) {
-            ContainerSection.Containers -> {
+            ResourceSection.Images -> {
+                if (filteredImages.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        EmptyState(
+                            title = if (query.isNotEmpty()) "No matching images" else "No images",
+                            subtitle = if (query.isNotEmpty()) {
+                                "Try a different filter."
+                            } else {
+                                "Pull an image to get started."
+                            },
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(filteredImages, key = { it.id }) { img ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.large,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = img.repoTags.firstOrNull() ?: "<none>",
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            lineHeight = 19.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        SmallTag(img.platform, AccentBlue)
+                                    }
+                                    Text(
+                                        text = "ID ${img.shortId} · ${formatBytes(img.size)}" +
+                                            if (img.source.isNotBlank()) " · ${img.source}" else "",
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (img.repoTags.size > 1) {
+                                        Text(
+                                            text = "Also: ${img.repoTags.drop(1).joinToString(", ")}",
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        CompactAction(
+                                            text = "Details",
+                                            color = AccentBlue,
+                                            onClick = { imageDetailsFor = img },
+                                        )
+                                        CompactAction(
+                                            text = "Tag",
+                                            color = AccentBlue,
+                                            onClick = { tagForImage = img },
+                                        )
+                                        if (assistantReady) {
+                                            CompactAction(
+                                                text = "Assistant",
+                                                color = AccentBlue,
+                                                onClick = { assistantResource = AssistantResource.Image(img) },
+                                            )
+                                        }
+                                        CompactAction(
+                                            text = "Remove",
+                                            color = ErrRed,
+                                            onClick = { pendingImageRemove = img },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            ResourceSection.Containers -> {
                 if (filteredContainers.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -637,6 +855,14 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                                 onClick = { openShell(c) },
                                             )
                                         }
+                                        if (assistantReady) {
+                                            CompactAction(
+                                                text = "Assistant",
+                                                color = AccentBlue,
+                                                enabled = busyId == null,
+                                                onClick = { assistantResource = AssistantResource.Container(c) },
+                                            )
+                                        }
                                         CompactAction(
                                             text = "Remove",
                                             color = ErrRed,
@@ -651,7 +877,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 }
             }
 
-            ContainerSection.Compose -> {
+            ResourceSection.Compose -> {
                 if (filteredProjects.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -788,6 +1014,21 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                             enabled = busyProject == null,
                                             onClick = { detailProjectName = project.name },
                                         )
+                                        if (assistantReady) {
+                                            CompactAction(
+                                                text = "Assistant",
+                                                color = AccentBlue,
+                                                enabled = busyProject == null,
+                                                onClick = {
+                                                    assistantResource = AssistantResource.Compose(
+                                                        project = project,
+                                                        containers = containers.filter {
+                                                            it.composeProject == project.name
+                                                        },
+                                                    )
+                                                },
+                                            )
+                                        }
                                         if (project.managed) {
                                             CompactAction(
                                                 text = "Edit",
@@ -830,7 +1071,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 }
             }
 
-            ContainerSection.Volumes -> {
+            ResourceSection.Volumes -> {
                 if (filteredVolumes.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -930,6 +1171,14 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                                 )
                                             },
                                         )
+                                        if (assistantReady) {
+                                            CompactAction(
+                                                text = "Assistant",
+                                                color = AccentBlue,
+                                                enabled = busyVolume == null,
+                                                onClick = { assistantResource = AssistantResource.Volume(volume) },
+                                            )
+                                        }
                                         CompactAction(
                                             text = "Remove",
                                             color = ErrRed,
@@ -944,7 +1193,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 }
             }
 
-            ContainerSection.Networks -> {
+            ResourceSection.Networks -> {
                 if (filteredNetworks.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -1041,18 +1290,30 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                     if (busyNetwork == network.name) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    if (!network.builtin) {
+                                    if (assistantReady || !network.builtin) {
                                         FlowRow(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
-                                            CompactAction(
-                                                text = "Remove",
-                                                color = ErrRed,
-                                                enabled = busyNetwork == null && network.usedBy.isEmpty(),
-                                                onClick = { pendingNetworkRemove = network },
-                                            )
+                                            if (assistantReady) {
+                                                CompactAction(
+                                                    text = "Assistant",
+                                                    color = AccentBlue,
+                                                    enabled = busyNetwork == null,
+                                                    onClick = {
+                                                        assistantResource = AssistantResource.Network(network)
+                                                    },
+                                                )
+                                            }
+                                            if (!network.builtin) {
+                                                CompactAction(
+                                                    text = "Remove",
+                                                    color = ErrRed,
+                                                    enabled = busyNetwork == null && network.usedBy.isEmpty(),
+                                                    onClick = { pendingNetworkRemove = network },
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1061,6 +1322,121 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+
+    if (showBuild && api != null) {
+        BuildImageDialog(
+            api = api,
+            onDismiss = { showBuild = false },
+            onBuilt = { tags ->
+                showBuild = false
+                message = "Built ${tags.joinToString(", ")}"
+                error = null
+                refresh()
+            },
+        )
+    }
+
+    if (showPrune && api != null) {
+        PruneImagesDialog(
+            api = api,
+            onDismiss = { showPrune = false },
+            onPruned = { result ->
+                showPrune = false
+                message = if (result.deleted.isEmpty()) {
+                    "No unused images to prune"
+                } else {
+                    "Pruned ${formatCount(result.deleted.size, "image")} · reclaimed ${formatBytes(result.reclaimedBytes)}"
+                }
+                error = null
+                refresh()
+            },
+        )
+    }
+
+    imageDetailsFor?.let { img ->
+        if (api != null) {
+            ImageDetailsDialog(
+                api = api,
+                image = img,
+                onDismiss = { imageDetailsFor = null },
+                onAssistant = if (assistantReady) {
+                    {
+                        imageDetailsFor = null
+                        assistantResource = AssistantResource.Image(img)
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+    }
+
+    tagForImage?.let { img ->
+        if (api != null) {
+            TagImageDialog(
+                api = api,
+                image = img,
+                onDismiss = { tagForImage = null },
+                onTagged = { target ->
+                    tagForImage = null
+                    message = "Tagged ${img.displayName} as $target"
+                    error = null
+                    refresh()
+                },
+            )
+        }
+    }
+
+    pendingImageRemove?.let { img ->
+        ConfirmActionDialog(
+            title = "Remove image?",
+            message = "Removes ${img.repoTags.firstOrNull() ?: img.shortId}.",
+            confirmLabel = "Remove",
+            onDismiss = { pendingImageRemove = null },
+            onConfirm = {
+                pendingImageRemove = null
+                if (api == null) {
+                    error = "Engine is stopped"
+                    message = null
+                } else {
+                    scope.launch {
+                        error = null
+                        val ref = img.repoTags.firstOrNull() ?: img.id
+                        try {
+                            val removed = withContext(Dispatchers.IO) {
+                                api.removeImages(listOf(ref), force = false)
+                            }
+                            message = "Removed ${removed.joinToString(", ").ifBlank { img.displayName }}"
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                            message = null
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    assistantResource?.let { resource ->
+        if (api != null) {
+            AssistantQuickDialog(
+                api = api,
+                onDismiss = { assistantResource = null },
+                onOpenTerminal = {
+                    assistantResource = null
+                    onOpenTerminal()
+                },
+                onOpenAssistant = {
+                    assistantResource = null
+                    onOpenAssistant()
+                },
+                resource = resource,
+            )
         }
     }
 
@@ -1139,6 +1515,14 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     documentPath = "/containers/${target.name}",
                 )
             },
+            onAssistant = if (assistantReady) {
+                {
+                    detailFor = null
+                    assistantResource = AssistantResource.Container(target)
+                }
+            } else {
+                null
+            },
         )
     }
 
@@ -1182,6 +1566,18 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     rootId = "compose",
                     documentPath = path,
                 )
+            },
+            onAssistant = if (assistantReady) {
+                {
+                    val name = activeDetailProject.name
+                    detailProjectName = null
+                    assistantResource = AssistantResource.Compose(
+                        project = activeDetailProject,
+                        containers = containers.filter { it.composeProject == name },
+                    )
+                }
+            } else {
+                null
             },
         )
     }

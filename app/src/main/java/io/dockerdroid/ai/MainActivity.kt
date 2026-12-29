@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
                 intent.action = null
             }
             ACTION_SHORTCUT_CONTAINERS -> {
-                AppNavigation.requestTab(AppTab.Containers)
+                AppNavigation.requestResourceSection(ResourceSection.Containers)
                 intent.action = null
             }
             ACTION_SHORTCUT_BROWSE_FILES -> {

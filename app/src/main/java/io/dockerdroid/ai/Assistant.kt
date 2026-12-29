@@ -1,5 +1,6 @@
 package io.dockerdroid.ai
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +43,15 @@ data class AssistantPreset(
     val loginHint: String,
     val extraEnv: List<String> = emptyList(),
 )
+
+fun assistantConfigured(context: Context): Boolean {
+    val provider = AppPrefs.assistantProvider(context)
+    if (provider == AssistantProvider.NONE) return false
+    if (AssistantPresets.forProvider(provider) == null) return false
+    return AppPrefs.assistantImage(context, provider).isNotBlank() &&
+        AppPrefs.assistantName(context, provider).isNotBlank() &&
+        AppPrefs.assistantWorkspace(context, provider).isNotBlank()
+}
 
 object AssistantPresets {
     val selectable: List<AssistantProvider> =
@@ -135,6 +145,7 @@ fun buildAssistantContext(
     workdir: String,
     workspaceRoot: String,
     task: String,
+    resourceContext: String? = null,
 ): String = buildString {
     appendLine("# DockerDroid assistant context")
     appendLine()
@@ -158,6 +169,14 @@ fun buildAssistantContext(
     appendLine("## Working style")
     appendLine("- Work inside the selected workdir unless the user asks for another path.")
     appendLine("- Inspect existing Compose files, Dockerfiles and containers before changing them; verify changes with `docker`/`docker compose`/`docker buildx` commands.")
+    if (!resourceContext.isNullOrBlank()) {
+        appendLine()
+        appendLine("## Selected resource")
+        appendLine("- The user opened this assistant session from a DockerDroid resource.")
+        appendLine("- Full Docker access is available: use `docker`, `docker compose` and `docker buildx` or the Docker socket to inspect, fix, update or remove it as requested.")
+        appendLine()
+        appendLine(resourceContext.trim())
+    }
     if (task.isNotBlank()) {
         appendLine()
         appendLine("## User task")
@@ -170,8 +189,9 @@ fun writeAssistantContext(
     workdir: String,
     workspaceRoot: String,
     task: String,
+    resourceContext: String? = null,
 ): String? {
-    val content = buildAssistantContext(preset, workdir, workspaceRoot, task)
+    val content = buildAssistantContext(preset, workdir, workspaceRoot, task, resourceContext)
     val candidates = listOf(workdir, presetDefaultWorkspace(preset, workspaceRoot)).distinct()
     for (dir in candidates) {
         try {

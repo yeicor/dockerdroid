@@ -204,7 +204,7 @@ private fun EngineHeroCard(
 fun DashboardScreen(
     status: EngineStatus,
     onOpenImages: () -> Unit = {},
-    onOpenContainers: (ContainerSection) -> Unit = {},
+    onOpenContainers: (ResourceSection) -> Unit = {},
 ) {
     val context = LocalContext.current
     var info by remember { mutableStateOf<EngineInfo?>(null) }
@@ -265,7 +265,7 @@ fun DashboardScreen(
                             label = "Running containers",
                             value = "${i.runningContainers}/${i.runningContainers + i.stoppedContainers}",
                             modifier = Modifier.weight(1f),
-                            onClick = { onOpenContainers(ContainerSection.Containers) },
+                            onClick = { onOpenContainers(ResourceSection.Containers) },
                         )
                         StatTile(
                             label = "Images",
@@ -282,7 +282,7 @@ fun DashboardScreen(
                             label = "Volumes",
                             value = i.volumes.toString(),
                             modifier = Modifier.weight(1f),
-                            onClick = { onOpenContainers(ContainerSection.Volumes) },
+                            onClick = { onOpenContainers(ResourceSection.Volumes) },
                         )
                         StatTile(
                             label = "Free storage",
