@@ -175,7 +175,7 @@ fun AppRoot(activity: MainActivity) {
                             Modifier.size(0.dp)
                         },
                     ) {
-                        TerminalScreen()
+                        TerminalScreen(active = tab == AppTab.Terminal)
                     }
                 }
                 if (tab != AppTab.Terminal) {

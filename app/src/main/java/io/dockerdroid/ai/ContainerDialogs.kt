@@ -387,6 +387,23 @@ fun ContainerDetailDialog(
                             enabled = busyAction == null,
                             onClick = {
                                 actionError = null
+                                updatePolicy = target.restartPolicy.substringBefore(":").ifBlank { "no" }
+                                updateRetries = target.restartPolicy
+                                    .substringAfter(":", "")
+                                    .takeIf { ":" in target.restartPolicy }
+                                    .orEmpty()
+                                updateMemory = if (target.memoryBytes > 0) {
+                                    (target.memoryBytes / (1024 * 1024)).toString()
+                                } else {
+                                    ""
+                                }
+                                updateCpu = if (target.nanoCpus > 0) {
+                                    String.format(Locale.US, "%.2f", target.cpuLimitCores)
+                                        .trimEnd('0')
+                                        .trimEnd('.')
+                                } else {
+                                    ""
+                                }
                                 showUpdate = true
                             },
                         )
@@ -396,6 +413,11 @@ fun ContainerDetailDialog(
                             enabled = busyAction == null,
                             onClick = {
                                 actionError = null
+                                commitRepo = ""
+                                commitTag = "latest"
+                                commitMessage = ""
+                                commitAuthor = ""
+                                commitPause = true
                                 showCommit = true
                             },
                         )
@@ -587,6 +609,11 @@ fun ContainerDetailDialog(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         "Applies to the running container. Leave limits blank to remove them.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Restart policy",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

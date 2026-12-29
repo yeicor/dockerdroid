@@ -182,6 +182,16 @@ object AppPrefs {
         }
     }
 
+    const val MIN_TERMINAL_FONT_SIZE = 8
+    const val MAX_TERMINAL_FONT_SIZE = 24
+    const val DEFAULT_TERMINAL_FONT_SIZE = 12
+
+    fun terminalFontSize(ctx: Context): Int =
+        prefs(ctx).getInt("terminal_font_size", DEFAULT_TERMINAL_FONT_SIZE)
+            .coerceIn(MIN_TERMINAL_FONT_SIZE, MAX_TERMINAL_FONT_SIZE)
+    fun setTerminalFontSize(ctx: Context, value: Int) =
+        prefs(ctx).edit().putInt("terminal_font_size", value.coerceIn(MIN_TERMINAL_FONT_SIZE, MAX_TERMINAL_FONT_SIZE)).apply()
+
     fun notificationPrompted(ctx: Context): Boolean =
         prefs(ctx).getBoolean("notification_prompted", false)
     fun setNotificationPrompted(ctx: Context, value: Boolean) =

@@ -1,0 +1,297 @@
+#!/usr/bin/env bash
+# Automated on-device UI smoke test, screenshot capture and crash check.
+#
+# Works on any connected Android device/emulator (emulator CI uses an x86_64
+# API 28 image; the Docker engine itself only runs on rooted ARM64 devices).
+# Pass --rooted to additionally require the Docker engine to start and exercise
+# container logs/shell tabs on a rooted ARM64 device.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APK="${APK:-$ROOT/app/build/outputs/apk/release/app-release.apk}"
+SHOTS_DIR="${SHOTS_DIR:-$ROOT/build/ui-smoke}"
+SERIAL="${ANDROID_SERIAL:-}"
+PKG="io.dockerdroid.ai"
+ROOTED=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --rooted) ROOTED=1 ;;
+    --apk) APK="$2"; shift ;;
+    --shots) SHOTS_DIR="$2"; shift ;;
+    --serial) SERIAL="$2"; shift ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: scripts/ui-smoke.sh [--rooted] [--apk PATH] [--shots DIR] [--serial SERIAL]
+EOF
+      exit 0
+      ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if [[ ! -f "$APK" ]]; then
+  echo "error: APK not found: $APK" >&2
+  exit 1
+fi
+
+ADB=(adb)
+if [[ -n "$SERIAL" ]]; then
+  ADB+=(-s "$SERIAL")
+fi
+
+mkdir -p "$SHOTS_DIR"
+TMP_XML="$(mktemp)"
+trap 'rm -f "$TMP_XML"' EXIT
+
+adb_cmd() { "${ADB[@]}" "$@"; }
+
+dump_ui() {
+  for _ in 1 2 3; do
+    if timeout 25 "${ADB[@]}" shell uiautomator dump /sdcard/dockerdroid-ui.xml >/dev/null 2>&1 &&
+      timeout 10 "${ADB[@]}" exec-out cat /sdcard/dockerdroid-ui.xml >"$TMP_XML" 2>/dev/null &&
+      [[ -s "$TMP_XML" ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "warning: failed to dump UI hierarchy" >&2
+  return 1
+}
+
+# Finds a node whose text/content-desc exactly matches $1. Among matches, picks
+# the bottommost one so bottom navigation labels win over page content.
+find_node() {
+  local target="$1" mode="${2:-exact}"
+  python3 - "$TMP_XML" "$target" "$mode" <<'PY'
+import re
+import sys
+from xml.etree import ElementTree as ET
+
+path, target, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    root = ET.parse(path).getroot()
+except Exception:
+    sys.exit(0)
+candidates = []
+for node in root.iter("node"):
+    values = [node.attrib.get("text", ""), node.attrib.get("content-desc", "")]
+    if mode == "contains":
+        matched = any(target in v for v in values if v)
+    else:
+        matched = any(v == target for v in values)
+    if not matched:
+        continue
+    m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
+    if not m:
+        continue
+    x1, y1, x2, y2 = map(int, m.groups())
+    if x2 <= x1 or y2 <= y1:
+        continue
+    candidates.append(((y1 + y2) // 2, (x1 + x2) // 2))
+if candidates:
+    # Prefer bottommost node, then rightmost for bottom navigation.
+    _, x = max(candidates)
+    y = max(candidates)[0]
+    print(x, y)
+PY
+}
+
+wait_for_text() {
+  local target="$1" timeout_s="${2:-20}" mode="${3:-exact}"
+  local deadline=$((SECONDS + timeout_s))
+  while ((SECONDS < deadline)); do
+    if dump_ui; then
+      local coords
+      coords="$(find_node "$target" "$mode")"
+      if [[ -n "$coords" ]]; then
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+assert_text() {
+  local target="$1" timeout_s="${2:-15}" mode="${3:-exact}"
+  if ! wait_for_text "$target" "$timeout_s" "$mode"; then
+    echo "error: expected UI text not found: $target" >&2
+    shot "failure_missing_${target//[^A-Za-z0-9_-]/_}" || true
+    exit 1
+  fi
+}
+
+tap_text() {
+  local target="$1" timeout_s="${2:-15}" mode="${3:-exact}"
+  local deadline=$((SECONDS + timeout_s))
+  while ((SECONDS < deadline)); do
+    if dump_ui; then
+      local coords
+      coords="$(find_node "$target" "$mode")"
+      if [[ -n "$coords" ]]; then
+        # shellcheck disable=SC2086
+        adb_cmd shell input tap $coords
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  echo "error: could not find UI element to tap: $target" >&2
+  shot "failure_tap_${target//[^A-Za-z0-9_-]/_}" || true
+  exit 1
+}
+
+shot() {
+  local name="$1"
+  timeout 20 "${ADB[@]}" exec-out screencap -p >"$SHOTS_DIR/$name.png"
+  if [[ ! -s "$SHOTS_DIR/$name.png" ]]; then
+    echo "error: screenshot failed: $name" >&2
+    return 1
+  fi
+  echo "captured $SHOTS_DIR/$name.png"
+}
+
+echo "==> device"
+adb_cmd wait-for-device
+echo "device: $(adb_cmd shell getprop ro.product.model | tr -d '\r') / $(adb_cmd shell getprop ro.build.version.release | tr -d '\r') / $(adb_cmd shell getprop ro.product.cpu.abi | tr -d '\r')"
+
+echo "==> install $APK"
+adb_cmd install -r "$APK" >/dev/null
+
+adb_cmd logcat -c || true
+adb_cmd shell am force-stop "$PKG"
+adb_cmd shell am start -W -n "$PKG/.MainActivity" >/dev/null
+sleep 3
+
+echo "==> app launch"
+assert_text "Engine" 30
+assert_text "Resources" 10
+shot 01_engine
+
+echo "==> resources sections"
+tap_text "Resources"
+assert_text "Resources" 10
+shot 02_resources_containers
+for section in Images Containers Compose Volumes Networks; do
+  tap_text "$section"
+  sleep 1
+  shot "03_resources_${section,,}"
+done
+
+echo "==> terminal toolbar and font controls"
+tap_text "Terminal"
+assert_text "Terminal" 10
+assert_text "A-" 10
+assert_text "A+" 10
+shot 04_terminal
+tap_text "A+"
+sleep 1
+tap_text "A-"
+sleep 1
+shot 05_terminal_after_font_toggle
+
+echo "==> assistant"
+tap_text "Assistant"
+assert_text "Assistant" 10
+shot 06_assistant
+
+echo "==> settings"
+tap_text "Settings"
+assert_text "Settings" 10
+assert_text "Workspace" 10
+shot 07_settings
+
+echo "==> engine"
+tap_text "Engine"
+assert_text "Engine" 10
+shot 08_engine_final
+
+if [[ "$ROOTED" == "1" ]]; then
+  echo "==> rooted engine flow"
+  if ! wait_for_text "Running" 150; then
+    echo "error: Docker engine did not reach Running state" >&2
+    shot 10_rooted_engine_failure || true
+    adb_cmd logcat -d -v threadtime | tail -200 || true
+    exit 1
+  fi
+  shot 10_rooted_engine_running
+
+  tap_text "Resources"
+  assert_text "Resources" 10
+  tap_text "Containers"
+  sleep 2
+  shot 11_rooted_containers
+
+  # Open the first available container log tab, if any.
+  if dump_ui && coords="$(find_node "Logs")" && [[ -n "$coords" ]]; then
+    # shellcheck disable=SC2086
+    adb_cmd shell input tap $coords
+    assert_text "Live" 20 contains
+    shot 12_rooted_live_logs
+    tap_text "Terminal"
+    assert_text "Terminal" 10
+    shot 13_rooted_terminal_logs
+    # Close the tab so the shell dialog check starts from an empty terminal.
+    tap_text "×"
+    assert_text "No terminal session" 10
+  fi
+
+  # Open a shell from the first running container, if one is available.
+  tap_text "Terminal"
+  if wait_for_text "No terminal session" 5; then
+    tap_text "+ Shell"
+    assert_text "New shell tab" 10
+    shot 14_rooted_new_shell_dialog
+    if wait_for_text "Shell" 5; then
+      sleep 1
+      if dump_ui; then
+        coords="$(python3 - "$TMP_XML" <<'PY'
+import re, sys
+from xml.etree import ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+for node in root.iter("node"):
+    if node.attrib.get("text") == "Shell" or node.attrib.get("content-desc") == "Shell":
+        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
+        if m:
+            x1, y1, x2, y2 = map(int, m.groups())
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            break
+PY
+)"
+        if [[ -n "$coords" ]]; then
+          # shellcheck disable=SC2086
+          adb_cmd shell input tap $coords
+          sleep 4
+          assert_text "shell" 15 contains
+          shot 15_rooted_shell
+          tap_text "Keyboard"
+          sleep 1
+          adb_cmd shell input text "echo ui-smoke"
+          adb_cmd shell input keyevent 66
+          sleep 2
+          shot 16_rooted_shell_input
+        fi
+      fi
+    else
+      shot 15_rooted_no_running_containers
+      adb_cmd shell input keyevent 4
+    fi
+  fi
+fi
+
+if ! adb_cmd shell pidof "$PKG" >/dev/null; then
+  echo "error: app process is not running at end of smoke test" >&2
+  exit 1
+fi
+
+LOG="$SHOTS_DIR/logcat.txt"
+adb_cmd logcat -d -v threadtime >"$LOG" || true
+if grep -E "FATAL EXCEPTION|ANR in $PKG|Process: $PKG" "$LOG" >/dev/null; then
+  echo "error: crash/ANR found in logcat ($LOG)" >&2
+  grep -n -E "FATAL EXCEPTION|ANR in $PKG|Process: $PKG" "$LOG" | head -20 || true
+  exit 1
+fi
+
+echo "UI smoke test passed. Screenshots and logcat in $SHOTS_DIR"

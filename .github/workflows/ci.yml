@@ -53,14 +53,69 @@ jobs:
         with:
           packages: platform-tools platforms;android-37.1 build-tools;37.0.0
 
-      - name: Build release APK
-        run: ./gradlew :app:assembleRelease --console=plain
+      - name: Unit tests and release APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dockerdroid-release-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+  ui-smoke:
+    name: Emulator UI smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools emulator system-images;android-28;google_apis;x86_64
+
+      - name: Build release APK
+        run: ./gradlew :app:assembleRelease --console=plain
+
+      - name: Run emulator UI smoke test
+        run: |
+          set -euo pipefail
+          ls -l /dev/kvm || true
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
+            -n dockerdroid-smoke \
+            -k "system-images;android-28;google_apis;x86_64" --force
+          "$SDK/emulator/emulator" -avd dockerdroid-smoke \
+            -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 2048 &
+          adb wait-for-device
+          for _ in $(seq 1 180); do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
+              break
+            fi
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]
+          adb shell input keyevent 82 || true
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          SHOTS_DIR="$PWD/build/ui-smoke" ./scripts/ui-smoke.sh
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: emulator-ui-smoke-screenshots
+          path: build/ui-smoke
+          if-no-files-found: warn
 
   runtime-pins:
     name: Runtime pins and checksums

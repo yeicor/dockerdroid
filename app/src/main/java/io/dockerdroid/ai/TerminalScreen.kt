@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -113,7 +114,7 @@ private fun appendTerminalText(view: WebView?, tabId: String, text: String) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun TerminalScreen() {
+fun TerminalScreen(active: Boolean = true) {
     val context = LocalContext.current
     val tabs by TerminalController.tabs.collectAsState()
     val activeTabId by TerminalController.activeTabId.collectAsState()
@@ -136,7 +137,18 @@ fun TerminalScreen() {
     var modAlt by remember { mutableStateOf(false) }
     var modShift by remember { mutableStateOf(false) }
     var showNewShell by remember { mutableStateOf(false) }
+    var fontSize by remember { mutableStateOf(AppPrefs.terminalFontSize(context)) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    fun applyTerminalFontSize(size: Int) {
+        val clamped = size.coerceIn(
+            AppPrefs.MIN_TERMINAL_FONT_SIZE,
+            AppPrefs.MAX_TERMINAL_FONT_SIZE,
+        )
+        fontSize = clamped
+        AppPrefs.setTerminalFontSize(context, clamped)
+        webViewRef?.evaluateJavascript("window.setTerminalFontSize($clamped)", null)
+    }
 
     LaunchedEffect(activeTabId) {
         hasSelection = false
@@ -351,6 +363,16 @@ fun TerminalScreen() {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    CompactAction(
+                        text = "A-",
+                        enabled = fontSize > AppPrefs.MIN_TERMINAL_FONT_SIZE,
+                        onClick = { applyTerminalFontSize(fontSize - 1) },
+                    )
+                    CompactAction(
+                        text = "A+",
+                        enabled = fontSize < AppPrefs.MAX_TERMINAL_FONT_SIZE,
+                        onClick = { applyTerminalFontSize(fontSize + 1) },
+                    )
                     when (activeTab?.kind) {
                         TerminalTabKind.SHELL -> {
                             CompactAction(
@@ -549,6 +571,18 @@ fun TerminalScreen() {
                 },
                 update = { view ->
                     webViewRef = view
+                    val targetVisibility = if (active) View.VISIBLE else View.INVISIBLE
+                    if (view.visibility != targetVisibility) {
+                        view.visibility = targetVisibility
+                        if (active) {
+                            view.post {
+                                view.evaluateJavascript(
+                                    "window.dispatchEvent(new Event('resize'))",
+                                    null,
+                                )
+                            }
+                        }
+                    }
                 },
             )
             if (tabs.isEmpty()) {
@@ -653,9 +687,10 @@ fun TerminalScreen() {
     }
 
     val tabSpecs = tabs.map { listOf(it.id, it.kind.name, it.wsUrl) }
-    LaunchedEffect(pageReady, tabSpecs) {
+    LaunchedEffect(pageReady, tabSpecs, fontSize) {
         val view = webViewRef ?: return@LaunchedEffect
         if (!pageReady) return@LaunchedEffect
+        view.evaluateJavascript("window.setTerminalFontSize($fontSize)", null)
         val currentIds = tabs.map { it.id }.toSet()
         (openedTabIds - currentIds).forEach { id ->
             view.evaluateJavascript("window.closeTerminal(${JSONObject.quote(id)})", null)
@@ -783,6 +818,7 @@ private fun NewShellDialog(
         }
         try {
             containers = withContext(Dispatchers.IO) { api.listContainers(false) }
+                .filter { it.state.equals("running", ignoreCase = true) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

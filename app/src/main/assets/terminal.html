@@ -92,6 +92,7 @@
   var sessions = {};
   var activeId = null;
   var mods = { ctrl: false, alt: false, shift: false };
+  var terminalFontSize = 12;
 
   function bridge() {
     return (typeof AndroidTerminal !== "undefined") ? AndroidTerminal : null;
@@ -814,7 +815,7 @@
     var term = new Terminal({
       cursorBlink: s.mode === "shell",
       disableStdin: s.mode !== "shell",
-      fontSize: 12,
+      fontSize: terminalFontSize,
       fontFamily: "monospace",
       scrollback: s.mode === "log" ? 12000 : 6000,
       allowProposedApi: true,
@@ -897,6 +898,23 @@
     reportSelection(s.id, false);
     return s;
   }
+
+  window.setTerminalFontSize = function (size) {
+    var n = Number(size);
+    if (!isFinite(n)) return;
+    n = Math.max(8, Math.min(24, Math.round(n)));
+    terminalFontSize = n;
+    Object.keys(sessions).forEach(function (id) {
+      var s = sessions[id];
+      if (!s || !s.term) return;
+      try { s.term.options.fontSize = n; } catch (e) {}
+      fit(s);
+    });
+    var active = activeSession();
+    if (active && active.mode === "shell" && active.term) {
+      sendResize(active, active.term.cols, active.term.rows);
+    }
+  };
 
   window.openTerminal = function (id, mode, wsUrl, label) {
     id = String(id);
