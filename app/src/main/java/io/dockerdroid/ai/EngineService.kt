@@ -224,7 +224,7 @@ class EngineService : Service() {
             pendingFlags(),
         )
         builder
-            .setContentTitle("DockerDroid AI")
+            .setContentTitle("DockerDroid")
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(contentIntent)

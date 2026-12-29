@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">DockerDroid AI</string>
+    <string name="app_name">DockerDroid</string>
     <string name="tile_label">DockerDroid</string>
     <string name="widget_label">DockerDroid engine</string>
     <string name="widget_description">Engine status with Start, Stop, OpenCode and Files controls</string>

@@ -168,7 +168,7 @@ object EngineController {
                 if (handshake == null) {
                     throw IOException(
                         "Timed out after ${START_TIMEOUT_MS / 1000}s waiting for rootd to start dockerd. " +
-                            "Grant superuser access to DockerDroid AI in your root manager and retry. " +
+                            "Grant superuser access to DockerDroid in your root manager and retry. " +
                             "Magisk/KernelSU show a prompt; on APatch enable the app in the APatch Superuser package list first (APatch has no interactive su prompt)."
                     )
                 }
@@ -203,7 +203,7 @@ object EngineController {
                     base
                 } else {
                     "$base\nDockerDroid requires root access through su (Magisk, KernelSU or APatch) to run the real Docker daemon. " +
-                        "Grant superuser permission to DockerDroid AI and retry. On APatch, enable the app in the APatch Superuser package list (APatch does not show a prompt)."
+                        "Grant superuser permission to DockerDroid and retry. On APatch, enable the app in the APatch Superuser package list (APatch does not show a prompt)."
                 }
                 val tail = lastLog.takeLast(900)
                 setStatus(
@@ -274,7 +274,7 @@ object EngineController {
     private fun startFailureMessage(code: Int, tail: String): String {
         val base = "rootd exited with code $code while the engine was running."
         val hint = "DockerDroid requires root access through su (Magisk, KernelSU or APatch) to run the real Docker daemon. " +
-            "Grant superuser permission to DockerDroid AI in your root manager; on APatch, enable the app in the Superuser package list (no interactive prompt)."
+            "Grant superuser permission to DockerDroid in your root manager; on APatch, enable the app in the Superuser package list (no interactive prompt)."
         val combined = base + "\n" + tail
         val hasHint = combined.contains("Magisk", ignoreCase = true) ||
             combined.contains("KernelSU", ignoreCase = true) ||

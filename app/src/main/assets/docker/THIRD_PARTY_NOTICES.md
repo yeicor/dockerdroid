@@ -1,6 +1,6 @@
 # Bundled Docker runtime notices
 
-DockerDroid AI runs real Docker natively on ARM64 (`linux/arm64`) through the
+DockerDroid runs real Docker natively on ARM64 (`linux/arm64`) through the
 privileged `rootd` helper. No CPU emulator, QEMU or binary translation layer is
 included. `rootd` is this project's helper (built from `rootd/`); every other
 executable below comes from an upstream release and is shipped gzip-compressed

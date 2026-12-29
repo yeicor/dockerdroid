@@ -28,7 +28,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="DockerDroid AI"
+            android:text="DockerDroid"
             android:textColor="#D9E2EC"
             android:textSize="13sp"
             android:textStyle="bold" />

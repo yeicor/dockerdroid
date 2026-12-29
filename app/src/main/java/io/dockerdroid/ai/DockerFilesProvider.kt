@@ -195,7 +195,7 @@ class DockerFilesProvider : DocumentsProvider() {
         val roots = try {
             api().fileRoots().ifEmpty { fallbackRoots("Docker engine returned no file roots") }
         } catch (_: Exception) {
-            fallbackRoots("Start the Docker engine in DockerDroid AI")
+            fallbackRoots("Start the Docker engine in DockerDroid")
         }
         return buildRootCursor(projection, roots, available)
     }

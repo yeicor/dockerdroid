@@ -53,6 +53,6 @@ fun openDockerFiles(
     if (activity != null) {
         activity.openDockerFiles(rootId, documentPath)
     } else {
-        Toast.makeText(context, "Open the Files app and choose DockerDroid AI", Toast.LENGTH_LONG).show()
+        Toast.makeText(context, "Open the Files app and choose DockerDroid", Toast.LENGTH_LONG).show()
     }
 }

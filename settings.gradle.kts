@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DockerDroidAI"
+rootProject.name = "DockerDroid"
 include(":app")

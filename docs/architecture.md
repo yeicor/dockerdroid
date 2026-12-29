@@ -1,6 +1,6 @@
 # Architecture
 
-DockerDroid AI is a single Android app (Kotlin/Compose frontend + foreground service) and a privileged Go helper (`rootd`) that runs **real Docker Engine** (`dockerd` + `containerd` + `runc` + `docker-proxy`) natively on ARM64 (`linux/arm64`). There is no CPU emulation, binary translation, custom container runtime or Docker CLI clone.
+DockerDroid is a single Android app (Kotlin/Compose frontend + foreground service) and a privileged Go helper (`rootd`) that runs **real Docker Engine** (`dockerd` + `containerd` + `runc` + `docker-proxy`) natively on ARM64 (`linux/arm64`). There is no CPU emulation, binary translation, custom container runtime or Docker CLI clone.
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -92,7 +92,7 @@ su -c 'exec ' '<filesDir>/bin/rootd' \
 
 Arguments are shell-quoted for `su`. `--runtime-dir` keeps all Docker state in app-private storage; `--workspace` exposes the configured workspace through the file API; `--package` lets the watchdog distinguish uninstall from clear-storage. `su` comes from the device's root manager:
 
-- **Magisk / KernelSU**: show a superuser prompt; grant access to DockerDroid AI.
+- **Magisk / KernelSU**: show a superuser prompt; grant access to DockerDroid.
 - **APatch**: has no interactive `su` prompt. The app's UID/package must be allowlisted in APatch's Superuser package list (for example via the APatch manager, or an entry such as `io.dockerdroid.ai,0,1,<uid>,0,u:r:magisk:s0` in `/data/adb/ap/package_config` followed by reloading APatch's uid listener) before starting the engine. Without it, non-allowlisted app UIDs cannot execute `/system/bin/su`.
 
 `rootd` writes `engine-data/engine.json` (JSON handshake, mode 0600, owned by the app UID) once its API bridge is listening. The controller waits up to 120 s for a valid handshake, verifies `GET /v1/info` over the authenticated loopback API, and reports `Running`. `rootd` stdout/stderr is streamed into the UI log tail and `engine-data/engine.log`. If startup fails or the process exits, the controller cleans up stale `rootd`/handshake files and reports an error including root-manager hints and the log tail. On stop, it calls `POST /v1/shutdown`, waits up to 20 s, and falls back to TERM/KILL through `su`.

@@ -214,7 +214,7 @@ class MainActivity : ComponentActivity() {
         }
         Toast.makeText(
             this,
-            "Open the Files app and choose DockerDroid AI",
+            "Open the Files app and choose DockerDroid",
             Toast.LENGTH_LONG,
         ).show()
     }

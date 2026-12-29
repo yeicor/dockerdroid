@@ -1,5 +1,5 @@
 // Command rootd is the privileged helper launched through su (Magisk, KernelSU
-// or APatch) by the DockerDroid AI app. It stages the bundled real Docker binaries, starts the
+// or APatch) by the DockerDroid app. It stages the bundled real Docker binaries, starts the
 // source-patched Moby dockerd, configures Android-specific networking, and
 // exposes a small token-protected loopback API used by the app.
 //

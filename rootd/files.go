@@ -227,7 +227,7 @@ func (b *bridge) resolveVirtual(virtual string, allowMissing bool) (physical, ro
 
 func virtualName(virtual string) string {
 	if virtual == "/" {
-		return "DockerDroid AI"
+		return "DockerDroid"
 	}
 	return path.Base(virtual)
 }

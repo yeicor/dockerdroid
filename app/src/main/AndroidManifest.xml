@@ -64,7 +64,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Runs rootd via su and the real ARM64 Docker daemon (source-patched Moby dockerd) for DockerDroid AI" />
+                android:value="Runs rootd via su and the real ARM64 Docker daemon (source-patched Moby dockerd) for DockerDroid" />
         </service>
 
         <receiver
