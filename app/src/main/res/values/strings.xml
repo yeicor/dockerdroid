@@ -3,11 +3,11 @@
     <string name="app_name">DockerDroid</string>
     <string name="tile_label">DockerDroid</string>
     <string name="widget_label">DockerDroid engine</string>
-    <string name="widget_description">Engine status with Start, Stop, OpenCode and Files controls</string>
+    <string name="widget_description">Engine status with Start, Stop, Assistant and Files controls</string>
     <string name="shortcut_start_engine">Start Docker engine</string>
     <string name="shortcut_start_engine_long">Start DockerDroid engine</string>
-    <string name="shortcut_opencode">OpenCode</string>
-    <string name="shortcut_opencode_long">Open DockerDroid OpenCode</string>
+    <string name="shortcut_opencode">Assistant</string>
+    <string name="shortcut_opencode_long">Open DockerDroid Assistant</string>
     <string name="shortcut_containers">Containers</string>
     <string name="shortcut_containers_long">Open DockerDroid containers</string>
     <string name="shortcut_browse_files">Browse Docker files</string>

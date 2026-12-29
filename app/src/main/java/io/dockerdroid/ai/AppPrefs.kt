@@ -33,6 +33,31 @@ object AppPrefs {
     fun dns(ctx: Context): String = prefs(ctx).getString("dns", "") ?: ""
     fun setDns(ctx: Context, value: String) = prefs(ctx).edit().putString("dns", value.trim()).apply()
 
+    fun assistantProvider(ctx: Context): AssistantProvider =
+        AssistantProvider.fromId(prefs(ctx).getString("assistant_provider", null))
+    fun setAssistantProvider(ctx: Context, provider: AssistantProvider) =
+        prefs(ctx).edit().putString("assistant_provider", provider.id).apply()
+
+    private fun assistantKey(provider: AssistantProvider, field: String) =
+        "assistant_${provider.id}_$field"
+
+    fun assistantImage(ctx: Context, provider: AssistantProvider = assistantProvider(ctx)): String {
+        if (provider == AssistantProvider.NONE) return assistantImage(ctx, AssistantProvider.OPENCODE)
+        if (provider == AssistantProvider.OPENCODE) return openCodeImage(ctx)
+        val preset = AssistantPresets.forProvider(provider) ?: return ""
+        return prefs(ctx).getString(assistantKey(provider, "image"), null)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: preset.defaultImage
+    }
+
+    fun setAssistantImage(ctx: Context, provider: AssistantProvider, value: String) {
+        if (provider == AssistantProvider.NONE) return
+        if (provider == AssistantProvider.OPENCODE) {
+            setOpenCodeImage(ctx, value)
+        } else {
+            prefs(ctx).edit().putString(assistantKey(provider, "image"), value.trim()).apply()
+        }
+    }
+
     fun openCodeImage(ctx: Context): String {
         val p = prefs(ctx)
         val stored = p.getString("opencode_image", null)?.trim()
@@ -53,6 +78,23 @@ object AppPrefs {
         prefs(ctx).getString("opencode_name", null) ?: DEFAULT_OPENCODE_NAME
     fun setOpenCodeName(ctx: Context, value: String) = prefs(ctx).edit().putString("opencode_name", value.trim()).apply()
 
+    fun assistantName(ctx: Context, provider: AssistantProvider = assistantProvider(ctx)): String {
+        if (provider == AssistantProvider.NONE) return assistantName(ctx, AssistantProvider.OPENCODE)
+        if (provider == AssistantProvider.OPENCODE) return openCodeName(ctx)
+        val preset = AssistantPresets.forProvider(provider) ?: return ""
+        return prefs(ctx).getString(assistantKey(provider, "name"), null)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: preset.defaultName
+    }
+
+    fun setAssistantName(ctx: Context, provider: AssistantProvider, value: String) {
+        if (provider == AssistantProvider.NONE) return
+        if (provider == AssistantProvider.OPENCODE) {
+            setOpenCodeName(ctx, value)
+        } else {
+            prefs(ctx).edit().putString(assistantKey(provider, "name"), value.trim()).apply()
+        }
+    }
+
     fun openCodeWorkspace(ctx: Context): String {
         val stored = prefs(ctx).getString("opencode_workspace", null)
         if (!stored.isNullOrBlank()) return stored
@@ -65,6 +107,29 @@ object AppPrefs {
 
     fun setOpenCodeWorkspace(ctx: Context, value: String) =
         prefs(ctx).edit().putString("opencode_workspace", value.trim()).apply()
+
+    fun assistantWorkspace(ctx: Context, provider: AssistantProvider = assistantProvider(ctx)): String {
+        if (provider == AssistantProvider.NONE) return assistantWorkspace(ctx, AssistantProvider.OPENCODE)
+        if (provider == AssistantProvider.OPENCODE) return openCodeWorkspace(ctx)
+        val preset = AssistantPresets.forProvider(provider) ?: return workspaceRoot(ctx)
+        val p = prefs(ctx)
+        val stored = p.getString(assistantKey(provider, "workspace"), null)
+        if (!stored.isNullOrBlank()) return stored
+        val dir = File(workspaceRoot(ctx), preset.defaultWorkspaceName)
+        dir.mkdirs()
+        val path = dir.absolutePath
+        p.edit().putString(assistantKey(provider, "workspace"), path).apply()
+        return path
+    }
+
+    fun setAssistantWorkspace(ctx: Context, provider: AssistantProvider, value: String) {
+        if (provider == AssistantProvider.NONE) return
+        if (provider == AssistantProvider.OPENCODE) {
+            setOpenCodeWorkspace(ctx, value)
+        } else {
+            prefs(ctx).edit().putString(assistantKey(provider, "workspace"), value.trim()).apply()
+        }
+    }
 
     /**
      * Older app versions stored raw provider API keys in SharedPreferences and

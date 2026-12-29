@@ -1,0 +1,322 @@
+package io.dockerdroid.ai
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+object AssistantState {
+    private val _revision = MutableStateFlow(0)
+    val revision: StateFlow<Int> = _revision
+
+    fun notifyChanged() {
+        _revision.value = _revision.value + 1
+    }
+}
+
+enum class AssistantProvider(val id: String, val label: String) {
+    NONE("none", "Off"),
+    OPENCODE("opencode", "OpenCode"),
+    CODEX("codex", "Codex"),
+    CLAUDE("claude", "Claude");
+
+    companion object {
+        fun fromId(value: String?): AssistantProvider =
+            entries.firstOrNull { it.id == value } ?: OPENCODE
+    }
+}
+
+data class AssistantPreset(
+    val provider: AssistantProvider,
+    val defaultImage: String,
+    val defaultName: String,
+    val volumeName: String,
+    val defaultWorkspaceName: String,
+    val tuiCmd: List<String>,
+    val authCmd: List<String>,
+    val authLabel: String,
+    val loginHint: String,
+    val extraEnv: List<String> = emptyList(),
+)
+
+object AssistantPresets {
+    val selectable: List<AssistantProvider> =
+        listOf(AssistantProvider.NONE, AssistantProvider.OPENCODE, AssistantProvider.CODEX, AssistantProvider.CLAUDE)
+
+    fun forProvider(provider: AssistantProvider): AssistantPreset? = when (provider) {
+        AssistantProvider.NONE -> null
+        AssistantProvider.OPENCODE -> AssistantPreset(
+            provider = provider,
+            defaultImage = AppPrefs.DEFAULT_OPENCODE_IMAGE,
+            defaultName = AppPrefs.DEFAULT_OPENCODE_NAME,
+            volumeName = "opencode-root",
+            defaultWorkspaceName = "opencode",
+            tuiCmd = listOf("opencode"),
+            authCmd = listOf("opencode", "auth", "login"),
+            authLabel = "Connect",
+            loginHint = "Connect (`opencode auth login`) or use the TUI. Credentials live under /root in the persistent volume.",
+        )
+        AssistantProvider.CODEX -> AssistantPreset(
+            provider = provider,
+            defaultImage = "ghcr.io/openai/codex-universal:latest",
+            defaultName = "codex",
+            volumeName = "codex-root",
+            defaultWorkspaceName = "codex",
+            tuiCmd = listOf("codex"),
+            authCmd = listOf("codex", "login", "--device-auth"),
+            authLabel = "Login",
+            loginHint = "Login (`codex login --device-auth`) or use the TUI. Credentials live under /root in the persistent volume.",
+        )
+        AssistantProvider.CLAUDE -> AssistantPreset(
+            provider = provider,
+            defaultImage = "node:22-bookworm-slim",
+            defaultName = "claude",
+            volumeName = "claude-root",
+            defaultWorkspaceName = "claude",
+            tuiCmd = listOf(
+                "sh", "-c",
+                "if ! command -v claude >/dev/null 2>&1; then mkdir -p \"\$HOME/.local\" && " +
+                    "npm install --prefix \"\$HOME/.local\" -g @anthropic-ai/claude-code; fi; exec claude",
+            ),
+            authCmd = listOf(
+                "sh", "-c",
+                "if ! command -v claude >/dev/null 2>&1; then mkdir -p \"\$HOME/.local\" && " +
+                    "npm install --prefix \"\$HOME/.local\" -g @anthropic-ai/claude-code; fi; exec claude",
+            ),
+            authLabel = "Login",
+            loginHint = "The first session installs `@anthropic-ai/claude-code` into /root/.local (persistent), then opens the TUI; sign in with `/login`.",
+            extraEnv = listOf("PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+        )
+    }
+}
+
+fun validateAssistantPath(label: String, value: String): String {
+    val path = value.trim()
+    if (path.isEmpty() || !path.startsWith("/")) {
+        throw IllegalArgumentException("$label must be an absolute host path")
+    }
+    if (path.contains('\n') || path.contains('\r')) {
+        throw IllegalArgumentException("$label must be a single path")
+    }
+    return path
+}
+
+private fun pathWithin(path: String, root: String): Boolean {
+    val r = root.trimEnd('/')
+    return path == r || path.startsWith("$r/")
+}
+
+fun assistantWorkspaceSuggestions(workspaceRoot: String, defaultWorkspace: String): List<String> {
+    val out = LinkedHashSet<String>()
+    if (defaultWorkspace.isNotBlank()) out.add(defaultWorkspace)
+    if (workspaceRoot.isNotBlank()) {
+        out.add(workspaceRoot)
+        File(workspaceRoot).listFiles()
+            ?.filter { it.isDirectory && !it.name.startsWith(".") }
+            ?.sortedBy { it.name.lowercase() }
+            ?.take(12)
+            ?.forEach { out.add(it.absolutePath) }
+    }
+    return out.toList()
+}
+
+private const val ASSISTANT_CONTEXT_DIR = ".dockerdroid"
+private const val ASSISTANT_CONTEXT_FILE = "assistant-context.md"
+
+fun assistantContextPath(workdir: String): String =
+    "${workdir.trimEnd('/')}/$ASSISTANT_CONTEXT_DIR/$ASSISTANT_CONTEXT_FILE"
+
+fun buildAssistantContext(
+    preset: AssistantPreset,
+    workdir: String,
+    workspaceRoot: String,
+    task: String,
+): String = buildString {
+    appendLine("# DockerDroid assistant context")
+    appendLine()
+    appendLine("Provider: ${preset.provider.label}")
+    appendLine("Selected workdir: $workdir")
+    appendLine("Workspace root: $workspaceRoot")
+    appendLine()
+    appendLine("## Environment")
+    appendLine("- A real Docker Engine is reachable at `/var/run/docker.sock` with `DOCKER_HOST=unix:///var/run/docker.sock`.")
+    appendLine("- `docker`, `docker compose` (or `docker-compose`) and `docker buildx` are installed and share this local engine.")
+    appendLine("- Buildx BuildKit is available through the host engine; use `docker buildx build --platform linux/arm64 --load ...`.")
+    appendLine("- The device is arm64 only. Build and run linux/arm64 images; amd64 manifests are rejected (no emulation).")
+    appendLine("- Use the same absolute workspace paths inside the container; projects under $workspaceRoot are bind-mounted there.")
+    appendLine("- Use named volumes for persistent data; avoid host system directories, privileged mode and host PID/IPC namespaces.")
+    appendLine()
+    appendLine("## Resource guidance")
+    appendLine("- CPU, RAM and storage are limited on the Android device: build one image at a time, prefer small arm64 base images, avoid parallel heavy builds.")
+    appendLine("- Remove test containers/images and unused build cache you create when finished.")
+    appendLine("- Ask before destructive actions (pruning shared images/volumes, removing user containers or uncommitted files).")
+    appendLine()
+    appendLine("## Working style")
+    appendLine("- Work inside the selected workdir unless the user asks for another path.")
+    appendLine("- Inspect existing Compose files, Dockerfiles and containers before changing them; verify changes with `docker`/`docker compose`/`docker buildx` commands.")
+    if (task.isNotBlank()) {
+        appendLine()
+        appendLine("## User task")
+        appendLine(task.trim())
+    }
+}
+
+fun writeAssistantContext(
+    preset: AssistantPreset,
+    workdir: String,
+    workspaceRoot: String,
+    task: String,
+): String? {
+    val content = buildAssistantContext(preset, workdir, workspaceRoot, task)
+    val candidates = listOf(workdir, presetDefaultWorkspace(preset, workspaceRoot)).distinct()
+    for (dir in candidates) {
+        try {
+            val file = File(assistantContextPath(dir))
+            val parent = file.parentFile ?: continue
+            if (!parent.exists() && !parent.mkdirs()) continue
+            file.writeText(content)
+            return file.absolutePath
+        } catch (_: Exception) {
+            // Fall back to the provider workspace when the selected workdir is not writable by the app.
+        }
+    }
+    return null
+}
+
+private fun presetDefaultWorkspace(preset: AssistantPreset, workspaceRoot: String): String =
+    File(workspaceRoot, preset.defaultWorkspaceName).absolutePath
+
+private fun assistantRequest(
+    preset: AssistantPreset,
+    image: String,
+    name: String,
+    workspaceRoot: String,
+    defaultWorkspace: String,
+    workdir: String,
+    contextFile: String?,
+): JSONObject {
+    val env = mutableListOf(
+        "HOME=/root",
+        "TERM=xterm-256color",
+        "COLORTERM=truecolor",
+    )
+    if (!contextFile.isNullOrBlank()) env.add("DOCKERDROID_CONTEXT=$ASSISTANT_CONTEXT_DIR/$ASSISTANT_CONTEXT_FILE")
+    env.addAll(preset.extraEnv)
+
+    val binds = LinkedHashSet<String>()
+    binds.add("$workspaceRoot:$workspaceRoot")
+    if (!pathWithin(defaultWorkspace, workspaceRoot)) binds.add("$defaultWorkspace:$defaultWorkspace")
+    if (!pathWithin(workdir, workspaceRoot) && !pathWithin(workdir, defaultWorkspace)) {
+        binds.add("$workdir:$workdir")
+    }
+    binds.add("${preset.volumeName}:/root")
+
+    return JSONObject()
+        .put("image", image)
+        .put("name", name)
+        .put("entrypoint", JSONArray())
+        .put("overrideEntrypoint", true)
+        .put("cmd", JSONArray(listOf("sh", "-c", "while true; do sleep 3600; done")))
+        .put("overrideCmd", true)
+        .put("workdir", workdir)
+        .put("env", JSONArray(env))
+        .put("binds", JSONArray(binds.toList()))
+        .put("labels", JSONObject().put("dockerdroid.agent", preset.provider.id))
+        .put("agent", preset.provider.id)
+        .put("pullIfMissing", true)
+}
+
+private fun ensureDirectory(path: String, label: String) {
+    val dir = File(path)
+    if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create $label directory $path")
+    if (!dir.isDirectory) throw IOException("$label path is not a directory: $path")
+}
+
+suspend fun provisionAssistant(
+    api: EngineApi,
+    preset: AssistantPreset,
+    image: String,
+    name: String,
+    workspaceRoot: String,
+    defaultWorkspace: String,
+    workdir: String,
+    contextFile: String?,
+): ContainerInfo = withContext(Dispatchers.IO) {
+    ensureDirectory(workspaceRoot, "workspace root")
+    ensureDirectory(defaultWorkspace, "assistant workspace")
+    ensureDirectory(workdir, "workdir")
+    val req = assistantRequest(preset, image, name, workspaceRoot, defaultWorkspace, workdir, contextFile)
+    try {
+        api.removeContainer(name, force = true, volumes = false)
+    } catch (e: EngineApiException) {
+        if (e.statusCode != 404) throw e
+    }
+    val created = api.createContainer(req)
+    api.startContainer(created.id)
+    api.inspectContainer(created.id)
+}
+
+private fun containerCoversPath(container: ContainerInfo, path: String): Boolean =
+    container.mounts.any { mount ->
+        mount.type == "bind" && pathWithin(path, mount.destination)
+    }
+
+suspend fun ensureAssistantRunning(
+    api: EngineApi,
+    preset: AssistantPreset,
+    image: String,
+    name: String,
+    workspaceRoot: String,
+    defaultWorkspace: String,
+    workdir: String,
+    contextFile: String?,
+): ContainerInfo = withContext(Dispatchers.IO) {
+    val existing = api.listContainers(true).firstOrNull { it.name == name }
+        ?: return@withContext provisionAssistant(
+            api, preset, image, name, workspaceRoot, defaultWorkspace, workdir, contextFile,
+        )
+    if (existing.isPaused) {
+        api.unpauseContainer(existing.id)
+    } else if (!existing.isRunning) {
+        api.startContainer(existing.id)
+    }
+    val info = api.inspectContainer(existing.id)
+    if (!containerCoversPath(info, workdir)) {
+        throw IllegalStateException("Container '$name' does not mount $workdir; re-provision in Assistant")
+    }
+    info
+}
+
+suspend fun openAssistantSession(
+    api: EngineApi,
+    container: ContainerInfo,
+    workdir: String,
+    cmd: List<String>,
+    label: String,
+) {
+    val session = withContext(Dispatchers.IO) {
+        val stale = api.listSessions().filter { it.containerId == container.id && !it.running }
+        stale.forEach { session ->
+            try {
+                api.killSession(session.id)
+            } catch (_: Exception) {
+            }
+        }
+        api.exec(
+            containerId = container.id,
+            cmd = cmd,
+            tty = true,
+            openStdin = true,
+            workdir = workdir,
+        )
+    }
+    TerminalController.open(
+        wsUrl = api.buildSessionWebSocketUrl(session.id),
+        label = label,
+        sessionId = session.id,
+    )
+}

@@ -324,7 +324,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "Launcher shortcuts: Start engine, OpenCode, Containers, Browse files.",
+                "Launcher shortcuts: Start engine, Assistant, Containers, Browse files.",
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

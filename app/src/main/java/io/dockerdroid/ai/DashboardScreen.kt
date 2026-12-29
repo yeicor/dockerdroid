@@ -83,11 +83,11 @@ private fun EngineHeroCard(
         EngineStatus.Stopped -> "Stopped"
     }
     val detail = when (status) {
-        is EngineStatus.Running -> "Docker API is ready for containers and OpenCode."
+        is EngineStatus.Running -> "Docker API is ready for containers and tools."
         is EngineStatus.Starting -> "Launching the Docker daemon…"
         is EngineStatus.Stopping -> "Stopping containers and the Docker daemon…"
         is EngineStatus.Error -> status.message.ifBlank { "Docker failed to start." }
-        EngineStatus.Stopped -> "Start the engine to run containers and OpenCode."
+        EngineStatus.Stopped -> "Start the engine to run containers and tools."
     }
     val transitioning = status is EngineStatus.Starting || status is EngineStatus.Stopping
 

@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
                 intent.action = null
             }
             ACTION_SHORTCUT_OPENCODE -> {
-                AppNavigation.requestTab(AppTab.OpenCode)
+                AppNavigation.requestTab(AppTab.Assistant)
                 intent.action = null
             }
             ACTION_SHORTCUT_CONTAINERS -> {

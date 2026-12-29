@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,7 +44,7 @@ enum class AppTab(val title: String) {
     Engine("Engine"),
     Images("Images"),
     Containers("Containers"),
-    OpenCode("OpenCode"),
+    Assistant("Assistant"),
     Terminal("Terminal"),
     Settings("Settings"),
 }
@@ -52,7 +53,7 @@ private fun AppTab.iconRes(): Int = when (this) {
     AppTab.Engine -> R.drawable.ic_tab_engine
     AppTab.Images -> R.drawable.ic_tab_images
     AppTab.Containers -> R.drawable.ic_tab_containers
-    AppTab.OpenCode -> R.drawable.ic_tab_opencode
+    AppTab.Assistant -> R.drawable.ic_tab_opencode
     AppTab.Terminal -> R.drawable.ic_tab_terminal
     AppTab.Settings -> R.drawable.ic_tab_settings
 }
@@ -120,9 +121,18 @@ fun AppRoot(activity: MainActivity) {
     val stopConfirm by EngineController.stopConfirmation.collectAsState()
     val fullscreen by TerminalController.fullscreen.collectAsState()
     val requestedTab by AppNavigation.tabRequest.collectAsState()
+    val assistantRevision by AssistantState.revision.collectAsState()
+    val assistantProvider = remember(assistantRevision) { AppPrefs.assistantProvider(context) }
     var tabName by rememberSaveable { mutableStateOf(AppTab.Engine.name) }
+    var showAssistantQuick by rememberSaveable { mutableStateOf(false) }
     val tab = AppTab.values().firstOrNull { it.name == tabName } ?: AppTab.Engine
     val immersive = tab == AppTab.Terminal && fullscreen
+
+    LaunchedEffect(status, assistantProvider) {
+        if (status !is EngineStatus.Running || assistantProvider == AssistantProvider.NONE) {
+            showAssistantQuick = false
+        }
+    }
 
     LaunchedEffect(requestedTab) {
         val target = requestedTab ?: return@LaunchedEffect
@@ -164,7 +174,7 @@ fun AppRoot(activity: MainActivity) {
                     AppTab.Containers -> ContainersScreen(status) {
                         tabName = AppTab.Terminal.name
                     }
-                    AppTab.OpenCode -> AgentScreen(status) {
+                    AppTab.Assistant -> AssistantScreen(status) {
                         tabName = AppTab.Terminal.name
                     }
                     AppTab.Terminal -> TerminalScreen()
@@ -242,6 +252,32 @@ fun AppRoot(activity: MainActivity) {
                         }
                     }
                 }
+            }
+        }
+
+        val showAssistantFab = assistantProvider != AssistantProvider.NONE &&
+            status is EngineStatus.Running &&
+            (tab == AppTab.Engine || tab == AppTab.Images || tab == AppTab.Containers) &&
+            !immersive
+        if (showAssistantFab) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 78.dp),
+            ) {
+                AssistantFab { showAssistantQuick = true }
+            }
+        }
+
+        if (showAssistantQuick) {
+            val running = status as? EngineStatus.Running
+            if (running != null && assistantProvider != AssistantProvider.NONE) {
+                AssistantQuickDialog(
+                    api = EngineApi(running.handshake),
+                    onDismiss = { showAssistantQuick = false },
+                    onOpenTerminal = { tabName = AppTab.Terminal.name },
+                    onOpenAssistant = { tabName = AppTab.Assistant.name },
+                )
             }
         }
 

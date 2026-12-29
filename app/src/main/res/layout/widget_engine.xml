@@ -85,7 +85,7 @@
             android:paddingTop="6dp"
             android:paddingRight="12dp"
             android:paddingBottom="6dp"
-            android:text="OpenCode"
+            android:text="Assistant"
             android:textColor="#D9E2EC"
             android:textSize="11sp"
             android:textStyle="bold" />

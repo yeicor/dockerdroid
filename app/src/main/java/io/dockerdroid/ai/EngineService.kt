@@ -245,7 +245,7 @@ class EngineService : Service() {
             val openCodePending = PendingIntent.getActivity(this, 3, openCodeIntent, pendingFlags())
             val openCodeAction = Notification.Action.Builder(
                 Icon.createWithResource(this, R.drawable.ic_stat_code),
-                "OpenCode",
+                "Assistant",
                 openCodePending,
             ).build()
             builder.addAction(openCodeAction)

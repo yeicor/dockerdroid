@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
 
 /**
  * Home-screen widget with live engine state and one-tap access to start/stop,
- * OpenCode and the SAF file browser. Stop still routes through the in-app
+ * the Assistant and the SAF file browser. Stop still routes through the in-app
  * confirmation dialog so the widget cannot silently kill running containers.
  */
 class EngineWidgetProvider : AppWidgetProvider() {

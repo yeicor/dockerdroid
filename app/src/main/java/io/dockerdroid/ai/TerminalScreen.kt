@@ -377,7 +377,7 @@ fun TerminalScreen() {
                             textAlign = TextAlign.Center,
                         )
                         Text(
-                            text = "Open one from OpenCode or Containers.",
+                            text = "Open one from Containers or Assistant.",
                             color = DimText,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center,

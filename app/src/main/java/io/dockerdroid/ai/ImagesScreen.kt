@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,8 +49,11 @@ fun ImagesScreen(status: EngineStatus) {
     val api = running?.let { EngineApi(it.handshake) }
     val scope = rememberCoroutineScope()
 
+    val assistantRevision by AssistantState.revision.collectAsState()
+    val assistantProvider = remember(assistantRevision) { AppPrefs.assistantProvider(context) }
+    val quickImage = AppPrefs.assistantImage(context, assistantProvider)
     var images by remember { mutableStateOf<List<ImageInfo>>(emptyList()) }
-    var pullRef by remember { mutableStateOf(AppPrefs.DEFAULT_OPENCODE_IMAGE) }
+    var pullRef by remember { mutableStateOf(quickImage) }
     var pulling by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -59,6 +63,10 @@ fun ImagesScreen(status: EngineStatus) {
     var tagFor by remember { mutableStateOf<ImageInfo?>(null) }
     var showBuild by remember { mutableStateOf(false) }
     var showPrune by remember { mutableStateOf(false) }
+
+    LaunchedEffect(assistantProvider) {
+        pullRef = AppPrefs.assistantImage(context, assistantProvider)
+    }
 
     LaunchedEffect(status, refreshTick) {
         if (api == null) {
@@ -154,8 +162,9 @@ fun ImagesScreen(status: EngineStatus) {
                         Text(if (pulling) "Pulling…" else "Pull")
                     }
                     CompactAction(
-                        text = "OpenCode image",
-                        onClick = { pullRef = AppPrefs.DEFAULT_OPENCODE_IMAGE },
+                        text = if (assistantProvider == AssistantProvider.NONE) "OpenCode image"
+                        else "${assistantProvider.label} image",
+                        onClick = { pullRef = AppPrefs.assistantImage(context, assistantProvider) },
                         enabled = !pulling,
                     )
                 }
