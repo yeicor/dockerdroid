@@ -1,6 +1,7 @@
 package io.dockerdroid.ai
 
 import android.content.Context
+import org.json.JSONObject
 import java.io.File
 
 object AppPrefs {
@@ -129,6 +130,40 @@ object AppPrefs {
         } else {
             prefs(ctx).edit().putString(assistantKey(provider, "workspace"), value.trim()).apply()
         }
+    }
+
+    fun assistantUpdateCache(ctx: Context, provider: AssistantProvider): AssistantUpdateCache? {
+        val raw = prefs(ctx).getString(assistantKey(provider, "update_cache"), null) ?: return null
+        return try {
+            val o = JSONObject(raw)
+            AssistantUpdateCache(
+                imageRef = o.optString("imageRef"),
+                localKey = o.optString("localKey"),
+                targetImage = o.optString("targetImage"),
+                targetTag = o.optString("targetTag"),
+                newTag = o.optBoolean("newTag", false),
+                remoteDigest = o.optString("remoteDigest"),
+                checkedAt = o.optLong("checkedAt", 0L),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun setAssistantUpdateCache(
+        ctx: Context,
+        provider: AssistantProvider,
+        value: AssistantUpdateCache,
+    ) {
+        val o = JSONObject()
+            .put("imageRef", value.imageRef)
+            .put("localKey", value.localKey)
+            .put("targetImage", value.targetImage)
+            .put("targetTag", value.targetTag)
+            .put("newTag", value.newTag)
+            .put("remoteDigest", value.remoteDigest)
+            .put("checkedAt", value.checkedAt)
+        prefs(ctx).edit().putString(assistantKey(provider, "update_cache"), o.toString()).apply()
     }
 
     /**

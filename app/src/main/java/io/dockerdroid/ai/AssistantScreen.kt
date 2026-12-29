@@ -84,6 +84,9 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmReprovision by remember { mutableStateOf(false) }
+    var updateInfo by remember { mutableStateOf<AssistantUpdateInfo?>(null) }
+    var confirmUpdate by remember { mutableStateOf<AssistantUpdateInfo?>(null) }
+    var savedRevision by remember { mutableStateOf(0) }
 
     val preset = AssistantPresets.forProvider(provider)
     val presetLabel = preset?.provider?.label ?: "Assistant"
@@ -114,6 +117,61 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         else -> container.state.replaceFirstChar { it.uppercase() } to stateColor(container.state)
     }
 
+    LaunchedEffect(status, provider, image.trim(), container?.id, savedRevision) {
+        val img = image.trim()
+        updateInfo = null
+        val currentPreset = preset
+        if (currentPreset == null || running == null || img.isEmpty() || container == null) {
+            return@LaunchedEffect
+        }
+        if (AppPrefs.assistantImage(context, provider) != img) return@LaunchedEffect
+        val api = EngineApi(running.handshake)
+        val repoDigests = try {
+            withContext(Dispatchers.IO) { api.inspectImage(img).repoDigests }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return@LaunchedEffect
+        }
+        val localKey = assistantLocalDigestKey(repoDigests)
+        val cached = AppPrefs.assistantUpdateCache(context, provider)
+        if (cached != null && cached.imageRef == img && cached.localKey == localKey) {
+            val age = System.currentTimeMillis() - cached.checkedAt
+            val ttl = if (cached.targetImage.isBlank()) {
+                ASSISTANT_UPDATE_ERROR_TTL_MS
+            } else {
+                ASSISTANT_UPDATE_TTL_MS
+            }
+            if (age in 0..ttl) {
+                updateInfo = cached.toUpdateInfo()
+                return@LaunchedEffect
+            }
+        }
+        val result = try {
+            withContext(Dispatchers.IO) {
+                checkAssistantUpdate(img, assistantLocalDigests(repoDigests))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        AppPrefs.setAssistantUpdateCache(
+            context,
+            provider,
+            AssistantUpdateCache(
+                imageRef = img,
+                localKey = localKey,
+                targetImage = result?.targetImage.orEmpty(),
+                targetTag = result?.targetTag.orEmpty(),
+                newTag = result?.newTag ?: false,
+                remoteDigest = result?.remoteDigest.orEmpty(),
+                checkedAt = System.currentTimeMillis(),
+            ),
+        )
+        updateInfo = result
+    }
+
     fun loadProviderFields(selected: AssistantProvider) {
         provider = selected
         if (selected == AssistantProvider.NONE) {
@@ -134,6 +192,8 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         loadProviderFields(selected)
         message = null
         error = null
+        updateInfo = null
+        confirmUpdate = null
     }
 
     fun persist() {
@@ -141,6 +201,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         AppPrefs.setAssistantImage(context, current.provider, image)
         AppPrefs.setAssistantName(context, current.provider, name)
         AppPrefs.setAssistantWorkspace(context, current.provider, workspace)
+        savedRevision++
     }
 
     fun launchTask(block: suspend (EngineApi) -> Unit) {
@@ -148,6 +209,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         scope.launch {
             busy = true
             error = null
+            message = null
             try {
                 val r = status as? EngineStatus.Running
                     ?: throw IllegalStateException("Start the engine first")
@@ -156,6 +218,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                message = null
                 error = e.message ?: e.toString()
             } finally {
                 busy = false
@@ -243,6 +306,54 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         }
     }
 
+    fun updateAssistant(target: AssistantUpdateInfo) {
+        val current = preset ?: return
+        persist()
+        launchTask { api ->
+            val cname = name.trim()
+            if (cname.isEmpty()) throw IllegalArgumentException("Container name is required")
+            val ws = validateAssistantPath("Workspace", workspace)
+            val root = AppPrefs.workspaceRoot(context)
+            val ctxFile = withContext(Dispatchers.IO) {
+                val dir = File(ws)
+                if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create workspace directory $ws")
+                if (!dir.isDirectory) throw IOException("Workspace path is not a directory: $ws")
+                writeAssistantContext(current, ws, root, "")
+            }
+            message = "Pulling ${target.targetImage}…"
+            val newDigests = withContext(Dispatchers.IO) {
+                api.pullImage(target.targetImage)
+                provisionAssistant(api, current, target.targetImage, cname, root, ws, ws, ctxFile)
+                try {
+                    api.inspectImage(target.targetImage).repoDigests
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            AppPrefs.setAssistantImage(context, current.provider, target.targetImage)
+            image = target.targetImage
+            AssistantState.notifyChanged()
+            val localKey = assistantLocalDigestKey(newDigests)
+            if (localKey.isNotEmpty()) {
+                AppPrefs.setAssistantUpdateCache(
+                    context,
+                    current.provider,
+                    AssistantUpdateCache(
+                        imageRef = target.targetImage,
+                        localKey = localKey,
+                        targetImage = "",
+                        targetTag = "",
+                        newTag = false,
+                        remoteDigest = "",
+                        checkedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            updateInfo = null
+            message = if (target.newTag) "Updated to ${target.targetTag}." else "Image updated."
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -314,6 +425,15 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                         contentPadding = PaddingValues(vertical = 11.dp),
                     ) {
                         Text("Start & open")
+                    }
+                }
+                updateInfo?.let { update ->
+                    OutlinedButton(
+                        onClick = { confirmUpdate = update },
+                        enabled = !busy && running != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(update.buttonLabel, color = AccentBlue)
                     }
                 }
                 Row(
@@ -481,6 +601,25 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             onConfirm = {
                 confirmRemove = false
                 removeContainer()
+            },
+        )
+    }
+    val updateDialog = confirmUpdate
+    if (updateDialog != null && preset != null) {
+        ConfirmActionDialog(
+            title = "Update assistant?",
+            message = if (updateDialog.newTag) {
+                "Pull ${updateDialog.targetImage} and recreate '${container?.name ?: name.trim()}'. " +
+                    "Workspace and volume ${preset.volumeName} are kept."
+            } else {
+                "Pull the latest ${updateDialog.targetImage} image and recreate '${container?.name ?: name.trim()}'. " +
+                    "Workspace and volume ${preset.volumeName} are kept."
+            },
+            confirmLabel = "Update",
+            onDismiss = { confirmUpdate = null },
+            onConfirm = {
+                confirmUpdate = null
+                updateAssistant(updateDialog)
             },
         )
     }
