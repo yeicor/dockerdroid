@@ -239,6 +239,9 @@ fun ContainerDetailDialog(
                 if (target.restartCount > 0) {
                     DetailLine("Restarts", target.restartCount.toString())
                 }
+                if (target.restartPolicy.isNotBlank()) {
+                    DetailLine("Restart policy", target.restartPolicy)
+                }
                 if (target.ports.isNotEmpty()) {
                     DetailLine("Ports", target.ports.joinToString("\n"), mono = true)
                 }

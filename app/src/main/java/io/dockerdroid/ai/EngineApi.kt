@@ -90,10 +90,18 @@ data class ContainerInfo(
     val startedAt: String = "",
     val finishedAt: String = "",
     val restartCount: Int = 0,
+    val restartPolicy: String = "",
 ) {
     val shortId: String get() = id.take(12)
     val isRunning: Boolean get() = state == "running"
+    val isPaused: Boolean get() = state == "paused"
 }
+
+data class ImagePruneResult(
+    val deleted: List<String>,
+    val reclaimedBytes: Long,
+    val danglingOnly: Boolean,
+)
 
 data class ContainerStats(
     val cpuPercent: Double,
@@ -368,6 +376,7 @@ private fun parseContainer(o: JSONObject): ContainerInfo {
         startedAt = o.str("startedAt"),
         finishedAt = o.str("finishedAt"),
         restartCount = o.optInt("restartCount", 0),
+        restartPolicy = o.str("restartPolicy"),
     )
 }
 
@@ -632,6 +641,16 @@ class EngineApi(val handshake: Handshake) {
         return parseImageDetail(resp.getJSONObject("image"))
     }
 
+    fun pruneImages(danglingOnly: Boolean = true): ImagePruneResult {
+        val body = JSONObject().put("danglingOnly", danglingOnly)
+        val o = JSONObject(request("POST", "/v1/images/prune", body, timeoutMs = 360_000))
+        return ImagePruneResult(
+            deleted = o.arrayVal("deleted").strings(),
+            reclaimedBytes = o.longVal("reclaimedBytes"),
+            danglingOnly = o.boolVal("danglingOnly"),
+        )
+    }
+
     fun tagImage(source: String, target: String): ImageInfo {
         val body = JSONObject().put("source", source).put("target", target)
         val resp = JSONObject(request("POST", "/v1/images/tag", body, timeoutMs = 60_000))
@@ -707,6 +726,16 @@ class EngineApi(val handshake: Handshake) {
     fun restartContainer(ref: String, timeoutSeconds: Int = 10): ContainerInfo {
         val body = JSONObject().put("timeoutSeconds", timeoutSeconds)
         val resp = JSONObject(request("POST", "/v1/containers/${seg(ref)}/restart", body, timeoutMs = 90_000))
+        return parseContainer(resp.getJSONObject("container"))
+    }
+
+    fun pauseContainer(ref: String): ContainerInfo {
+        val resp = JSONObject(request("POST", "/v1/containers/${seg(ref)}/pause"))
+        return parseContainer(resp.getJSONObject("container"))
+    }
+
+    fun unpauseContainer(ref: String): ContainerInfo {
+        val resp = JSONObject(request("POST", "/v1/containers/${seg(ref)}/unpause"))
         return parseContainer(resp.getJSONObject("container"))
     }
 

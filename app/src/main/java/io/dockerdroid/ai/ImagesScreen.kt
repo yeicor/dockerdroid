@@ -58,6 +58,7 @@ fun ImagesScreen(status: EngineStatus) {
     var detailsFor by remember { mutableStateOf<ImageInfo?>(null) }
     var tagFor by remember { mutableStateOf<ImageInfo?>(null) }
     var showBuild by remember { mutableStateOf(false) }
+    var showPrune by remember { mutableStateOf(false) }
 
     LaunchedEffect(status, refreshTick) {
         if (api == null) {
@@ -124,6 +125,7 @@ fun ImagesScreen(status: EngineStatus) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     SmallTag("${images.size}", AccentBlue)
+                    CompactAction("Prune", onClick = { showPrune = true })
                     CompactAction("Build", onClick = { showBuild = true })
                 }
             }
@@ -255,6 +257,24 @@ fun ImagesScreen(status: EngineStatus) {
             onDismiss = { showBuild = false },
             onBuilt = { tags ->
                 message = "Built ${tags.joinToString(", ")}"
+                error = null
+                refresh()
+            },
+        )
+    }
+
+    if (showPrune && api != null) {
+        PruneImagesDialog(
+            api = api,
+            onDismiss = { showPrune = false },
+            onPruned = { result ->
+                showPrune = false
+                message = if (result.deleted.isEmpty()) {
+                    "No unused images to prune"
+                } else {
+                    val count = result.deleted.size
+                    "Pruned $count image${if (count == 1) "" else "s"} · reclaimed ${formatBytes(result.reclaimedBytes)}"
+                }
                 error = null
                 refresh()
             },

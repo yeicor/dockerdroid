@@ -36,6 +36,8 @@ func (b *bridge) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/containers/{ref}/stop", b.handleContainerStop)
 	mux.HandleFunc("POST /v1/containers/{ref}/restart", b.handleContainerRestart)
 	mux.HandleFunc("POST /v1/containers/{ref}/kill", b.handleContainerKill)
+	mux.HandleFunc("POST /v1/containers/{ref}/pause", b.handleContainerPause)
+	mux.HandleFunc("POST /v1/containers/{ref}/unpause", b.handleContainerUnpause)
 	mux.HandleFunc("DELETE /v1/containers/{ref}", b.handleContainerRemove)
 	mux.HandleFunc("GET /v1/containers/{ref}/logs", b.handleContainerLogs)
 	mux.HandleFunc("GET /v1/containers/{ref}/stats", b.handleContainerStats)
@@ -383,6 +385,7 @@ type createContainerRequest struct {
 	Tty                bool              `json:"tty"`
 	OpenStdin          bool              `json:"openStdin"`
 	NetworkMode        string            `json:"networkMode"`
+	RestartPolicy      string            `json:"restartPolicy"`
 }
 
 func bindDestination(spec string) string {
@@ -423,6 +426,11 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+	}
+	restartPolicy, err := parseRestartPolicy(req.RestartPolicy)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	if req.PullIfMissing {
 		if _, _, err := b.d.doJSON(10*time.Second, "GET", "/images/"+imagePath(normalizeImageRef(req.Image))+"/json", nil, nil); err != nil {
@@ -472,6 +480,9 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(portBindings) > 0 {
 		hostConfig["PortBindings"] = portBindings
+	}
+	if restartPolicy != nil {
+		hostConfig["RestartPolicy"] = restartPolicy
 	}
 	body := map[string]any{
 		"Image":      req.Image,
@@ -574,6 +585,33 @@ func (b *bridge) handleContainerRestart(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	b.respondContainer(w, ref)
+}
+
+func (b *bridge) containerAction(w http.ResponseWriter, ref, action string) {
+	if _, _, err := b.d.doJSON(30*time.Second, "POST", "/containers/"+url.PathEscape(ref)+"/"+action, nil, nil); err != nil {
+		if isDockerStatus(err, http.StatusConflict) || isContainerStateConflict(err) {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeDockerErr(w, err)
+		return
+	}
+	b.respondContainer(w, ref)
+}
+
+func isContainerStateConflict(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "is not paused") ||
+		strings.Contains(msg, "is already paused") ||
+		strings.Contains(msg, "is not running")
+}
+
+func (b *bridge) handleContainerPause(w http.ResponseWriter, r *http.Request) {
+	b.containerAction(w, r.PathValue("ref"), "pause")
+}
+
+func (b *bridge) handleContainerUnpause(w http.ResponseWriter, r *http.Request) {
+	b.containerAction(w, r.PathValue("ref"), "unpause")
 }
 
 func (b *bridge) handleContainerKill(w http.ResponseWriter, r *http.Request) {

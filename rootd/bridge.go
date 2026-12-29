@@ -654,6 +654,8 @@ func containerFromInspect(m map[string]any) map[string]any {
 	status := state
 	if state == "running" {
 		status = "Up"
+	} else if state == "paused" {
+		status = "Paused"
 	} else if state == "exited" {
 		status = fmt.Sprintf("Exited (%d)", int(asNum(st["ExitCode"])))
 	}
@@ -684,6 +686,7 @@ func containerFromInspect(m map[string]any) map[string]any {
 	c["startedAt"] = started
 	c["finishedAt"] = finished
 	c["restartCount"] = int(asNum(m["RestartCount"]))
+	c["restartPolicy"] = restartPolicyLabel(asMap(m["HostConfig"])["RestartPolicy"])
 	return c
 }
 

@@ -517,6 +517,7 @@ fun composeStatusLabel(status: String): String = when (status) {
 
 fun stateColor(state: String): Color = when (state) {
     "running" -> OkGreen
+    "paused" -> WarnAmber
     "created" -> AccentBlue
     "exited" -> DimText
     "dead" -> ErrRed

@@ -229,6 +229,24 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         }
     }
 
+    fun runContainerAction(c: ContainerInfo, block: suspend (EngineApi) -> Unit) {
+        if (api == null) return
+        scope.launch {
+            busyId = c.id
+            error = null
+            try {
+                withContext(Dispatchers.IO) { block(api) }
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                busyId = null
+            }
+        }
+    }
+
     fun runComposeAction(
         project: ComposeProject,
         successFallback: String,
@@ -554,26 +572,13 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        if (!c.isRunning) {
+                                        if (!c.isRunning && !c.isPaused) {
                                             CompactAction(
                                                 text = "Start",
                                                 color = OkGreen,
                                                 enabled = busyId == null,
                                                 onClick = {
-                                                    scope.launch {
-                                                        busyId = c.id
-                                                        error = null
-                                                        try {
-                                                            withContext(Dispatchers.IO) { api.startContainer(c.id) }
-                                                            refresh()
-                                                        } catch (e: CancellationException) {
-                                                            throw e
-                                                        } catch (e: Exception) {
-                                                            error = e.message ?: e.toString()
-                                                        } finally {
-                                                            busyId = null
-                                                        }
-                                                    }
+                                                    runContainerAction(c) { it.startContainer(c.id) }
                                                 },
                                             )
                                         }
@@ -583,43 +588,37 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                                 color = WarnAmber,
                                                 enabled = busyId == null,
                                                 onClick = {
-                                                    scope.launch {
-                                                        busyId = c.id
-                                                        error = null
-                                                        try {
-                                                            withContext(Dispatchers.IO) { api.stopContainer(c.id, 8) }
-                                                            refresh()
-                                                        } catch (e: CancellationException) {
-                                                            throw e
-                                                        } catch (e: Exception) {
-                                                            error = e.message ?: e.toString()
-                                                        } finally {
-                                                            busyId = null
-                                                        }
-                                                    }
+                                                    runContainerAction(c) { it.stopContainer(c.id, 8) }
+                                                },
+                                            )
+                                            CompactAction(
+                                                text = "Pause",
+                                                color = WarnAmber,
+                                                enabled = busyId == null,
+                                                onClick = {
+                                                    runContainerAction(c) { it.pauseContainer(c.id) }
                                                 },
                                             )
                                         }
-                                        CompactAction(
-                                            text = "Restart",
-                                            enabled = busyId == null,
-                                            onClick = {
-                                                scope.launch {
-                                                    busyId = c.id
-                                                    error = null
-                                                    try {
-                                                        withContext(Dispatchers.IO) { api.restartContainer(c.id, 8) }
-                                                        refresh()
-                                                    } catch (e: CancellationException) {
-                                                        throw e
-                                                    } catch (e: Exception) {
-                                                        error = e.message ?: e.toString()
-                                                    } finally {
-                                                        busyId = null
-                                                    }
-                                                }
-                                            },
-                                        )
+                                        if (c.isPaused) {
+                                            CompactAction(
+                                                text = "Unpause",
+                                                color = OkGreen,
+                                                enabled = busyId == null,
+                                                onClick = {
+                                                    runContainerAction(c) { it.unpauseContainer(c.id) }
+                                                },
+                                            )
+                                        }
+                                        if (!c.isPaused) {
+                                            CompactAction(
+                                                text = "Restart",
+                                                enabled = busyId == null,
+                                                onClick = {
+                                                    runContainerAction(c) { it.restartContainer(c.id, 8) }
+                                                },
+                                            )
+                                        }
                                         CompactAction(
                                             text = "Logs",
                                             enabled = busyId == null,
@@ -1491,6 +1490,8 @@ private fun CreateContainerDialog(
     var env by remember { mutableStateOf("") }
     var workdir by remember { mutableStateOf("") }
     var networkMode by remember { mutableStateOf("") }
+    var restartPolicy by remember { mutableStateOf("") }
+    var restartRetries by remember { mutableStateOf("") }
     var tty by remember { mutableStateOf(false) }
     var startNow by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
@@ -1577,6 +1578,33 @@ private fun CreateContainerDialog(
                         )
                     }
                 }
+                Text(
+                    text = "Restart policy",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    listOf("" to "no", "on-failure" to "on-failure", "always" to "always", "unless-stopped" to "unless-stopped").forEach { (value, label) ->
+                        FilterChip(
+                            selected = restartPolicy == value,
+                            onClick = { restartPolicy = value },
+                            label = { Text(label, fontSize = 12.sp) },
+                        )
+                    }
+                }
+                if (restartPolicy == "on-failure") {
+                    OutlinedTextField(
+                        value = restartRetries,
+                        onValueChange = { restartRetries = it.filter(Char::isDigit).take(4) },
+                        label = { Text("Max retries (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = tty, onCheckedChange = { tty = it })
                     Text("Allocate TTY", fontSize = 13.sp)
@@ -1604,6 +1632,14 @@ private fun CreateContainerDialog(
                             if (name.isNotBlank()) req.put("name", name.trim())
                             if (workdir.isNotBlank()) req.put("workdir", workdir.trim())
                             if (networkMode.isNotBlank()) req.put("networkMode", networkMode)
+                            if (restartPolicy.isNotBlank()) {
+                                val policy = if (restartPolicy == "on-failure" && restartRetries.isNotBlank()) {
+                                    "on-failure:${restartRetries.trim()}"
+                                } else {
+                                    restartPolicy
+                                }
+                                req.put("restartPolicy", policy)
+                            }
                             val bindList = binds.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             if (bindList.isNotEmpty()) req.put("binds", JSONArray(bindList))
                             val portList = ports.lines().map { it.trim() }.filter { it.isNotEmpty() }

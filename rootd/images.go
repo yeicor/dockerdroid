@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -39,6 +40,59 @@ type imageDetail struct {
 func (b *bridge) registerImageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/images/inspect", b.handleImageInspect)
 	mux.HandleFunc("POST /v1/images/tag", b.handleImageTag)
+	mux.HandleFunc("POST /v1/images/prune", b.handleImagePrune)
+}
+
+func mapImagePruneResult(raw map[string]any) ([]string, int64) {
+	deleted := make([]string, 0)
+	seen := map[string]bool{}
+	for _, entry := range asSlice(raw["ImagesDeleted"]) {
+		m := asMap(entry)
+		if m == nil {
+			continue
+		}
+		ref := asString(m["Untagged"])
+		if ref == "" {
+			ref = asString(m["Deleted"])
+		}
+		if ref == "" || seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		deleted = append(deleted, ref)
+	}
+	return deleted, int64(asNum(raw["SpaceReclaimed"]))
+}
+
+func (b *bridge) handleImagePrune(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		DanglingOnly *bool `json:"danglingOnly"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	danglingOnly := true
+	if req.DanglingOnly != nil {
+		danglingOnly = *req.DanglingOnly
+	}
+	filters := `{"dangling":{"false":true}}`
+	if danglingOnly {
+		filters = `{"dangling":{"true":true}}`
+	}
+	q := url.Values{}
+	q.Set("filters", filters)
+	var raw map[string]any
+	if _, _, err := b.d.doJSON(300*time.Second, "POST", "/images/prune?"+q.Encode(), nil, &raw); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	deleted, reclaimed := mapImagePruneResult(raw)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted":        deleted,
+		"reclaimedBytes": reclaimed,
+		"danglingOnly":   danglingOnly,
+	})
 }
 
 func splitImageTagTarget(target string) (repo, tag string, err error) {
