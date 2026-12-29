@@ -32,6 +32,27 @@ data class ImageInfo(
     val displayName: String get() = repoTags.firstOrNull() ?: shortId
 }
 
+data class ImageDetail(
+    val id: String,
+    val repoTags: List<String>,
+    val repoDigests: List<String>,
+    val created: String,
+    val size: Long,
+    val architecture: String,
+    val os: String,
+    val variant: String,
+    val author: String,
+    val comment: String,
+    val entrypoint: List<String>,
+    val cmd: List<String>,
+    val workingDir: String,
+    val user: String,
+    val exposedPorts: List<String>,
+    val labels: Map<String, String>,
+) {
+    val shortId: String get() = id.removePrefix("sha256:").take(12)
+}
+
 data class ContainerMount(
     val type: String,
     val name: String,
@@ -274,6 +295,39 @@ private fun parseMounts(o: JSONObject): List<ContainerMount> {
         )
     }
     return out
+}
+
+private fun parseStringMap(o: JSONObject?): Map<String, String> {
+    if (o == null) return emptyMap()
+    val out = LinkedHashMap<String, String>()
+    val keys = o.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        if (!o.isNull(key)) out[key] = o.optString(key)
+    }
+    return out
+}
+
+private fun parseImageDetail(o: JSONObject): ImageDetail {
+    val config = o.optJSONObject("config") ?: JSONObject()
+    return ImageDetail(
+        id = o.str("id"),
+        repoTags = o.arrayVal("repoTags").strings(),
+        repoDigests = o.arrayVal("repoDigests").strings(),
+        created = o.str("created"),
+        size = o.longVal("size"),
+        architecture = o.str("architecture"),
+        os = o.str("os"),
+        variant = o.str("variant"),
+        author = o.str("author"),
+        comment = o.str("comment"),
+        entrypoint = config.arrayVal("entrypoint").strings(),
+        cmd = config.arrayVal("cmd").strings(),
+        workingDir = config.str("workingDir"),
+        user = config.str("user"),
+        exposedPorts = config.arrayVal("exposedPorts").strings(),
+        labels = parseStringMap(config.optJSONObject("labels")),
+    )
 }
 
 private fun parseContainer(o: JSONObject): ContainerInfo {
@@ -531,6 +585,17 @@ class EngineApi(val handshake: Handshake) {
         val body = JSONObject().put("refs", JSONArray(refs)).put("force", force)
         val resp = JSONObject(request("POST", "/v1/images/remove", body))
         return resp.arrayVal("removed").strings()
+    }
+
+    fun inspectImage(ref: String): ImageDetail {
+        val resp = JSONObject(request("GET", "/v1/images/inspect?ref=${seg(ref)}"))
+        return parseImageDetail(resp.getJSONObject("image"))
+    }
+
+    fun tagImage(source: String, target: String): ImageInfo {
+        val body = JSONObject().put("source", source).put("target", target)
+        val resp = JSONObject(request("POST", "/v1/images/tag", body, timeoutMs = 60_000))
+        return parseImage(resp.getJSONObject("image"))
     }
 
     fun buildImage(

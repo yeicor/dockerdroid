@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +40,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ImagesScreen(status: EngineStatus) {
     val context = LocalContext.current
@@ -52,6 +55,8 @@ fun ImagesScreen(status: EngineStatus) {
     var error by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
     var pendingRemove by remember { mutableStateOf<ImageInfo?>(null) }
+    var detailsFor by remember { mutableStateOf<ImageInfo?>(null) }
+    var tagFor by remember { mutableStateOf<ImageInfo?>(null) }
     var showBuild by remember { mutableStateOf(false) }
 
     LaunchedEffect(status, refreshTick) {
@@ -215,11 +220,27 @@ fun ImagesScreen(status: EngineStatus) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                CompactAction(
-                                    text = "Remove",
-                                    color = ErrRed,
-                                    onClick = { pendingRemove = img },
-                                )
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    CompactAction(
+                                        text = "Details",
+                                        color = AccentBlue,
+                                        onClick = { detailsFor = img },
+                                    )
+                                    CompactAction(
+                                        text = "Tag",
+                                        color = AccentBlue,
+                                        onClick = { tagFor = img },
+                                    )
+                                    CompactAction(
+                                        text = "Remove",
+                                        color = ErrRed,
+                                        onClick = { pendingRemove = img },
+                                    )
+                                }
                             }
                         }
                     }
@@ -238,6 +259,32 @@ fun ImagesScreen(status: EngineStatus) {
                 refresh()
             },
         )
+    }
+
+    detailsFor?.let { img ->
+        if (api != null) {
+            ImageDetailsDialog(
+                api = api,
+                image = img,
+                onDismiss = { detailsFor = null },
+            )
+        }
+    }
+
+    tagFor?.let { img ->
+        if (api != null) {
+            TagImageDialog(
+                api = api,
+                image = img,
+                onDismiss = { tagFor = null },
+                onTagged = { target ->
+                    tagFor = null
+                    message = "Tagged ${img.displayName} as $target"
+                    error = null
+                    refresh()
+                },
+            )
+        }
     }
 
     pendingRemove?.let { img ->
