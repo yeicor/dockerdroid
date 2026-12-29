@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Rebuilds all bundled real-Docker runtime assets for the APK:
-#   - Docker 29.10.2 ARM64 bundle (docker CLI, docker-proxy, docker-init);
-#   - containerd 2.4.4 + shim from the upstream ARM64 static release with
-#     /run/containerd path patches, and runc 1.6.1 rebuilt from upstream
-#     source without libpathrs;
+#   - the pinned Docker ARM64 bundle (docker CLI, docker-proxy, docker-init);
+#   - containerd + shim from the upstream ARM64 static release with
+#     /run/containerd path patches, and runc rebuilt from upstream source
+#     without libpathrs;
 #   - dockerd rebuilt from pinned Moby source with Android kernel patches and
 #     a Go stdlib resolver patch;
-#   - Docker Compose v5.8.1 (arm64) and the rootd helper;
+#   - Docker Compose (arm64) and the rootd helper;
 #   - gzip-compressed binaries in app/src/main/assets/docker/assets/;
 #   - offline xterm.js assets, notices, licenses and checksums.
 #
@@ -30,55 +30,42 @@ for tool in curl tar gzip sha256sum python3 patch git file; do
   fi
 done
 
-DOCKER_VERSION="29.10.2"
+# Upstream versions, URLs and checksums are centralized in runtime-pins.env so
+# Renovate and scripts/refresh-runtime-pins.py can keep them current.
+# shellcheck source=scripts/runtime-pins.env
+source "$ROOT/scripts/runtime-pins.env"
+
 DOCKER_TGZ="${DOCKER_TGZ:-$CACHE/docker-${DOCKER_VERSION}-aarch64.tgz}"
 DOCKER_URL="https://download.docker.com/linux/static/stable/aarch64/docker-${DOCKER_VERSION}.tgz"
-DOCKER_TGZ_SHA256="99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f"
 
-CONTAINERD_VERSION="2.4.4"
 CONTAINERD_TGZ="${CONTAINERD_TGZ:-$CACHE/containerd-static-${CONTAINERD_VERSION}-linux-arm64.tar.gz}"
 CONTAINERD_URL="https://github.com/containerd/containerd/releases/download/v${CONTAINERD_VERSION}/containerd-static-${CONTAINERD_VERSION}-linux-arm64.tar.gz"
-CONTAINERD_SHA256="be896bc722befedcc2bf825680611aebc9ba4624830652965cc391b4b3fb2f9e"
 
-RUNC_VERSION="v1.6.1"
-RUNC_COMMIT="37b7bd4ed6b544b5fe01ef2787252aff23531f21"
 RUNC_SRC_TGZ="${RUNC_SRC_TGZ:-$CACHE/runc-${RUNC_COMMIT}.tar.gz}"
 RUNC_SRC_URL="https://github.com/opencontainers/runc/archive/${RUNC_COMMIT}.tar.gz"
-RUNC_SRC_SHA256="e32450e5febc261915d0de47fe67a4d386df82f45ab4209d713b07482517be20"
 # Upstream's runc.arm64 static release is built with libpathrs, which
 # segfaults on Android's 4.19 kernel; build the same commit without libpathrs.
 RUNC_BIN="${RUNC_BIN:-$CACHE/runc-${RUNC_VERSION}-linux-arm64}"
 CROSS_CC="${CROSS_CC:-aarch64-linux-gnu-gcc}"
 CROSS_STRIP="${CROSS_STRIP:-aarch64-linux-gnu-strip}"
 
-COMPOSE_VERSION="v5.8.1"
 COMPOSE_BIN="${COMPOSE_BIN:-$CACHE/docker-compose-${COMPOSE_VERSION}-linux-aarch64}"
 COMPOSE_URL="https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-aarch64"
-COMPOSE_SHA256="e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce"
 
-GO_VERSION="1.27.5"
 GO_TARBALL="${GO_TARBALL:-$CACHE/go${GO_VERSION}.linux-amd64.tar.gz}"
 GO_URL="https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
-GO_SHA256="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
 GOROOT="$CACHE/go${GO_VERSION}"
 
-MOBY_COMMIT="21e3f5ed3f80b7a60086050a725a130227d4bffc"
 MOBY_REPO="https://github.com/moby/moby.git"
 MOBY_CACHE="$CACHE/moby-${MOBY_COMMIT}"
-ROOTD_VERSION="2.1.0"
 BUILD_TIME="${BUILD_TIME:-2026-12-28T00:00:00Z}"
 
-XTERM_VERSION="6.0.0"
 XTERM_TGZ="$CACHE/xterm-${XTERM_VERSION}.tgz"
 XTERM_URL="https://registry.npmjs.org/@xterm/xterm/-/xterm-${XTERM_VERSION}.tgz"
-XTERM_SHA256="908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6"
-FIT_VERSION="0.11.0"
 FIT_TGZ="$CACHE/addon-fit-${FIT_VERSION}.tgz"
 FIT_URL="https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-${FIT_VERSION}.tgz"
-FIT_SHA256="26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0"
-TINI_LICENSE="$CACHE/tini-v0.19.0-LICENSE"
-TINI_LICENSE_URL="https://raw.githubusercontent.com/krallin/tini/v0.19.0/LICENSE"
-TINI_LICENSE_SHA256="e5f46bca81266bdd511cf08018d66866870531794569c04f9b45f50dd23c28b0"
+TINI_LICENSE="$CACHE/tini-${TINI_VERSION}-LICENSE"
+TINI_LICENSE_URL="https://raw.githubusercontent.com/krallin/tini/${TINI_VERSION}/LICENSE"
 
 fetch() {
   local url="$1" dest="$2" sha="$3"
@@ -98,7 +85,7 @@ fetch "$XTERM_URL" "$XTERM_TGZ" "$XTERM_SHA256"
 fetch "$FIT_URL" "$FIT_TGZ" "$FIT_SHA256"
 fetch "$TINI_LICENSE_URL" "$TINI_LICENSE" "$TINI_LICENSE_SHA256"
 
-# 1. Go 1.27.5 with the standard-library resolver patched to read
+# 1. Go with the standard-library resolver patched to read
 #    /data/resolv.cfg (Android has no /etc/resolv.conf).
 if [[ ! -x "$GOROOT/bin/go" ]]; then
   rm -rf "$GOROOT"
@@ -144,7 +131,7 @@ fi
     -o "$BUILD/bin/dockerd" ./cmd/dockerd
 )
 
-# 4. Build runc 1.6.1 from the pinned upstream commit without libpathrs.
+# 4. Build runc from the pinned upstream commit without libpathrs.
 #    libseccomp must be available to the cross compiler (set CGO_CFLAGS and
 #    CGO_LDFLAGS if it is not installed in the cross sysroot).
 if [[ ! -x "$RUNC_BIN" ]]; then
@@ -171,8 +158,8 @@ if [[ ! -x "$RUNC_BIN" ]]; then
   install -m 0755 "$RUNC_SRC/runc" "$RUNC_BIN"
 fi
 
-# 5. Stage Docker 29.10.2 CLI/proxy/init, containerd 2.4.4, runc 1.6.1 and
-#    Compose, and apply the containerd/shim path patch.
+# 5. Stage the pinned Docker CLI/proxy/init, containerd, runc and Compose,
+#    and apply the containerd/shim path patch.
 rm -rf "$BUILD/stock-docker" "$BUILD/containerd-release"
 mkdir -p "$BUILD/stock-docker" "$BUILD/containerd-release"
 tar -xzf "$DOCKER_TGZ" -C "$BUILD/stock-docker"
@@ -259,7 +246,7 @@ in the APK, then extracted to \`/data/local/tmp/dockerdroid/bin\` at runtime.
 | \`docker\` CLI, \`docker-proxy\` | ${DOCKER_VERSION} | ${DOCKER_URL} | Apache-2.0 |
 | \`containerd\`, \`containerd-shim-runc-v2\` | ${CONTAINERD_VERSION} | ${CONTAINERD_URL} (path-patched) | Apache-2.0 |
 | \`runc\` | ${RUNC_VERSION#v} | https://github.com/opencontainers/runc (source build from commit \`${RUNC_COMMIT}\` without libpathrs) | Apache-2.0 |
-| \`docker-init\` | 0.19.0 (tini) | ${DOCKER_URL} | MIT |
+| \`docker-init\` | ${TINI_VERSION#v} (tini) | ${DOCKER_URL} | MIT |
 | \`docker-compose\` | ${COMPOSE_VERSION} | https://github.com/docker/compose/releases/tag/${COMPOSE_VERSION} (\`docker-compose-linux-aarch64\`) | Apache-2.0 |
 | \`@xterm/xterm\`, \`@xterm/addon-fit\` | ${XTERM_VERSION} / ${FIT_VERSION} | https://github.com/xtermjs/xterm.js | MIT |
 

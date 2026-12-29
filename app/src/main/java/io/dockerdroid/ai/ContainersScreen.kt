@@ -27,6 +27,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +57,25 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+private enum class ContainerSection(val label: String) {
+    Containers("Containers"),
+    Compose("Compose"),
+    Volumes("Volumes"),
+}
+
+private data class ComposeEditorState(
+    val name: String,
+    val content: String,
+    val editing: Boolean,
+)
+
+private data class OutputDialogData(
+    val title: String,
+    val text: String,
+)
+
+private val composeNameRegex = Regex("^[a-z0-9][a-z0-9_-]{0,62}$")
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
@@ -62,30 +84,52 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     val api = running?.let { EngineApi(it.handshake) }
     val scope = rememberCoroutineScope()
 
+    var section by remember { mutableStateOf(ContainerSection.Containers) }
     var containers by remember { mutableStateOf<List<ContainerInfo>>(emptyList()) }
+    var projects by remember { mutableStateOf<List<ComposeProject>>(emptyList()) }
+    var volumes by remember { mutableStateOf<List<VolumeInfo>>(emptyList()) }
     var showCreate by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var busyId by remember { mutableStateOf<String?>(null) }
+    var busyProject by remember { mutableStateOf<String?>(null) }
+    var busyVolume by remember { mutableStateOf<String?>(null) }
     var logsFor by remember { mutableStateOf<ContainerInfo?>(null) }
     var logsText by remember { mutableStateOf("") }
     var logsError by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
     var pendingRemove by remember { mutableStateOf<ContainerInfo?>(null) }
+    var editorState by remember { mutableStateOf<ComposeEditorState?>(null) }
+    var pendingComposeDown by remember { mutableStateOf<ComposeProject?>(null) }
+    var pendingComposeDelete by remember { mutableStateOf<ComposeProject?>(null) }
+    var pendingVolumeRemove by remember { mutableStateOf<VolumeInfo?>(null) }
+    var confirmPruneVolumes by remember { mutableStateOf(false) }
+    var outputDialog by remember { mutableStateOf<OutputDialogData?>(null) }
 
     LaunchedEffect(status, refreshTick) {
         if (api == null) {
             containers = emptyList()
+            projects = emptyList()
+            volumes = emptyList()
+            error = null
+            loadError = null
             return@LaunchedEffect
         }
         while (isActive) {
             try {
-                containers = withContext(Dispatchers.IO) { api.listContainers(true) }
+                val loaded = withContext(Dispatchers.IO) {
+                    Triple(api.listContainers(true), api.listComposeProjects(), api.listVolumes())
+                }
+                containers = loaded.first
+                projects = loaded.second
+                volumes = loaded.third
+                loadError = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                loadError = e.message ?: e.toString()
             }
-            delay(2500)
+            delay(3000)
         }
     }
 
@@ -124,6 +168,38 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         }
     }
 
+    fun runComposeAction(
+        project: ComposeProject,
+        successFallback: String,
+        block: suspend (EngineApi) -> String,
+    ) {
+        if (api == null) return
+        scope.launch {
+            busyProject = project.name
+            error = null
+            try {
+                val output = withContext(Dispatchers.IO) { block(api) }
+                outputDialog = OutputDialogData(
+                    title = "Compose · ${project.name}",
+                    text = output.ifBlank { successFallback },
+                )
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                busyProject = null
+            }
+        }
+    }
+
+    val shownCount = when (section) {
+        ContainerSection.Containers -> containers.size
+        ContainerSection.Compose -> projects.size
+        ContainerSection.Volumes -> volumes.size
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -136,207 +212,504 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (api != null) {
-                    SmallTag("${containers.size}", AccentBlue)
+                    SmallTag("$shownCount", AccentBlue)
                 }
-                Button(onClick = { showCreate = true }, enabled = api != null) {
-                    Text("New")
+                when (section) {
+                    ContainerSection.Containers -> Button(onClick = { showCreate = true }, enabled = api != null) {
+                        Text("New")
+                    }
+                    ContainerSection.Compose -> Button(
+                        onClick = { editorState = ComposeEditorState("", "", editing = false) },
+                        enabled = api != null,
+                    ) { Text("New") }
+                    ContainerSection.Volumes -> CompactAction(
+                        text = "Prune",
+                        enabled = api != null && busyVolume == null && volumes.any { !it.inUse },
+                        onClick = { confirmPruneVolumes = true },
+                    )
                 }
             }
         }
-        error?.let { NoticeBanner(it, ErrRed) }
+        (loadError ?: error)?.let { NoticeBanner(it, ErrRed) }
         if (api == null) {
             EngineRequiredCard(
                 status = status,
                 onStart = { EngineService.start(context) },
             )
-        } else if (containers.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                EmptyState(
-                    title = "No containers",
-                    subtitle = "Tap New to create one from an image.",
+            return@Column
+        }
+
+        PrimaryTabRow(
+            selectedTabIndex = section.ordinal,
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.primary,
+            divider = {},
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            ContainerSection.values().forEach { item ->
+                val selected = item == section
+                Tab(
+                    selected = selected,
+                    onClick = { section = item },
+                    text = {
+                        Text(
+                            text = item.label,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(containers, key = { it.id }) { c ->
-                    val tagColor = stateColor(c.state)
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        }
+
+        when (section) {
+            ContainerSection.Containers -> {
+                if (containers.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(9.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(9.dp)
-                                        .clip(CircleShape)
-                                        .background(tagColor),
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                                ) {
-                                    Text(
-                                        text = c.name,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 15.sp,
-                                        lineHeight = 20.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = c.image,
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                SmallTag(
-                                    text = c.state + if (c.state == "exited") " ${c.exitCode}" else "",
-                                    color = tagColor,
-                                )
-                            }
-                            if (c.command.isNotBlank()) {
-                                Text(
-                                    text = c.command,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Text(
-                                text = "ID ${c.shortId}" + if (c.agent.isNotBlank()) " · ${c.agent}" else "",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (busyId == c.id) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            }
-                            FlowRow(
+                        EmptyState(
+                            title = "No containers",
+                            subtitle = "Tap New to create one from an image.",
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(containers, key = { it.id }) { c ->
+                            val tagColor = stateColor(c.state)
+                            Card(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                shape = MaterialTheme.shapes.large,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                             ) {
-                                if (!c.isRunning) {
-                                    CompactAction(
-                                        text = "Start",
-                                        color = OkGreen,
-                                        enabled = busyId == null,
-                                        onClick = {
-                                            scope.launch {
-                                                busyId = c.id
-                                                error = null
-                                                try {
-                                                    withContext(Dispatchers.IO) { api.startContainer(c.id) }
-                                                    refresh()
-                                                } catch (e: CancellationException) {
-                                                    throw e
-                                                } catch (e: Exception) {
-                                                    error = e.message ?: e.toString()
-                                                } finally {
-                                                    busyId = null
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
-                                if (c.isRunning) {
-                                    CompactAction(
-                                        text = "Stop",
-                                        color = WarnAmber,
-                                        enabled = busyId == null,
-                                        onClick = {
-                                            scope.launch {
-                                                busyId = c.id
-                                                error = null
-                                                try {
-                                                    withContext(Dispatchers.IO) { api.stopContainer(c.id, 8) }
-                                                    refresh()
-                                                } catch (e: CancellationException) {
-                                                    throw e
-                                                } catch (e: Exception) {
-                                                    error = e.message ?: e.toString()
-                                                } finally {
-                                                    busyId = null
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
-                                CompactAction(
-                                    text = "Restart",
-                                    enabled = busyId == null,
-                                    onClick = {
-                                        scope.launch {
-                                            busyId = c.id
-                                            error = null
-                                            try {
-                                                withContext(Dispatchers.IO) { api.restartContainer(c.id, 8) }
-                                                refresh()
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (e: Exception) {
-                                                error = e.message ?: e.toString()
-                                            } finally {
-                                                busyId = null
-                                            }
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(9.dp)
+                                                .clip(CircleShape)
+                                                .background(tagColor),
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                                        ) {
+                                            Text(
+                                                text = c.name,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 15.sp,
+                                                lineHeight = 20.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = c.image,
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
-                                    },
-                                )
-                                CompactAction(
-                                    text = "Logs",
-                                    enabled = busyId == null,
-                                    onClick = {
-                                        scope.launch {
-                                            busyId = c.id
-                                            error = null
-                                            try {
-                                                val text = withContext(Dispatchers.IO) { api.logs(c.id, 300) }
-                                                logsFor = c
-                                                logsText = text
-                                                logsError = null
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (e: Exception) {
-                                                error = e.message ?: e.toString()
-                                            } finally {
-                                                busyId = null
-                                            }
+                                        SmallTag(
+                                            text = c.state + if (c.state == "exited") " ${c.exitCode}" else "",
+                                            color = tagColor,
+                                        )
+                                    }
+                                    if (c.command.isNotBlank()) {
+                                        Text(
+                                            text = c.command,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    val meta = buildList {
+                                        add("ID ${c.shortId}")
+                                        if (c.composeProject.isNotBlank()) {
+                                            add(
+                                                "compose ${c.composeProject}" +
+                                                    if (c.composeService.isNotBlank()) "/${c.composeService}" else ""
+                                            )
                                         }
-                                    },
-                                )
-                                if (c.isRunning) {
-                                    CompactAction(
-                                        text = "Shell",
-                                        color = AccentBlue,
-                                        enabled = busyId == null,
-                                        onClick = { openShell(c) },
+                                        if (c.agent.isNotBlank()) add(c.agent)
+                                    }.joinToString(" · ")
+                                    Text(
+                                        text = meta,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    if (busyId == c.id) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (!c.isRunning) {
+                                            CompactAction(
+                                                text = "Start",
+                                                color = OkGreen,
+                                                enabled = busyId == null,
+                                                onClick = {
+                                                    scope.launch {
+                                                        busyId = c.id
+                                                        error = null
+                                                        try {
+                                                            withContext(Dispatchers.IO) { api.startContainer(c.id) }
+                                                            refresh()
+                                                        } catch (e: CancellationException) {
+                                                            throw e
+                                                        } catch (e: Exception) {
+                                                            error = e.message ?: e.toString()
+                                                        } finally {
+                                                            busyId = null
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        if (c.isRunning) {
+                                            CompactAction(
+                                                text = "Stop",
+                                                color = WarnAmber,
+                                                enabled = busyId == null,
+                                                onClick = {
+                                                    scope.launch {
+                                                        busyId = c.id
+                                                        error = null
+                                                        try {
+                                                            withContext(Dispatchers.IO) { api.stopContainer(c.id, 8) }
+                                                            refresh()
+                                                        } catch (e: CancellationException) {
+                                                            throw e
+                                                        } catch (e: Exception) {
+                                                            error = e.message ?: e.toString()
+                                                        } finally {
+                                                            busyId = null
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        CompactAction(
+                                            text = "Restart",
+                                            enabled = busyId == null,
+                                            onClick = {
+                                                scope.launch {
+                                                    busyId = c.id
+                                                    error = null
+                                                    try {
+                                                        withContext(Dispatchers.IO) { api.restartContainer(c.id, 8) }
+                                                        refresh()
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (e: Exception) {
+                                                        error = e.message ?: e.toString()
+                                                    } finally {
+                                                        busyId = null
+                                                    }
+                                                }
+                                            },
+                                        )
+                                        CompactAction(
+                                            text = "Logs",
+                                            enabled = busyId == null,
+                                            onClick = {
+                                                scope.launch {
+                                                    busyId = c.id
+                                                    error = null
+                                                    try {
+                                                        val text = withContext(Dispatchers.IO) { api.logs(c.id, 300) }
+                                                        logsFor = c
+                                                        logsText = text
+                                                        logsError = null
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (e: Exception) {
+                                                        error = e.message ?: e.toString()
+                                                    } finally {
+                                                        busyId = null
+                                                    }
+                                                }
+                                            },
+                                        )
+                                        if (c.isRunning) {
+                                            CompactAction(
+                                                text = "Shell",
+                                                color = AccentBlue,
+                                                enabled = busyId == null,
+                                                onClick = { openShell(c) },
+                                            )
+                                        }
+                                        CompactAction(
+                                            text = "Remove",
+                                            color = ErrRed,
+                                            enabled = busyId == null,
+                                            onClick = { pendingRemove = c },
+                                        )
+                                    }
                                 }
-                                CompactAction(
-                                    text = "Remove",
-                                    color = ErrRed,
-                                    enabled = busyId == null,
-                                    onClick = { pendingRemove = c },
-                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            ContainerSection.Compose -> {
+                if (projects.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        EmptyState(
+                            title = "No Compose projects",
+                            subtitle = "Tap New to write a compose.yaml and start it.",
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(projects, key = { it.name }) { project ->
+                            val tagColor = when (project.status) {
+                                "running" -> OkGreen
+                                "partial" -> WarnAmber
+                                else -> DimText
+                            }
+                            val statusLabel = when (project.status) {
+                                "running" -> "running"
+                                "partial" -> "partial"
+                                else -> "stopped"
+                            }
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.large,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(9.dp)
+                                                .clip(CircleShape)
+                                                .background(tagColor),
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                                        ) {
+                                            Text(
+                                                text = project.name,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 15.sp,
+                                                lineHeight = 20.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = when {
+                                                    project.configFile.isBlank() -> "Config file unknown"
+                                                    project.managed -> "Managed · ${project.fileName}"
+                                                    else -> project.fileName
+                                                },
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        SmallTag(statusLabel, tagColor)
+                                    }
+                                    val services = if (project.services.isEmpty()) {
+                                        "No services"
+                                    } else {
+                                        project.services.joinToString(", ")
+                                    }
+                                    Text(
+                                        text = "${project.running}/${project.total} running · $services",
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (busyProject == project.name) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (!project.isRunning) {
+                                            CompactAction(
+                                                text = "Start",
+                                                color = OkGreen,
+                                                enabled = busyProject == null && project.configFile.isNotBlank(),
+                                                onClick = {
+                                                    runComposeAction(project, "Project ${project.name} started.") {
+                                                        it.composeUp(project.name)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                        if (project.hasContainers) {
+                                            CompactAction(
+                                                text = "Restart",
+                                                enabled = busyProject == null && project.configFile.isNotBlank(),
+                                                onClick = {
+                                                    runComposeAction(project, "Project ${project.name} restarted.") {
+                                                        it.composeRestart(project.name)
+                                                    }
+                                                },
+                                            )
+                                            CompactAction(
+                                                text = "Down",
+                                                color = WarnAmber,
+                                                enabled = busyProject == null,
+                                                onClick = { pendingComposeDown = project },
+                                            )
+                                        }
+                                        if (project.managed) {
+                                            CompactAction(
+                                                text = "Edit",
+                                                enabled = busyProject == null,
+                                                onClick = {
+                                                    scope.launch {
+                                                        busyProject = project.name
+                                                        error = null
+                                                        try {
+                                                            val detail = withContext(Dispatchers.IO) {
+                                                                api.getComposeProject(project.name)
+                                                            }
+                                                            editorState = ComposeEditorState(
+                                                                name = project.name,
+                                                                content = detail.content,
+                                                                editing = true,
+                                                            )
+                                                        } catch (e: CancellationException) {
+                                                            throw e
+                                                        } catch (e: Exception) {
+                                                            error = e.message ?: e.toString()
+                                                        } finally {
+                                                            busyProject = null
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                            CompactAction(
+                                                text = "Delete",
+                                                color = ErrRed,
+                                                enabled = busyProject == null,
+                                                onClick = { pendingComposeDelete = project },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            ContainerSection.Volumes -> {
+                if (volumes.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        EmptyState(
+                            title = "No volumes",
+                            subtitle = "Named volumes created by containers appear here.",
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(volumes, key = { it.name }) { volume ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.large,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = volume.name,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp,
+                                            lineHeight = 20.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        SmallTag(
+                                            text = if (volume.inUse) "in use" else "unused",
+                                            color = if (volume.inUse) WarnAmber else DimText,
+                                        )
+                                    }
+                                    val detail = buildList {
+                                        add(volume.driver)
+                                        if (volume.project.isNotBlank()) add("compose ${volume.project}")
+                                        val created = formatTimestamp(volume.createdAt)
+                                        if (created.isNotBlank()) add(created)
+                                    }.joinToString(" · ")
+                                    Text(
+                                        text = detail,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (busyVolume == volume.name) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        CompactAction(
+                                            text = "Remove",
+                                            color = ErrRed,
+                                            enabled = busyVolume == null,
+                                            onClick = { pendingVolumeRemove = volume },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -352,6 +725,184 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             onCreated = {
                 showCreate = false
                 refresh()
+            },
+        )
+    }
+
+    editorState?.let { state ->
+        if (api != null) {
+            ComposeEditorDialog(
+                api = api,
+                state = state,
+                onDismiss = { editorState = null },
+                onDone = { name, output ->
+                    editorState = null
+                    if (output != null) {
+                        outputDialog = OutputDialogData(
+                            title = "Compose · $name",
+                            text = output.ifBlank { "Project $name started." },
+                        )
+                    }
+                    refresh()
+                },
+            )
+        }
+    }
+
+    pendingComposeDown?.let { project ->
+        ConfirmActionDialog(
+            title = "Take project down?",
+            message = "Stops and removes containers and networks for '${project.name}'. Named volumes are kept.",
+            confirmLabel = "Down",
+            onDismiss = { pendingComposeDown = null },
+            onConfirm = {
+                pendingComposeDown = null
+                runComposeAction(project, "Project ${project.name} stopped.") {
+                    it.composeDown(project.name, removeVolumes = false)
+                }
+            },
+        )
+    }
+
+    pendingComposeDelete?.let { project ->
+        ConfirmActionDialog(
+            title = "Delete compose file?",
+            message = "Removes the saved compose file for '${project.name}'. Running containers are not changed.",
+            confirmLabel = "Delete",
+            onDismiss = { pendingComposeDelete = null },
+            onConfirm = {
+                pendingComposeDelete = null
+                if (api == null) {
+                    error = "Engine is stopped"
+                } else {
+                    scope.launch {
+                        busyProject = project.name
+                        error = null
+                        try {
+                            withContext(Dispatchers.IO) { api.deleteComposeProject(project.name) }
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busyProject = null
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    pendingVolumeRemove?.let { volume ->
+        ConfirmActionDialog(
+            title = "Remove volume?",
+            message = if (volume.inUse) {
+                "Volume '${volume.name}' is used by a container. Removing it permanently deletes its data and may fail while in use."
+            } else {
+                "Permanently deletes volume '${volume.name}' and its data."
+            },
+            confirmLabel = "Remove",
+            onDismiss = { pendingVolumeRemove = null },
+            onConfirm = {
+                pendingVolumeRemove = null
+                if (api == null) {
+                    error = "Engine is stopped"
+                } else {
+                    scope.launch {
+                        busyVolume = volume.name
+                        error = null
+                        try {
+                            withContext(Dispatchers.IO) { api.removeVolume(volume.name, force = false) }
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busyVolume = null
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    if (confirmPruneVolumes) {
+        ConfirmActionDialog(
+            title = "Prune unused volumes?",
+            message = "Permanently deletes every volume not used by a container.",
+            confirmLabel = "Prune",
+            onDismiss = { confirmPruneVolumes = false },
+            onConfirm = {
+                confirmPruneVolumes = false
+                if (api == null) {
+                    error = "Engine is stopped"
+                } else {
+                    scope.launch {
+                        busyVolume = "*"
+                        error = null
+                        try {
+                            val result = withContext(Dispatchers.IO) { api.pruneVolumes() }
+                            val text = if (result.deleted.isEmpty()) {
+                                "No unused volumes."
+                            } else {
+                                "Deleted ${formatCount(result.deleted.size, "volume")} · reclaimed ${formatBytes(result.reclaimedBytes)}\n\n" +
+                                    result.deleted.joinToString("\n")
+                            }
+                            outputDialog = OutputDialogData("Volumes pruned", text)
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busyVolume = null
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    outputDialog?.let { data ->
+        AlertDialog(
+            onDismissRequest = { outputDialog = null },
+            title = { Text(data.title, style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CompactAction(
+                            text = "Copy",
+                            onClick = { copyTextToClipboard(context, data.title, data.text) },
+                        )
+                        CompactAction(
+                            text = "Share",
+                            onClick = { shareText(context, data.title, data.text) },
+                        )
+                    }
+                    SelectionContainer {
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(
+                                text = data.text,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { outputDialog = null }) { Text("Close") }
             },
         )
     }
@@ -453,6 +1004,106 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             },
         )
     }
+}
+
+@Composable
+private fun ComposeEditorDialog(
+    api: EngineApi,
+    state: ComposeEditorState,
+    onDismiss: () -> Unit,
+    onDone: (String, String?) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(state.name) }
+    var content by remember { mutableStateOf(state.content) }
+    var startAfterSave by remember { mutableStateOf(!state.editing) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val normalizedName = name.trim()
+    val nameValid = composeNameRegex.matches(normalizedName)
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = {
+            Text(
+                if (state.editing) "Edit compose file" else "New Compose project",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Project name") },
+                    placeholder = { Text("myapp") },
+                    singleLine = true,
+                    enabled = !state.editing && !busy,
+                    isError = name.isNotEmpty() && !nameValid,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (name.isNotEmpty() && !nameValid) {
+                    Text(
+                        text = "Use lowercase letters, digits, '-' or '_'.",
+                        fontSize = 11.sp,
+                        color = ErrRed,
+                    )
+                }
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    label = { Text("compose.yaml") },
+                    placeholder = {
+                        Text("services:\n  app:\n    image: alpine:latest\n    command: sleep 3600")
+                    },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 300.dp),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = startAfterSave,
+                        onCheckedChange = { startAfterSave = it },
+                        enabled = !busy,
+                    )
+                    Text("Start after save", fontSize = 13.sp)
+                }
+                error?.let { NoticeBanner(it, ErrRed) }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !busy && normalizedName.isNotEmpty() && nameValid && content.isNotBlank(),
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        error = null
+                        try {
+                            val output = withContext(Dispatchers.IO) {
+                                api.saveComposeProject(normalizedName, content)
+                                if (startAfterSave) api.composeUp(normalizedName) else null
+                            }
+                            onDone(normalizedName, output)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(if (busy) "Working…" else "Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable

@@ -24,7 +24,7 @@ DockerDroid AI is a single Android app (Kotlin/Compose frontend + foreground ser
 │  app-private runtime dir (filesDir/docker-engine) + legacy migrate  │
 │  stage/verify assets → start dockerd → network + DNS + CA setup     │
 │  token-protected 127.0.0.1 API bridge (handshake in engine-data)    │
-│  /v1/info · container/image/exec/file wrappers · auth store         │
+│  /v1/info · container/image/compose/volume/exec/file wrappers       │
 │  app-presence watchdog: stops orphan shims/containers, cleans up    │
 └───────────────┬─────────────────────────────────────────────────────┘
                 │ real Docker Engine API on Unix socket (0600)
@@ -50,7 +50,7 @@ DockerDroid AI is a single Android app (Kotlin/Compose frontend + foreground ser
 | `docker-compose` | v5.8.1 | Upstream `docker-compose-linux-aarch64` |
 | `@xterm/xterm`, `@xterm/addon-fit` | 6.0.0 / 0.11.0 | Vendored offline terminal UI |
 
-All binaries are shipped in the APK under `app/src/main/assets/docker/` (Docker payloads gzip-compressed as `assets/*.bin`) with licenses, `THIRD_PARTY_NOTICES.md` and `checksums.sha256`.
+All binaries are shipped in the APK under `app/src/main/assets/docker/` (Docker payloads gzip-compressed as `assets/*.bin`) with licenses, `THIRD_PARTY_NOTICES.md` and `checksums.sha256`. The versions/commits/checksums in the table above are centralized in `scripts/runtime-pins.env` and updated via Renovate plus `scripts/refresh-runtime-pins.py`; see [Asset build pipeline](#asset-build-pipeline).
 
 ## Android app
 
@@ -104,13 +104,16 @@ If the app process disappears (uninstall/clear-storage/force-stop), the pipe to 
 
 - HTTP requests set `Authorization: Bearer <token>`.
 - WebSocket attach uses `ws://<listenAddr>/v1/sessions/<id>/attach?token=<token>` (also accepted via bearer header).
-- It covers info/diagnostics, images, containers, exec sessions, logs, DNS, registry auth, shutdown, and the `/v1/files/*` virtual file API used by `DockerFilesProvider` (list/stat/roots, `Range` reads, uploads, mkdir, delete, rename).
+- It covers info/diagnostics, images, containers, Compose projects, volumes, exec sessions, logs, DNS, registry auth, shutdown, and the `/v1/files/*` virtual file API used by `DockerFilesProvider` (list/stat/roots, `Range` reads, uploads, mkdir, delete, rename).
 
 ### UI tabs
 
 - **Engine**: engine status, loopback API address/PID, live container/image/volume summary and free storage, collapsible diagnostics (failing checks sorted first, compact pass summaries, **Share diagnostics** via Android sharesheet) and engine details. Primary copy is terse; longer explanations live in collapsible cards.
 - **Images**: pull native arm64 images, list and remove images (remove asks for confirmation).
-- **Containers**: list/create/start/stop/restart/remove containers (remove asks for confirmation), view logs (copy/share/refresh in-dialog), open a shell in **Terminal**. The create form accepts image, name, command/entrypoint overrides, workdir, env, binds, labels, agent label and pull-if-missing.
+- **Containers**: segmented into **Containers**, **Compose** and **Volumes** tabs.
+  - Containers: list/create/start/stop/restart/remove containers (remove asks for confirmation), view logs (copy/share/refresh in-dialog), open a shell in **Terminal**, and show Compose project/service labels. The create form accepts image, name, command/entrypoint overrides, workdir, env, binds, labels, agent label and pull-if-missing.
+  - Compose: list projects discovered from Compose labels and/or managed YAML files; create/edit a managed project in a YAML editor, start with `up -d --remove-orphans`, restart, take down (with confirmation, keeping volumes), and delete the managed file. Output is shown in a copy/shareable dialog. External projects are listed as unmanaged; they can be taken down even when the config file is unavailable (containers/networks removed, volumes kept).
+  - Volumes: list named volumes with driver, Compose project label and live in-use state; remove a volume or prune unused volumes (both ask for confirmation).
 - **OpenCode**: configure and provision the managed OpenCode container, open the OpenCode TUI, run OpenCode's normal provider login/connect flow, or shell into it; re-provision and remove ask for confirmation. Provider API keys are owned by OpenCode under `/root`; the app no longer stores or injects provider keys and removes legacy `opencode_env` prefs on launch.
 - **Terminal**: WebView xterm.js connected over the WebSocket PTY with touch mouse clicks/drags, long-press selection, wheel/scrollback drag scrolling, explicit **Keyboard** button for soft-keyboard focus (taps stay click/selection/scroll gestures and do not raise the IME), sticky Ctrl/Alt/Shift modifiers, special keys, copy/paste, OSC 52 clipboard handling, and fullscreen mode; reconnect/clear controls.
 - **Settings**: compact grouped cards for auto-start/start/stop, workspace root and storage permissions, a **System** section (Browse files, Pin widget, Notifications, Battery, App info, plus a notifications/battery-optimization status line refreshed on resume), collapsible native-integration details, DNS, registry credentials, copy/shareable engine log tail, and collapsible bundled-component provenance and warnings. Stop and destructive actions always go through the shared confirmation dialog.
@@ -118,11 +121,11 @@ If the app process disappears (uninstall/clear-storage/force-stop), the pipe to 
 ### Native Android integrations
 
 - **SAF DocumentsProvider (`DockerFilesProvider.kt`, authority `io.dockerdroid.ai.documents`)**:
-  - Roots come from `GET /v1/files/roots`: `volumes` (`/volumes`), `containers` (`/containers`, running containers only) and `workspace` (`/workspace`, when configured). Document IDs are base64url-encoded virtual paths.
+  - Roots come from `GET /v1/files/roots`: `volumes` (`/volumes`), `containers` (`/containers`, running containers only), `compose` (`/compose`, managed Compose YAML files) and `workspace` (`/workspace`, when configured). Document IDs are base64url-encoded virtual paths.
   - `queryRoots`/`queryDocument`/`queryChildDocuments` call the authenticated `rootd` file API; document cursors expose name, size, mime type, mtime and flags (directories are readable/writable/creatable, files support write/delete/rename).
   - Read opens use `StorageManager.openProxyFileDescriptor` on a dedicated `HandlerThread` with a read-only callback backed by HTTP `Range` reads (`EngineApi.readFileRange`). Files are not downloaded whole for browsing.
   - Writes copy the current file into `cacheDir/docker-saf` (truncating for `w`, downloading first for append/update modes), apply writes via `RandomAccessFile`, and upload atomically with `PUT /v1/files/content` on `onFsync`/`onRelease` (the proxy handler flushes on sync and release). Temp files are deleted on failure/release.
-  - `createDocument`, `deleteDocument`, `renameDocument`, `moveDocument` map to `rootd` mkdir/PUT/DELETE/rename. `isChildDocument` enforces tree containment; moves/renames cannot cross storage roots, and shared roots (`/`, `/volumes`, `/containers`, `/workspace`, individual volume/container roots) cannot be deleted or renamed.
+  - `createDocument`, `deleteDocument`, `renameDocument`, `moveDocument` map to `rootd` mkdir/PUT/DELETE/rename. `isChildDocument` enforces tree containment; moves/renames cannot cross storage roots, and shared roots (`/`, `/volumes`, `/containers`, `/compose`, `/workspace`, individual volume/container roots) cannot be deleted or renamed.
   - If the engine is not running or the handshake is missing, `queryRoots` still returns fallback roots with an explanatory summary so Files can show the provider without leaking errors.
 - **Home-screen widget (`EngineWidgetProvider.kt`, `res/layout/widget_engine.xml`)**: shows live engine status and container/image/volume summary; **Start** launches `EngineService` directly, **Stop** opens `MainActivity` with the Stop confirmation, **OpenCode** and **Files** open the matching tab/SAF browser, and tapping the widget opens the app. `EngineIntegrations.notifyStatusChanged()` refreshes the widget and Quick Settings tile whenever `EngineController` changes status; `MainActivity.onStop` also requests a refresh. Pin it with `AppWidgetManager.requestPinAppWidget` from Settings.
 - **Quick Settings tile (`EngineTileService.kt`)**: shows active state from `EngineController.status` (with subtitle on API 29+); tapping when inactive starts the engine (unlocking if the shade is locked); tapping when running/starting opens `MainActivity` with the Stop confirmation action rather than stopping directly.
@@ -247,22 +250,28 @@ Routes:
 - `GET /v1/containers?all=1`, `POST /v1/containers`, `GET /v1/containers/{ref}`, `POST /v1/containers/{ref}/start|stop|restart|kill`, `DELETE /v1/containers/{ref}?force=1&volumes=1`.
   - Create takes `image`, `name`, `pullIfMissing`, `binds`, `env`, `labels`, `agent`, `overrideEntrypoint`, `entrypoint`, `overrideCmd`, `cmd`, `workdir`, `tty`, `openStdin`.
   - It automatically adds binds unless already present: `<bin>/docker:/usr/local/bin/docker:ro`, `<bin>/docker-compose:/usr/local/libexec/docker/cli-plugins/docker-compose:ro`, `<sock>/docker.sock:/var/run/docker.sock`; adds `DOCKER_HOST=unix:///var/run/docker.sock` unless supplied; stores `agent` as label `dockerdroid.agent`.
+  - Container responses include `composeProject` and `composeService` from labels `com.docker.compose.project`/`com.docker.compose.service` (list entries include them too).
+- `GET /v1/compose/projects`, `GET /v1/compose/projects/{name}`, `PUT /v1/compose/projects/{name}`, `DELETE /v1/compose/projects/{name}`, `POST /v1/compose/projects/{name}/up|down|restart`.
+  - Managed projects are stored as `<runtimeDir>/compose/<name>.yaml` (file `0600`, dir `0700`, max 256 KiB); project names match `^[a-z0-9][a-z0-9_-]{0,62}$`. Projects are also derived from running/stopped containers carrying Compose labels; their config file from `com.docker.compose.project.config_files` is accepted only if it resolves inside `<runtimeDir>` or the configured workspace root.
+  - `up` runs `docker-compose --project-name <name> --file <file> up --detach --remove-orphans`, `restart` runs `restart`, and `down` runs `down --remove-orphans [--volumes]`. The helper runs with `DOCKER_HOST=unix://<sock>`, `HOME=<runtimeDir>`, the staged binary directory on `PATH`, and a 10-minute timeout. If an external project's config file is unavailable, `down` falls back to stopping/removing labeled containers and project networks via the Docker API (volumes kept).
+- `GET /v1/volumes`, `DELETE /v1/volumes/{name}?force=0|1`, `POST /v1/volumes/prune`.
+  - Volume list includes `name`, `driver`, `mountpoint`, `createdAt`, labels, Compose `project`, and `inUse` computed from all containers' volume mounts. Prune returns `deleted` names and `reclaimedBytes`.
 - `GET /v1/containers/{ref}/logs?tail=N` — real Docker logs, demuxed for non-TTY containers and raw for TTY containers.
 - `POST /v1/containers/{ref}/exec` — creates a Docker exec instance, records an in-memory session (`id`, `containerId`, `title`, `command`, `tty`, `running`, `exitCode`) and returns it. Exec start/attach happens when a WebSocket connects.
 - `GET /v1/sessions`, `GET /v1/sessions/{id}`, `DELETE /v1/sessions/{id}` (kills active exec process), `GET /v1/sessions/{id}/attach`.
 - `POST /v1/dns` — rewrites `/data/resolv.cfg`.
 - `POST /v1/auth` — saves/removes registry credentials in `<runtimeDir>/auth.json` (mode 0600, JSON list `{registry, username, password}`), normalizing Docker Hub aliases.
-- `GET /v1/files/roots` — `{"roots":[{id,title,summary,documentId}]}` for `/volumes`, `/containers` and (when configured and present) `/workspace`.
-- `GET /v1/files/list?path=<virtual>` — `{"path":..., "entries":[{name,path,isDir,size,mtime}]}` for roots, named volumes, running containers, workspace and directories inside them. `?path=/` lists the roots.
+- `GET /v1/files/roots` — `{"roots":[{id,title,summary,documentId}]}` for `/volumes`, `/containers`, `/compose` and (when configured and present) `/workspace`.
+- `GET /v1/files/list?path=<virtual>` — `{"path":..., "entries":[{name,path,isDir,size,mtime}]}` for roots, named volumes, running containers, workspace and directories inside them. `?path=/` lists the roots (`/volumes`, `/containers`, `/compose`, `/workspace`).
 - `GET /v1/files/stat?path=<virtual>` — `{"document":{...}}` metadata for a root or file.
 - `GET /v1/files/content?path=<virtual>` — file bytes with HTTP `Content-Type: application/octet-stream`, `Last-Modified`, `Accept-Ranges`/`Range` support via `http.ServeContent`; directories are rejected.
 - `PUT /v1/files/content?path=<virtual>` — streams request body into a temp file in the destination directory, preserves existing mode or uses `0644`, and atomically renames into place. Parent must exist; root directories and directory targets are rejected.
-- `DELETE /v1/files/content?path=<virtual>` — recursive delete of a path; shared roots (`/`, `/volumes`, `/containers`, `/workspace`, individual volume/container roots) are protected.
+- `DELETE /v1/files/content?path=<virtual>` — recursive delete of a path; shared roots (`/`, `/volumes`, `/containers`, `/compose`, `/workspace`, individual volume/container roots) are protected.
 - `POST /v1/files/mkdir?path=<virtual>` — creates a directory (`0755`) under an existing root; roots are protected.
 - `POST /v1/files/rename` — body `{"from":...,"to":...}` renames/moves within the same storage root; cross-root moves and shared roots are rejected.
 - `POST /v1/shutdown` — replies `{"ok":true}` and signals `rootd` with SIGTERM after 150 ms.
 
-File API virtual paths map as follows: `/volumes/<volume>/...` → `<dataRoot>/volumes/<volume>/_data/...`; `/containers/<name>/...` → the running container's graph-driver `MergedDir` (resolved from Docker inspect; non-running containers are rejected); `/workspace/...` → the configured workspace root. `cleanVirtualPath()` rejects NUL and `..`; `secureJoin()` evaluates symlinks and verifies the resolved path stays within the selected physical root, including for new-file parents. Volume/container names are validated with a strict name regex. Listing `/volumes` exposes only each volume's `_data` directory, not Docker's volume metadata.
+File API virtual paths map as follows: `/volumes/<volume>/...` → `<dataRoot>/volumes/<volume>/_data/...`; `/containers/<name>/...` → the running container's graph-driver `MergedDir` (resolved from Docker inspect; non-running containers are rejected); `/compose/...` → `<runtimeDir>/compose/...`; `/workspace/...` → the configured workspace root. `cleanVirtualPath()` rejects NUL and `..`; `secureJoin()` evaluates symlinks and verifies the resolved path stays within the selected physical root, including for new-file parents. Volume/container names are validated with a strict name regex. Listing `/volumes` exposes only each volume's `_data` directory, not Docker's volume metadata.
 
 The bridge translates between the app's simplified JSON and the real Docker Engine API (`dockerd` HTTP API v1.51 on the Unix socket). Exec attach uses a raw HTTP Upgrade/hijack-style connection to `/exec/{id}/start`, strips Docker's 8-byte stream multiplexing headers for non-TTY output, and resizes TTY execs via `/exec/{id}/resize`.
 
@@ -289,6 +298,7 @@ Containers are real OCI containers executed by `runc` under `containerd` with `o
 - Because containers share the host `docker.sock`, container-to-`dockerd` operations are sibling-container operations against the same daemon, not a nested daemon. The injected real `docker` CLI and Compose plugin use `DOCKER_HOST=unix:///var/run/docker.sock`.
 - Mounting the workspace at the same absolute path inside a container makes nested bind mounts like `-v "$PWD:/data"` resolve to the same host path; rootd does not need path translation.
 - Host-side Docker Compose works with `HOME=<runtimeDir>` (for example `/data/user/0/io.dockerdroid.ai/files/docker-engine`) because `rootd` creates `.docker/cli-plugins/docker-compose` relative to that runtime directory; `DOCKER_HOST` points at `<runtimeDir>/docker.sock`.
+- The app's **Compose** section stores managed project YAML files in `<runtimeDir>/compose` and invokes the staged `docker-compose` binary directly with `DOCKER_HOST=unix://<runtimeDir>/docker.sock`, `HOME=<runtimeDir>`, and `COMPOSE_ANSI=never`/`NO_COLOR=1`. Managed files are exposed read/write via SAF `/compose`; editing them over SAF does not require restarting the engine. **Volumes** reads `/volumes` from the Docker API and combines it with container mounts to report in-use state; prune calls Docker's `/volumes/prune` (unused volumes only).
 
 ### Managed OpenCode container (`AgentScreen.kt`)
 
@@ -304,7 +314,9 @@ The Agent tab provisions:
 
 ## Asset build pipeline
 
-`scripts/build-docker-assets.sh` is the reproducible full asset build:
+`scripts/runtime-pins.env` is the single source of truth for upstream versions, the Moby/runc commits and source archive checksums. `scripts/refresh-runtime-pins.py` resolves the runc tag commit and refreshes checksums (or checks them with `--check`). `.github/renovate.json5` wires the version pins to Renovate, `.github/workflows/refresh-runtime-pins.yml` commits refreshed derived values on `renovate/**` branches, and `.github/workflows/ci.yml` runs `rootd` tests, checksum/pin verification and the release APK build.
+
+`scripts/build-docker-assets.sh` reads `scripts/runtime-pins.env` and is the reproducible full asset build:
 
 1. Fetches pinned inputs with SHA-256 verification:
    - Docker 29.10.2 static ARM64 bundle (`docker`, `docker-proxy`, `docker-init`)
@@ -327,7 +339,7 @@ The Agent tab provisions:
 
 ## Testing
 
-- Host build checks: `scripts/build-docker-assets.sh` verifies input checksums and reproduces deterministic asset outputs; `scripts/build-rootd.sh`, `go test ./...` and `./gradlew :app:assembleRelease` compile and test the helper and APK.
+- Host build checks: `scripts/build-docker-assets.sh` verifies input checksums and reproduces deterministic asset outputs; `scripts/refresh-runtime-pins.py --check`, `scripts/build-rootd.sh`, `go test ./...` and `./gradlew :app:assembleRelease` verify pins and compile/test the helper and APK. `.github/workflows/ci.yml` runs these checks in CI.
 - On-device verification ran on a rooted physical ARM64 Android device (LineageOS 24 / Android 17, APatch/KernelPatch, arm64) with the app-launched engine. End-to-end scripts exercised the token-protected API and the real Docker CLI/Compose: `/v1/info` diagnostics, auth save/clear, arm64 pull and amd64 rejection, container create/start/stop/restart/kill/remove, logs, TTY/non-TTY exec with WebSocket attach/resize/kill, workspace writes, published port reachability through `docker-proxy`, bridge DNS/https, `docker build`, host Compose up/logs/down, nested `docker run`/Compose inside containers, same-path workspace binds, and the OpenCode 2.6.7 container with copied host auth, injected CLI/Compose/socket and nested Docker.
 - Storage/cleanup verification: app-private runtime operation (`filesDir/docker-engine`), legacy `/data/local/tmp/dockerdroid` migration/removal, and `pm clear io.dockerdroid.ai` recovery. After clear-storage, device checks confirmed no `rootd`, `dockerd`, `containerd`, shim or container processes, no `/docker/` cgroup processes, no runtime mounts or overlay entries left in `/sys/fs/cgroup/docker`, no `files/docker-engine`, app `files/`, legacy runtime or `/data/resolv.cfg`, and the app recreated its data directory cleanly.
 - SAF verification on device with `content query`/`content read`/`content write`: `queryRoots` returned volumes/containers/workspace, workspace children listed with correct `_display_name`/`_size`/MIME type, `saf-test.txt` read and write round-trip persisted through the proxy file descriptor upload path, and nested `opencode/demo/index.html` was visible.

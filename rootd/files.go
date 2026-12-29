@@ -164,8 +164,9 @@ func (b *bridge) containerRoot(ref string) (string, error) {
 	return merged, nil
 }
 
-// resolveVirtual maps a SAF virtual path under /volumes, /containers or
-// /workspace to a physical path. It rejects traversal and symlink escapes.
+// resolveVirtual maps a SAF virtual path under /volumes, /containers,
+// /compose or /workspace to a physical path. It rejects traversal and symlink
+// escapes.
 func (b *bridge) resolveVirtual(virtual string, allowMissing bool) (physical, root string, err error) {
 	virtual, err = cleanVirtualPath(virtual)
 	if err != nil {
@@ -198,6 +199,11 @@ func (b *bridge) resolveVirtual(virtual string, allowMissing bool) (physical, ro
 		if err != nil {
 			return "", "", err
 		}
+	case virtual == "/compose":
+		root = composeDir
+	case strings.HasPrefix(virtual, "/compose/"):
+		root = composeDir
+		rel = strings.TrimPrefix(virtual, "/compose/")
 	case virtual == "/workspace":
 		if workspaceDir == "" {
 			return "", "", errInvalidFilePath
@@ -255,6 +261,12 @@ func (b *bridge) fileRoots() []fileRoot {
 			DocumentID: "/containers",
 		},
 	}
+	roots = append(roots, fileRoot{
+		ID:         "compose",
+		Title:      "Compose projects",
+		Summary:    "Compose YAML files managed on this device",
+		DocumentID: "/compose",
+	})
 	if workspaceDir != "" {
 		if info, err := os.Stat(workspaceDir); err == nil && info.IsDir() {
 			roots = append(roots, fileRoot{
@@ -389,7 +401,7 @@ func (b *bridge) statVirtual(virtual string) (fileEntry, error) {
 		return fileEntry{}, err
 	}
 	switch virtual {
-	case "/", "/volumes", "/containers", "/workspace":
+	case "/", "/volumes", "/containers", "/compose", "/workspace":
 		return fileEntry{Name: virtualName(virtual), Path: virtual, IsDir: true}, nil
 	}
 	physical, _, err := b.resolveVirtual(virtual, false)
@@ -546,7 +558,7 @@ func (b *bridge) handleFilesMkdir(w http.ResponseWriter, r *http.Request) {
 		writeFileErr(w, err)
 		return
 	}
-	if physical == root || virtual == "/" || virtual == "/volumes" || virtual == "/containers" || virtual == "/workspace" {
+	if physical == root || virtual == "/" || virtual == "/volumes" || virtual == "/containers" || virtual == "/compose" || virtual == "/workspace" {
 		writeErr(w, http.StatusBadRequest, "invalid directory path")
 		return
 	}
@@ -563,7 +575,7 @@ func (b *bridge) handleFilesMkdir(w http.ResponseWriter, r *http.Request) {
 }
 
 func isVirtualRoot(virtual string) bool {
-	if virtual == "/" || virtual == "/volumes" || virtual == "/containers" || virtual == "/workspace" {
+	if virtual == "/" || virtual == "/volumes" || virtual == "/containers" || virtual == "/compose" || virtual == "/workspace" {
 		return true
 	}
 	for _, prefix := range []string{"/volumes/", "/containers/"} {

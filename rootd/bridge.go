@@ -461,25 +461,31 @@ func mapImageFromInspect(m map[string]any) map[string]any {
 
 func containerWire(id, name, image, command, state, status string, exitCode int, created string, labels map[string]string, entrypoint, cmd []string) map[string]any {
 	agent := ""
+	composeProject := ""
+	composeService := ""
 	if labels != nil {
 		agent = labels["dockerdroid.agent"]
+		composeProject = labels["com.docker.compose.project"]
+		composeService = labels["com.docker.compose.service"]
 	}
 	if state == "" {
 		state = "exited"
 	}
 	return map[string]any{
-		"id":         id,
-		"name":       name,
-		"image":      image,
-		"imageRef":   image,
-		"command":    command,
-		"cmd":        cmd,
-		"entrypoint": entrypoint,
-		"state":      strings.ToLower(state),
-		"status":     status,
-		"exitCode":   exitCode,
-		"createdAt":  created,
-		"agent":      agent,
+		"id":             id,
+		"name":           name,
+		"image":          image,
+		"imageRef":       image,
+		"command":        command,
+		"cmd":            cmd,
+		"entrypoint":     entrypoint,
+		"state":          strings.ToLower(state),
+		"status":         status,
+		"exitCode":       exitCode,
+		"createdAt":      created,
+		"agent":          agent,
+		"composeProject": composeProject,
+		"composeService": composeService,
 	}
 }
 

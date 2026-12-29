@@ -1,0 +1,26 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":disableDependencyDashboard"
+  ],
+  "automerge": true,
+  "automergeType": "branch",
+  "schedule": ["* * * * 0,6"],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* * * * 0,6"]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update bundled runtime pins in scripts/runtime-pins.env",
+      "managerFilePatterns": ["/^scripts/runtime-pins\\.env$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)(?: extractVersion=(?<extractVersion>[^\\s]+))?(?: versioning=(?<versioning>[^\\s]+))?\\n[A-Z0-9_]+=(?<currentValue>[^\\s]+)",
+        "# renovate: datasource=git-refs packageName=(?<packageName>[^\\s]+) currentValue=(?<currentValue>[^\\s]+)\\nMOBY_COMMIT=(?<currentDigest>[0-9a-f]+)"
+      ],
+      "versioningTemplate": "{{#if versioning}}{{{versioning}}}{{else}}semver{{/if}}"
+    }
+  ]
+}

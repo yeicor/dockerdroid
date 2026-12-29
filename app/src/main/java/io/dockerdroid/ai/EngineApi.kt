@@ -42,6 +42,8 @@ data class ContainerInfo(
     val exitCode: Int,
     val createdAt: String,
     val agent: String = "",
+    val composeProject: String = "",
+    val composeService: String = "",
 ) {
     val shortId: String get() = id.take(12)
     val isRunning: Boolean get() = state == "running"
@@ -76,6 +78,40 @@ data class DockerFileEntry(
     val isDir: Boolean,
     val size: Long,
     val mtime: Long,
+)
+
+data class ComposeProject(
+    val name: String,
+    val status: String,
+    val managed: Boolean,
+    val configFile: String,
+    val running: Int,
+    val total: Int,
+    val services: List<String>,
+    val updatedAt: Long,
+) {
+    val isRunning: Boolean get() = status == "running"
+    val hasContainers: Boolean get() = total > 0
+    val fileName: String get() = configFile.substringAfterLast('/')
+}
+
+data class ComposeProjectDetail(
+    val project: ComposeProject,
+    val content: String,
+)
+
+data class VolumeInfo(
+    val name: String,
+    val driver: String,
+    val mountpoint: String,
+    val createdAt: String,
+    val project: String,
+    val inUse: Boolean,
+)
+
+data class VolumePruneResult(
+    val deleted: List<String>,
+    val reclaimedBytes: Long,
 )
 
 data class SecureSessionStatus(
@@ -179,6 +215,8 @@ private fun parseContainer(o: JSONObject): ContainerInfo {
         exitCode = o.optInt("exitCode", 0),
         createdAt = o.str("createdAt"),
         agent = o.str("agent"),
+        composeProject = o.str("composeProject"),
+        composeService = o.str("composeService"),
     )
 }
 
@@ -192,6 +230,8 @@ private fun parseSummary(o: JSONObject): ContainerInfo = ContainerInfo(
     exitCode = o.optInt("exitCode", 0),
     createdAt = o.str("createdAt"),
     agent = o.str("agent"),
+    composeProject = o.str("composeProject"),
+    composeService = o.str("composeService"),
 )
 
 private fun parseSession(o: JSONObject): SessionInfo = SessionInfo(
@@ -216,6 +256,26 @@ private fun parseFileEntry(o: JSONObject): DockerFileEntry = DockerFileEntry(
     isDir = o.boolVal("isDir"),
     size = o.longVal("size"),
     mtime = o.longVal("mtime"),
+)
+
+private fun parseComposeProject(o: JSONObject): ComposeProject = ComposeProject(
+    name = o.str("name"),
+    status = o.str("status", "stopped"),
+    managed = o.boolVal("managed"),
+    configFile = o.str("configFile"),
+    running = o.optInt("running"),
+    total = o.optInt("total"),
+    services = o.arrayVal("services").strings(),
+    updatedAt = o.longVal("updatedAt"),
+)
+
+private fun parseVolume(o: JSONObject): VolumeInfo = VolumeInfo(
+    name = o.str("name"),
+    driver = o.str("driver", "local"),
+    mountpoint = o.str("mountpoint"),
+    createdAt = o.str("createdAt"),
+    project = o.str("project"),
+    inUse = o.boolVal("inUse"),
 )
 
 private fun parseSecureSessionStatus(text: String): SecureSessionStatus {
@@ -396,6 +456,68 @@ class EngineApi(val handshake: Handshake) {
     fun removeContainer(ref: String, force: Boolean = true, volumes: Boolean = false) {
         val q = "?force=${if (force) 1 else 0}&volumes=${if (volumes) 1 else 0}"
         request("DELETE", "/v1/containers/${seg(ref)}$q")
+    }
+
+    fun listComposeProjects(): List<ComposeProject> {
+        val arr = JSONObject(request("GET", "/v1/compose/projects")).arrayVal("projects")
+        val out = ArrayList<ComposeProject>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(parseComposeProject(it)) }
+        return out
+    }
+
+    fun getComposeProject(name: String): ComposeProjectDetail {
+        val o = JSONObject(request("GET", "/v1/compose/projects/${seg(name)}"))
+        return ComposeProjectDetail(
+            project = parseComposeProject(o.getJSONObject("project")),
+            content = o.str("content"),
+        )
+    }
+
+    fun saveComposeProject(name: String, content: String): ComposeProject {
+        val body = JSONObject().put("content", content)
+        val o = JSONObject(request("PUT", "/v1/compose/projects/${seg(name)}", body))
+        return parseComposeProject(o.getJSONObject("project"))
+    }
+
+    fun deleteComposeProject(name: String) {
+        request("DELETE", "/v1/compose/projects/${seg(name)}")
+    }
+
+    fun composeUp(name: String): String =
+        JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/up", JSONObject(), timeoutMs = 600_000)
+        ).str("output")
+
+    fun composeDown(name: String, removeVolumes: Boolean = false): String {
+        val body = JSONObject().put("removeVolumes", removeVolumes)
+        return JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/down", body, timeoutMs = 600_000)
+        ).str("output")
+    }
+
+    fun composeRestart(name: String): String =
+        JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/restart", JSONObject(), timeoutMs = 600_000)
+        ).str("output")
+
+    fun listVolumes(): List<VolumeInfo> {
+        val arr = JSONObject(request("GET", "/v1/volumes")).arrayVal("volumes")
+        val out = ArrayList<VolumeInfo>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(parseVolume(it)) }
+        return out
+    }
+
+    fun removeVolume(name: String, force: Boolean = false) {
+        val q = if (force) "?force=1" else ""
+        request("DELETE", "/v1/volumes/${seg(name)}$q", timeoutMs = 60_000)
+    }
+
+    fun pruneVolumes(): VolumePruneResult {
+        val o = JSONObject(request("POST", "/v1/volumes/prune", JSONObject(), timeoutMs = 120_000))
+        return VolumePruneResult(
+            deleted = o.arrayVal("deleted").strings(),
+            reclaimedBytes = o.longVal("reclaimedBytes"),
+        )
     }
 
     fun logs(ref: String, tail: Int = 200): String =

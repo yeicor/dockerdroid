@@ -187,7 +187,7 @@ func run() int {
 		log.Printf("error: create runtime dir: %v", err)
 		return 1
 	}
-	for _, dir := range []string{binDir, dataRoot, execRoot, pluginRoot, runtimeDir + "/tmp"} {
+	for _, dir := range []string{binDir, dataRoot, execRoot, pluginRoot, composeDir, runtimeDir + "/tmp"} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			log.Printf("error: create %s: %v", dir, err)
 			return 1

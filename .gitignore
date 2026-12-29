@@ -8,6 +8,9 @@ local.properties
 .kotlin/
 # Go
 rootd/bin/
+# Python cache
+__pycache__/
+*.pyc
 # Downloaded source archives/toolchains/binaries used by scripts/build-*.sh
 .cache/
 # Local signing / test artifacts

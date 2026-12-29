@@ -9,9 +9,14 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f "$ROOT/scripts/runtime-pins.env" ]]; then
+  # shellcheck source=scripts/runtime-pins.env
+  source "$ROOT/scripts/runtime-pins.env"
+fi
+GO_VERSION="${GO_VERSION:-1.27.5}"
 GO_BIN="${GO_BIN:-$(command -v go || true)}"
-if [[ -z "$GO_BIN" && -x "$ROOT/.cache/assets/go1.27.5/bin/go" ]]; then
-  GO_BIN="$ROOT/.cache/assets/go1.27.5/bin/go"
+if [[ -z "$GO_BIN" && -x "$ROOT/.cache/assets/go${GO_VERSION}/bin/go" ]]; then
+  GO_BIN="$ROOT/.cache/assets/go${GO_VERSION}/bin/go"
 fi
 if [[ -z "$GO_BIN" && -x /tmp/opencode/pkgs/go/bin/go ]]; then
   GO_BIN=/tmp/opencode/pkgs/go/bin/go
@@ -21,7 +26,7 @@ if [[ -z "$GO_BIN" ]]; then
   exit 1
 fi
 
-VERSION="${VERSION:-2.1.0}"
+VERSION="${VERSION:-${ROOTD_VERSION:-2.1.0}}"
 OUT="${OUT:-$ROOT/app/src/main/assets/docker/rootd}"
 mkdir -p "$(dirname "$OUT")"
 

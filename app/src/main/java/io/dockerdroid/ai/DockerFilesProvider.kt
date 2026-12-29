@@ -23,8 +23,8 @@ import java.io.FileNotFoundException
 import java.io.RandomAccessFile
 
 /**
- * Exposes Docker named volumes, running container filesystems, and the shared
- * workspace to Android's Storage Access Framework. Listing and metadata come
+ * Exposes Docker named volumes, running container filesystems, managed Compose
+ * files, and the shared workspace to Android's Storage Access Framework. Listing and metadata come
  * from rootd's authenticated file API; file contents are served on demand with
  * range reads and copy-on-write uploads, so Docker storage stays private inside
  * app storage and nothing is exported to shared storage.
@@ -110,7 +110,7 @@ class DockerFilesProvider : DocumentsProvider() {
     }
 
     private fun isSharedRootPath(path: String): Boolean {
-        if (path == "/" || path == "/volumes" || path == "/containers" || path == "/workspace") return true
+        if (path == "/" || path == "/volumes" || path == "/containers" || path == "/compose" || path == "/workspace") return true
         for (prefix in listOf("/volumes/", "/containers/")) {
             if (path.startsWith(prefix)) {
                 val rest = path.removePrefix(prefix)
@@ -186,6 +186,7 @@ class DockerFilesProvider : DocumentsProvider() {
     private fun fallbackRoots(engineHint: String): List<DockerFileRoot> = listOf(
         DockerFileRoot("volumes", "Docker volumes", engineHint, "/volumes"),
         DockerFileRoot("containers", "Running containers", engineHint, "/containers"),
+        DockerFileRoot("compose", "Compose projects", engineHint, "/compose"),
         DockerFileRoot("workspace", "Workspace", engineHint, "/workspace"),
     )
 
