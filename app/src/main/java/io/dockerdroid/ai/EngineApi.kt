@@ -140,6 +140,36 @@ data class VolumePruneResult(
     val reclaimedBytes: Long,
 )
 
+data class NetworkEndpoint(
+    val id: String,
+    val name: String,
+    val ipv4: String,
+    val ipv6: String,
+)
+
+data class NetworkIpamConfig(
+    val subnet: String,
+    val gateway: String,
+)
+
+data class NetworkInfo(
+    val id: String,
+    val name: String,
+    val driver: String,
+    val scope: String,
+    val createdAt: String,
+    val internal: Boolean,
+    val attachable: Boolean,
+    val ipv6: Boolean,
+    val builtin: Boolean,
+    val ipam: List<NetworkIpamConfig>,
+    val endpoints: List<NetworkEndpoint>,
+    val usedBy: List<String>,
+    val project: String,
+) {
+    val shortId: String get() = id.take(12)
+}
+
 data class SecureSessionStatus(
     val configured: Boolean,
     val enabled: Boolean,
@@ -330,6 +360,43 @@ private fun parseVolume(o: JSONObject): VolumeInfo = VolumeInfo(
     inUse = o.boolVal("inUse"),
     usedBy = o.arrayVal("usedBy").strings(),
 )
+
+private fun parseNetwork(o: JSONObject): NetworkInfo {
+    val ipam = ArrayList<NetworkIpamConfig>()
+    val ipamArray = o.arrayVal("ipam")
+    for (i in 0 until ipamArray.length()) {
+        val item = ipamArray.optJSONObject(i) ?: continue
+        ipam.add(NetworkIpamConfig(subnet = item.str("subnet"), gateway = item.str("gateway")))
+    }
+    val endpoints = ArrayList<NetworkEndpoint>()
+    val endpointArray = o.arrayVal("endpoints")
+    for (i in 0 until endpointArray.length()) {
+        val item = endpointArray.optJSONObject(i) ?: continue
+        endpoints.add(
+            NetworkEndpoint(
+                id = item.str("id"),
+                name = item.str("name"),
+                ipv4 = item.str("ipv4"),
+                ipv6 = item.str("ipv6"),
+            )
+        )
+    }
+    return NetworkInfo(
+        id = o.str("id"),
+        name = o.str("name"),
+        driver = o.str("driver"),
+        scope = o.str("scope"),
+        createdAt = o.str("createdAt"),
+        internal = o.boolVal("internal"),
+        attachable = o.boolVal("attachable"),
+        ipv6 = o.boolVal("ipv6"),
+        builtin = o.boolVal("builtin"),
+        ipam = ipam,
+        endpoints = endpoints,
+        usedBy = o.arrayVal("usedBy").strings(),
+        project = o.str("project"),
+    )
+}
 
 private fun parseSecureSessionStatus(text: String): SecureSessionStatus {
     val o = JSONObject(text)
@@ -607,6 +674,36 @@ class EngineApi(val handshake: Handshake) {
             deleted = o.arrayVal("deleted").strings(),
             reclaimedBytes = o.longVal("reclaimedBytes"),
         )
+    }
+
+    fun listNetworks(): List<NetworkInfo> {
+        val arr = JSONObject(request("GET", "/v1/networks")).arrayVal("networks")
+        val out = ArrayList<NetworkInfo>(arr.length())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(parseNetwork(it)) }
+        return out
+    }
+
+    fun createNetwork(
+        name: String,
+        driver: String = "bridge",
+        internal: Boolean = false,
+        attachable: Boolean = true,
+        subnet: String = "",
+        gateway: String = "",
+    ): NetworkInfo {
+        val body = JSONObject()
+            .put("name", name)
+            .put("driver", driver)
+            .put("internal", internal)
+            .put("attachable", attachable)
+        if (subnet.isNotBlank()) body.put("subnet", subnet)
+        if (gateway.isNotBlank()) body.put("gateway", gateway)
+        val o = JSONObject(request("POST", "/v1/networks", body, timeoutMs = 60_000))
+        return parseNetwork(o.getJSONObject("network"))
+    }
+
+    fun removeNetwork(name: String) {
+        request("DELETE", "/v1/networks/${seg(name)}", timeoutMs = 60_000)
     }
 
     fun logs(ref: String, tail: Int = 200): String =

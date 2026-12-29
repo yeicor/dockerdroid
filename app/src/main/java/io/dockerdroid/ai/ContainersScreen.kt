@@ -25,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -63,6 +64,7 @@ enum class ContainerSection(val label: String) {
     Containers("Containers"),
     Compose("Compose"),
     Volumes("Volumes"),
+    Networks("Networks"),
 }
 
 private data class OutputDialogData(
@@ -70,7 +72,15 @@ private data class OutputDialogData(
     val text: String,
 )
 
+private data class LoadedResources(
+    val containers: List<ContainerInfo>,
+    val projects: List<ComposeProject>,
+    val volumes: List<VolumeInfo>,
+    val networks: List<NetworkInfo>,
+)
+
 private val volumeNameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+private val networkNameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -84,14 +94,17 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     var containers by remember { mutableStateOf<List<ContainerInfo>>(emptyList()) }
     var projects by remember { mutableStateOf<List<ComposeProject>>(emptyList()) }
     var volumes by remember { mutableStateOf<List<VolumeInfo>>(emptyList()) }
+    var networks by remember { mutableStateOf<List<NetworkInfo>>(emptyList()) }
     var showCreate by remember { mutableStateOf(false) }
     var showCreateVolume by remember { mutableStateOf(false) }
+    var showCreateNetwork by remember { mutableStateOf(false) }
     var filterQuery by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var busyId by remember { mutableStateOf<String?>(null) }
     var busyProject by remember { mutableStateOf<String?>(null) }
     var busyVolume by remember { mutableStateOf<String?>(null) }
+    var busyNetwork by remember { mutableStateOf<String?>(null) }
     var logsFor by remember { mutableStateOf<ContainerInfo?>(null) }
     var logsText by remember { mutableStateOf("") }
     var logsError by remember { mutableStateOf<String?>(null) }
@@ -101,6 +114,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     var pendingComposeDown by remember { mutableStateOf<ComposeProject?>(null) }
     var pendingComposeDelete by remember { mutableStateOf<ComposeProject?>(null) }
     var pendingVolumeRemove by remember { mutableStateOf<VolumeInfo?>(null) }
+    var pendingNetworkRemove by remember { mutableStateOf<NetworkInfo?>(null) }
     var confirmPruneVolumes by remember { mutableStateOf(false) }
     var outputDialog by remember { mutableStateOf<OutputDialogData?>(null) }
     var detailFor by remember { mutableStateOf<ContainerInfo?>(null) }
@@ -131,6 +145,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             containers = emptyList()
             projects = emptyList()
             volumes = emptyList()
+            networks = emptyList()
             error = null
             loadError = null
             return@LaunchedEffect
@@ -138,11 +153,17 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         while (isActive) {
             try {
                 val loaded = withContext(Dispatchers.IO) {
-                    Triple(api.listContainers(true), api.listComposeProjects(), api.listVolumes())
+                    LoadedResources(
+                        containers = api.listContainers(true),
+                        projects = api.listComposeProjects(),
+                        volumes = api.listVolumes(),
+                        networks = api.listNetworks(),
+                    )
                 }
-                containers = loaded.first
-                projects = loaded.second
-                volumes = loaded.third
+                containers = loaded.containers
+                projects = loaded.projects
+                volumes = loaded.volumes
+                networks = loaded.networks
                 loadError = null
             } catch (e: CancellationException) {
                 throw e
@@ -276,15 +297,37 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             }
         }
     }
+    val filteredNetworks = remember(networks, query) {
+        if (query.isEmpty()) {
+            networks
+        } else {
+            networks.filter { n ->
+                n.name.lowercase().contains(query) ||
+                    n.driver.lowercase().contains(query) ||
+                    n.project.lowercase().contains(query) ||
+                    n.id.lowercase().contains(query) ||
+                    n.ipam.any {
+                        it.subnet.lowercase().contains(query) || it.gateway.lowercase().contains(query)
+                    } ||
+                    n.endpoints.any {
+                        it.name.lowercase().contains(query) ||
+                            it.ipv4.lowercase().contains(query) ||
+                            it.ipv6.lowercase().contains(query)
+                    }
+            }
+        }
+    }
     val totalCount = when (section) {
         ContainerSection.Containers -> containers.size
         ContainerSection.Compose -> projects.size
         ContainerSection.Volumes -> volumes.size
+        ContainerSection.Networks -> networks.size
     }
     val shownCount = when (section) {
         ContainerSection.Containers -> filteredContainers.size
         ContainerSection.Compose -> filteredProjects.size
         ContainerSection.Volumes -> filteredVolumes.size
+        ContainerSection.Networks -> filteredNetworks.size
     }
     val countLabel = if (query.isNotEmpty() && shownCount != totalCount) {
         "$shownCount/$totalCount"
@@ -324,6 +367,10 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                             onClick = { confirmPruneVolumes = true },
                         )
                     }
+                    ContainerSection.Networks -> Button(
+                        onClick = { showCreateNetwork = true },
+                        enabled = api != null,
+                    ) { Text("New") }
                 }
             }
         }
@@ -374,6 +421,7 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                         ContainerSection.Containers -> "Filter containers"
                         ContainerSection.Compose -> "Filter projects"
                         ContainerSection.Volumes -> "Filter volumes"
+                        ContainerSection.Networks -> "Filter networks"
                     },
                     fontSize = 13.sp,
                 )
@@ -896,12 +944,131 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     }
                 }
             }
+
+            ContainerSection.Networks -> {
+                if (filteredNetworks.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        EmptyState(
+                            title = if (query.isNotEmpty()) "No matching networks" else "No networks",
+                            subtitle = if (query.isNotEmpty()) {
+                                "Try a different filter."
+                            } else {
+                                "Tap New to create a bridge, macvlan or ipvlan network."
+                            },
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(filteredNetworks, key = { it.id.ifBlank { it.name } }) { network ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.large,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = network.name,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp,
+                                            lineHeight = 20.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        SmallTag(network.driver, AccentBlue)
+                                        if (network.builtin) SmallTag("built-in", DimText)
+                                    }
+                                    val meta = buildList {
+                                        add("ID ${network.shortId}")
+                                        if (network.scope.isNotBlank()) add(network.scope)
+                                        if (network.project.isNotBlank()) add("compose ${network.project}")
+                                        if (network.internal) add("internal")
+                                        if (network.attachable) add("attachable")
+                                        val created = formatTimestamp(network.createdAt)
+                                        if (created.isNotBlank()) add(created)
+                                    }.joinToString(" · ")
+                                    Text(
+                                        text = meta,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    network.ipam.forEach { cfg ->
+                                        val text = listOfNotNull(
+                                            cfg.subnet.takeIf { it.isNotBlank() },
+                                            cfg.gateway.takeIf { it.isNotBlank() }?.let { "gateway $it" },
+                                        ).joinToString(" · ")
+                                        if (text.isNotBlank()) {
+                                            Text(
+                                                text = text,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                lineHeight = 15.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    if (network.endpoints.isNotEmpty()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            network.endpoints.forEach { ep ->
+                                                val address = ep.ipv4.ifBlank { ep.ipv6 }
+                                                Text(
+                                                    text = ep.name +
+                                                        if (address.isNotBlank()) " · $address" else "",
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.sp,
+                                                    lineHeight = 15.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (busyNetwork == network.name) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                    if (!network.builtin) {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            CompactAction(
+                                                text = "Remove",
+                                                color = ErrRed,
+                                                enabled = busyNetwork == null && network.usedBy.isEmpty(),
+                                                onClick = { pendingNetworkRemove = network },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
     if (showCreate && api != null) {
         CreateContainerDialog(
             api = api,
+            networks = networks,
             onDismiss = { showCreate = false },
             onCreated = {
                 showCreate = false
@@ -916,6 +1083,17 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             onDismiss = { showCreateVolume = false },
             onCreated = {
                 showCreateVolume = false
+                refresh()
+            },
+        )
+    }
+
+    if (showCreateNetwork && api != null) {
+        CreateNetworkDialog(
+            api = api,
+            onDismiss = { showCreateNetwork = false },
+            onCreated = {
+                showCreateNetwork = false
                 refresh()
             },
         )
@@ -1080,6 +1258,36 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                             error = e.message ?: e.toString()
                         } finally {
                             busyVolume = null
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    pendingNetworkRemove?.let { network ->
+        ConfirmActionDialog(
+            title = "Remove network?",
+            message = "Removes network '${network.name}'. Containers connected to it must be disconnected or removed first.",
+            confirmLabel = "Remove",
+            onDismiss = { pendingNetworkRemove = null },
+            onConfirm = {
+                pendingNetworkRemove = null
+                if (api == null) {
+                    error = "Engine is stopped"
+                } else {
+                    scope.launch {
+                        busyNetwork = network.name
+                        error = null
+                        try {
+                            withContext(Dispatchers.IO) { api.removeNetwork(network.name) }
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busyNetwork = null
                         }
                     }
                 }
@@ -1265,9 +1473,11 @@ fun ContainersScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateContainerDialog(
     api: EngineApi,
+    networks: List<NetworkInfo>,
     onDismiss: () -> Unit,
     onCreated: () -> Unit,
 ) {
@@ -1278,6 +1488,7 @@ private fun CreateContainerDialog(
     var binds by remember { mutableStateOf("") }
     var env by remember { mutableStateOf("") }
     var workdir by remember { mutableStateOf("") }
+    var networkMode by remember { mutableStateOf("") }
     var tty by remember { mutableStateOf(false) }
     var startNow by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
@@ -1334,6 +1545,29 @@ private fun CreateContainerDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text(
+                    text = "Network",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    FilterChip(
+                        selected = networkMode.isEmpty(),
+                        onClick = { networkMode = "" },
+                        label = { Text("default", fontSize = 12.sp) },
+                    )
+                    networks.filter { it.name != "bridge" }.forEach { net ->
+                        FilterChip(
+                            selected = networkMode == net.name,
+                            onClick = { networkMode = net.name },
+                            label = { Text(net.name, fontSize = 12.sp) },
+                        )
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = tty, onCheckedChange = { tty = it })
                     Text("Allocate TTY", fontSize = 13.sp)
@@ -1360,6 +1594,7 @@ private fun CreateContainerDialog(
                                 .put("openStdin", tty)
                             if (name.isNotBlank()) req.put("name", name.trim())
                             if (workdir.isNotBlank()) req.put("workdir", workdir.trim())
+                            if (networkMode.isNotBlank()) req.put("networkMode", networkMode)
                             val bindList = binds.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             if (bindList.isNotEmpty()) req.put("binds", JSONArray(bindList))
                             val envList = env.lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -1448,6 +1683,145 @@ private fun CreateVolumeDialog(
                         try {
                             withContext(Dispatchers.IO) {
                                 api.createVolume(trimmedName, driver.trim().ifBlank { "local" })
+                            }
+                            onCreated()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(if (busy) "Working…" else "Create") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CreateNetworkDialog(
+    api: EngineApi,
+    onDismiss: () -> Unit,
+    onCreated: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var driver by remember { mutableStateOf("bridge") }
+    var subnet by remember { mutableStateOf("") }
+    var gateway by remember { mutableStateOf("") }
+    var internal by remember { mutableStateOf(false) }
+    var attachable by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val trimmedName = name.trim()
+    val trimmedSubnet = subnet.trim()
+    val trimmedGateway = gateway.trim()
+    val nameValid = networkNameRegex.matches(trimmedName)
+    val gatewayNeedsSubnet = trimmedGateway.isNotEmpty() && trimmedSubnet.isEmpty()
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("New network", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    placeholder = { Text("app-net") },
+                    singleLine = true,
+                    isError = name.isNotEmpty() && !nameValid,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (name.isNotEmpty() && !nameValid) {
+                    Text(
+                        text = "Start with a letter or digit; use letters, digits, '.', '-' or '_'.",
+                        fontSize = 11.sp,
+                        color = ErrRed,
+                    )
+                }
+                Text(
+                    text = "Driver",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    listOf("bridge", "macvlan", "ipvlan").forEach { item ->
+                        FilterChip(
+                            selected = driver == item,
+                            onClick = { driver = item },
+                            label = { Text(item, fontSize = 12.sp) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = subnet,
+                    onValueChange = { subnet = it },
+                    label = { Text("Subnet (optional)") },
+                    placeholder = { Text("172.20.0.0/16") },
+                    supportingText = { Text("IPv4 inside 172.16.0.0/12", fontSize = 10.sp) },
+                    singleLine = true,
+                    isError = gatewayNeedsSubnet,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = gateway,
+                    onValueChange = { gateway = it },
+                    label = { Text("Gateway (optional)") },
+                    placeholder = { Text("172.20.0.1") },
+                    singleLine = true,
+                    isError = gatewayNeedsSubnet,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (gatewayNeedsSubnet) {
+                    Text(
+                        text = "Set a subnet to use a custom gateway.",
+                        fontSize = 11.sp,
+                        color = ErrRed,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = internal, onCheckedChange = { internal = it })
+                    Text("Internal (no outbound access)", fontSize = 13.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = attachable, onCheckedChange = { attachable = it })
+                    Text("Attachable", fontSize = 13.sp)
+                }
+                error?.let { NoticeBanner(it, ErrRed) }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !busy && nameValid && !gatewayNeedsSubnet,
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        error = null
+                        try {
+                            withContext(Dispatchers.IO) {
+                                api.createNetwork(
+                                    name = trimmedName,
+                                    driver = driver,
+                                    internal = internal,
+                                    attachable = attachable,
+                                    subnet = trimmedSubnet,
+                                    gateway = trimmedGateway,
+                                )
                             }
                             onCreated()
                         } catch (e: CancellationException) {

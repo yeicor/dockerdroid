@@ -52,6 +52,7 @@ func (b *bridge) registerRoutes(mux *http.ServeMux) {
 	b.registerBuildRoutes(mux)
 	b.registerComposeRoutes(mux)
 	b.registerResourceRoutes(mux)
+	b.registerNetworkRoutes(mux)
 	b.registerFileRoutes(mux)
 }
 
@@ -377,6 +378,7 @@ type createContainerRequest struct {
 	PullIfMissing      bool              `json:"pullIfMissing"`
 	Tty                bool              `json:"tty"`
 	OpenStdin          bool              `json:"openStdin"`
+	NetworkMode        string            `json:"networkMode"`
 }
 
 func bindDestination(spec string) string {
@@ -450,13 +452,17 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if req.Agent != "" {
 		labels["dockerdroid.agent"] = req.Agent
 	}
+	hostConfig := map[string]any{"Binds": binds}
+	if mode := strings.TrimSpace(req.NetworkMode); mode != "" {
+		hostConfig["NetworkMode"] = mode
+	}
 	body := map[string]any{
 		"Image":      req.Image,
 		"Tty":        req.Tty,
 		"OpenStdin":  req.OpenStdin,
 		"Env":        env,
 		"Labels":     labels,
-		"HostConfig": map[string]any{"Binds": binds},
+		"HostConfig": hostConfig,
 	}
 	if req.OverrideEntrypoint {
 		if req.Entrypoint == nil {
