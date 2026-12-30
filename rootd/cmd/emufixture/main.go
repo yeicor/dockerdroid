@@ -247,14 +247,28 @@ func (f *fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/sessions/{id}/attach", f.handleAttach)
 	mux.HandleFunc("GET /v1/secure-session/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"configured":       false,
+			"configured":       true,
 			"enabled":          false,
+			"repository":       "example/demo",
+			"workflow":         "session.yml",
+			"ref":              "main",
+			"container":        "opencode",
 			"proxyPort":        18080,
+			"hasGithubToken":   true,
+			"hasVaultKey":      true,
 			"state":            "disabled",
-			"detail":           "Not configured.",
+			"detail":           "Disabled.",
 			"containerRunning": false,
 			"updatedAt":        time.Now().UTC().Format(time.RFC3339),
 		})
+	})
+	mux.HandleFunc("GET /v1/secure-session/logs", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, strings.Join([]string{
+			"[watch 2026-12-30 12:00:00] secure-session demo starting",
+			"[watch 2026-12-30 12:00:01] secure-session relay connected",
+			"[watch 2026-12-30 12:00:02] opencode service ready",
+		}, "\n"))
 	})
 	mux.HandleFunc("POST /v1/dns", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})

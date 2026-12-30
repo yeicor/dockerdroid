@@ -109,5 +109,6 @@ class TerminalLogsTest {
             formatLogLinesForTerminal(TerminalLogKind.ENGINE, lines),
         )
         assertEquals(lines, formatLogLinesForTerminal(TerminalLogKind.CONTAINER, lines))
+        assertEquals(lines, formatLogLinesForTerminal(TerminalLogKind.DEV_SESSION, lines))
     }
 }

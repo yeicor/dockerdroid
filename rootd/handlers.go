@@ -58,6 +58,7 @@ func (b *bridge) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/auth", b.handleAuthList)
 	mux.HandleFunc("POST /v1/auth", b.handleAuth)
 	mux.HandleFunc("GET /v1/secure-session/status", b.handleSecureSessionStatus)
+	mux.HandleFunc("GET /v1/secure-session/logs", b.handleSecureSessionLogs)
 	mux.HandleFunc("POST /v1/secure-session/configure", b.handleSecureSessionConfigure)
 	mux.HandleFunc("POST /v1/secure-session/restart", b.handleSecureSessionRestart)
 	mux.HandleFunc("POST /v1/shutdown", b.handleShutdown)

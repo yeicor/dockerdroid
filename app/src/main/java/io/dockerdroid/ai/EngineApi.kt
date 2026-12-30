@@ -382,7 +382,6 @@ data class SecureSessionStatus(
     val detail: String,
     val containerRunning: Boolean,
     val updatedAt: String,
-    val log: String,
 )
 
 data class EngineInfo(
@@ -767,7 +766,6 @@ private fun parseSecureSessionStatus(text: String): SecureSessionStatus {
         detail = o.str("detail"),
         containerRunning = o.boolVal("containerRunning"),
         updatedAt = o.str("updatedAt"),
-        log = o.str("log"),
     )
 }
 
@@ -1705,6 +1703,13 @@ class EngineApi(val handshake: Handshake) {
 
     fun restartSecureSession(): SecureSessionStatus =
         parseSecureSessionStatus(request("POST", "/v1/secure-session/restart", JSONObject(), timeoutMs = 15_000))
+
+    fun secureSessionLogs(tail: Int = 200, timestamps: Boolean = false): String =
+        request(
+            "GET",
+            "/v1/secure-session/logs?tail=$tail&timestamps=${if (timestamps) 1 else 0}",
+            timeoutMs = 30_000,
+        )
 
     fun fileRoots(): List<DockerFileRoot> {
         val arr = JSONObject(request("GET", "/v1/files/roots")).arrayVal("roots")

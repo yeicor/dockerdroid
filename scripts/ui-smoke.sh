@@ -358,6 +358,48 @@ if [[ "$ROOTED" == "1" ]]; then
   fi
   shot 10_rooted_engine_running
 
+  # Developer mode exposes the OpenCode dev-session card whose Logs action
+  # opens a standard live log tab in Terminal.
+  echo "==> assistant dev session logs"
+  tap_text "Assistant"
+  assert_text "Assistant" 10
+  if ! reveal_text "Dev session" contains; then
+    tap_text "Settings"
+    assert_text "Settings" 10
+    reveal_text "About" contains
+    tap_text "About" 10 contains
+    wait_for_text "Version" 5 contains
+    # The About card can leave Version at the very bottom of the scrolling
+    # viewport, overlapping the bottom navigation touch area. Scroll it up
+    # before tapping the clickable version row seven times.
+    adb_cmd shell input swipe 540 1900 540 900 250
+    sleep 1
+    if dump_ui && coords="$(find_node "Version" contains)"; then
+      # shellcheck disable=SC2086
+      for _ in 1 2 3 4 5 6 7; do
+        adb_cmd shell input tap $coords
+        sleep 0.3
+      done
+    fi
+    tap_text "Assistant"
+    assert_text "Assistant" 10
+    reveal_text "Dev session" contains
+  fi
+  if ! dump_ui || [[ -z "$(find_node "Repository")" ]]; then
+    tap_text "Dev session" 10 contains
+    sleep 1
+  fi
+  reveal_text "Logs"
+  shot 09_dev_session
+  tap_text "Logs"
+  assert_text "logs · Dev session" 20
+  assert_text "Copy all" 10 contains
+  shot 09b_dev_session_logs
+  tap_text "×"
+  assert_text "No terminal session" 10
+  tap_text "Engine"
+  assert_text "Engine" 10
+
   # Recent Docker events activity card and full activity dialog.
   tap_text "Recent activity" 15 contains
   assert_text "View all" 10

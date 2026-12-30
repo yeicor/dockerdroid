@@ -33,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -448,7 +447,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             }
 
             if (basePreset.provider == AssistantProvider.OPENCODE && AppPrefs.developerMode(context)) {
-                OpenCodeDevSession(status)
+                OpenCodeDevSession(status, onOpenTerminal)
             }
 
             if (container != null) {
@@ -792,7 +791,7 @@ private fun OpenCodeCleanupDialog(
 }
 
 @Composable
-private fun OpenCodeDevSession(status: EngineStatus) {
+private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val running = status as? EngineStatus.Running
@@ -1007,6 +1006,24 @@ private fun OpenCodeDevSession(status: EngineStatus) {
                     },
                 ),
                 ActionItem(
+                    label = "Logs",
+                    enabled = running != null && st?.configured == true,
+                    primary = false,
+                    onClick = {
+                        val containerName = st?.container?.takeIf { it.isNotBlank() }
+                            ?: AppPrefs.openCodeName(context)
+                        TerminalController.openLogs(
+                            TerminalLogSource(
+                                kind = TerminalLogKind.DEV_SESSION,
+                                ref = containerName,
+                                title = "Dev session",
+                                running = st?.containerRunning == true,
+                            )
+                        )
+                        onOpenTerminal()
+                    },
+                ),
+                ActionItem(
                     label = "Restart",
                     enabled = !sessionBusy && running != null && st?.configured == true,
                     primary = false,
@@ -1096,16 +1113,6 @@ private fun OpenCodeDevSession(status: EngineStatus) {
             if (current.detail.isNotBlank()) {
                 Text(current.detail, fontSize = 11.sp, lineHeight = 16.sp, color = WarnAmber)
             }
-            Text(
-                text = current.log.ifBlank { "(no output)" },
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.5.sp,
-                lineHeight = 15.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 180.dp)
-                    .verticalScroll(rememberScrollState()),
-            )
         }
     }
 }

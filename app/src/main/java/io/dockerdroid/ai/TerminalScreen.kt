@@ -776,6 +776,8 @@ private fun LogTabPoller(tab: TerminalTab, api: EngineApi?, webView: WebView?) {
                             api!!.composeLogs(log.ref, 1000, tab.timestamps)
                         TerminalLogKind.ENGINE ->
                             EngineController.readLogTail(context).ifBlank { EngineController.lastLog }
+                        TerminalLogKind.DEV_SESSION ->
+                            api!!.secureSessionLogs(1000, tab.timestamps)
                     }
                 }
                 val lines = TerminalController.consumeLogUpdate(tab.id, text)

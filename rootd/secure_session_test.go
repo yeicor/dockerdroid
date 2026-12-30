@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +90,51 @@ func TestSecureSessionBackoff(t *testing.T) {
 		if got := secureSessionBackoff(i + 1); got != expected {
 			t.Fatalf("backoff(%d) = %v, want %v", i+1, got, expected)
 		}
+	}
+}
+
+func TestStageSecureSessionAssetsIncludesRecoveryNav(t *testing.T) {
+	oldStage := secureSessionStageDir
+	secureSessionStageDir = filepath.Join(t.TempDir(), "stage")
+	defer func() { secureSessionStageDir = oldStage }()
+
+	cfg := normalizeSecureSessionConfig(secureSessionConfig{
+		Repository: "owner/repo",
+		Workflow:   "session.yml",
+		Ref:        "main",
+		Container:  "opencode",
+		ProxyPort:  18080,
+	})
+	if err := stageSecureSessionAssets(cfg); err != nil {
+		t.Fatalf("stageSecureSessionAssets: %v", err)
+	}
+	for _, name := range []string{"index.ts", "tui.ts", "rpc.ts", "package.json"} {
+		data, err := os.ReadFile(filepath.Join(secureSessionStageDir, "recovery-nav", name))
+		if err != nil {
+			t.Fatalf("missing staged recovery-nav/%s: %v", name, err)
+		}
+		if len(data) == 0 {
+			t.Fatalf("staged recovery-nav/%s is empty", name)
+		}
+	}
+	pkg, err := os.ReadFile(filepath.Join(secureSessionStageDir, "recovery-nav", "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(pkg), "opencode-recovery-nav") {
+		t.Fatalf("unexpected recovery-nav package.json: %s", pkg)
+	}
+}
+
+func TestTrimSecureSessionLogTail(t *testing.T) {
+	if got := trimSecureSessionLogTail("a\nb\n", 100); got != "a\nb" {
+		t.Fatalf("trimSecureSessionLogTail under limit = %q", got)
+	}
+	if got := trimSecureSessionLogTail("first\nsecond\nthird\n", 12); got != "third" {
+		t.Fatalf("trimSecureSessionLogTail over limit = %q, want complete trailing lines", got)
+	}
+	if got := trimSecureSessionLogTail("single-long-line", 4); got != "" {
+		t.Fatalf("trimSecureSessionLogTail without newline = %q, want empty", got)
 	}
 }
 

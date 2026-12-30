@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,6 +25,10 @@ import (
 //go:embed secure_session_assets/tunnel.py
 //go:embed secure_session_assets/watch.py
 //go:embed secure_session_assets/run_client.py
+//go:embed secure_session_assets/recovery-nav/index.ts
+//go:embed secure_session_assets/recovery-nav/tui.ts
+//go:embed secure_session_assets/recovery-nav/rpc.ts
+//go:embed secure_session_assets/recovery-nav/package.json
 var secureSessionAssets embed.FS
 
 const (
@@ -31,6 +37,7 @@ const (
 	secureSessionLogPath   = secureSessionContDir + "/client.log"
 	secureSessionAutoDeps  = "bash python3 openssl curl github-cli"
 	secureSessionDefaultPt = 18080
+	secureSessionLogMax    = 512 * 1024
 )
 
 var (
@@ -226,11 +233,11 @@ func writeSecureSessionConfigFile(path string, cfg secureSessionConfig) error {
 }
 
 func writeStageFile(name string, data []byte, mode os.FileMode) error {
-	if err := os.MkdirAll(secureSessionStageDir, 0o700); err != nil {
+	path := filepath.Join(secureSessionStageDir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	_ = os.Chmod(secureSessionStageDir, 0o700)
-	path := filepath.Join(secureSessionStageDir, name)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, mode); err != nil {
 		return err
@@ -261,6 +268,15 @@ func stageSecureSessionAssets(cfg secureSessionConfig) error {
 			return err
 		}
 		if err := writeStageFile(item.name, data, item.mode); err != nil {
+			return err
+		}
+	}
+	for _, name := range []string{"index.ts", "tui.ts", "rpc.ts", "package.json"} {
+		data, err := secureSessionAssets.ReadFile("secure_session_assets/recovery-nav/" + name)
+		if err != nil {
+			return err
+		}
+		if err := writeStageFile("recovery-nav/"+name, data, 0o644); err != nil {
 			return err
 		}
 	}
@@ -597,6 +613,13 @@ func (m *secureSessionManager) createContainerConfig(gen uint64, cfg secureSessi
 			secureSessionContDir+"/run_client.py "+secureSessionContDir+"/config.json"); err != nil {
 		return fmt.Errorf("set container script permissions: %w", err)
 	}
+	if _, err := m.dockerCLI("exec", cfg.Container, "sh", "-c",
+		"mkdir -p /root/.config/opencode/plugin/recovery-nav && "+
+			"cp -a "+secureSessionContDir+"/recovery-nav/. /root/.config/opencode/plugin/recovery-nav/ && "+
+			"chmod 755 /root/.config/opencode/plugin/recovery-nav && "+
+			"chmod 644 /root/.config/opencode/plugin/recovery-nav/*"); err != nil {
+		return fmt.Errorf("install recovery nav plugin: %w", err)
+	}
 	return nil
 }
 
@@ -639,26 +662,51 @@ func (m *secureSessionManager) launchClient(gen uint64, cfg secureSessionConfig)
 	return nil
 }
 
-func (m *secureSessionManager) readLogTail(cfg secureSessionConfig, lines int, timeout time.Duration) string {
+func (m *secureSessionManager) readLogTail(cfg secureSessionConfig, lines, maxBytes int, timeout time.Duration) string {
 	if lines <= 0 {
 		lines = 80
 	}
+	if maxBytes <= 0 {
+		maxBytes = 12000
+	}
 	if timeout <= 0 {
 		timeout = 3 * time.Second
+	}
+	if !secureSessionNameRe.MatchString(cfg.Container) {
+		return ""
 	}
 	out, err := m.dockerCLIShort(timeout, "exec", cfg.Container, "tail", "-n", fmt.Sprintf("%d", lines), secureSessionLogPath)
 	if err != nil {
 		return ""
 	}
-	out = m.removeSensitive(out)
-	if len(out) > 12000 {
-		out = out[len(out)-12000:]
+	return trimSecureSessionLogTail(m.removeSensitive(out), maxBytes)
+}
+
+func trimSecureSessionLogTail(out string, maxBytes int) string {
+	if maxBytes > 0 && len(out) > maxBytes {
+		out = out[len(out)-maxBytes:]
+		if idx := strings.IndexByte(out, '\n'); idx >= 0 {
+			out = out[idx+1:]
+		} else {
+			out = ""
+		}
 	}
 	return strings.TrimSpace(out)
 }
 
+func (m *secureSessionManager) liveLogs(lines int) string {
+	m.mu.Lock()
+	cfg := normalizeSecureSessionConfig(m.cfg)
+	loaded := m.loaded
+	m.mu.Unlock()
+	if !loaded || !secureSessionNameRe.MatchString(cfg.Container) {
+		return ""
+	}
+	return m.readLogTail(cfg, lines, secureSessionLogMax, 5*time.Second)
+}
+
 func (m *secureSessionManager) lastLogLine(cfg secureSessionConfig) string {
-	text := m.readLogTail(cfg, 10, 2*time.Second)
+	text := m.readLogTail(cfg, 10, 12000, 2*time.Second)
 	if text == "" {
 		return ""
 	}
@@ -979,10 +1027,9 @@ type secureSessionStatusPayload struct {
 	Detail           string `json:"detail"`
 	ContainerRunning bool   `json:"containerRunning"`
 	UpdatedAt        string `json:"updatedAt"`
-	Log              string `json:"log,omitempty"`
 }
 
-func (m *secureSessionManager) publicStatus(includeLog bool) secureSessionStatusPayload {
+func (m *secureSessionManager) publicStatus() secureSessionStatusPayload {
 	m.mu.Lock()
 	cfg := normalizeSecureSessionConfig(m.cfg)
 	loaded := m.loaded
@@ -1011,14 +1058,25 @@ func (m *secureSessionManager) publicStatus(includeLog bool) secureSessionStatus
 		ContainerRunning: running,
 		UpdatedAt:        updated.Format(time.RFC3339),
 	}
-	if includeLog && cfg.Container != "" {
-		payload.Log = m.readLogTail(cfg, 80, 3*time.Second)
-	}
 	return payload
 }
 
 func (b *bridge) handleSecureSessionStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, b.secure.publicStatus(true))
+	writeJSON(w, http.StatusOK, b.secure.publicStatus())
+}
+
+func (b *bridge) handleSecureSessionLogs(w http.ResponseWriter, r *http.Request) {
+	lines := 200
+	if raw := strings.TrimSpace(r.URL.Query().Get("tail")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			lines = parsed
+		}
+	}
+	if lines > 2000 {
+		lines = 2000
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, b.secure.liveLogs(lines))
 }
 
 func (b *bridge) handleSecureSessionConfigure(w http.ResponseWriter, r *http.Request) {
@@ -1031,12 +1089,12 @@ func (b *bridge) handleSecureSessionConfigure(w http.ResponseWriter, r *http.Req
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, b.secure.publicStatus(false))
+	writeJSON(w, http.StatusOK, b.secure.publicStatus())
 }
 
 func (b *bridge) handleSecureSessionRestart(w http.ResponseWriter, r *http.Request) {
 	b.secure.requestRestart()
-	writeJSON(w, http.StatusOK, b.secure.publicStatus(false))
+	writeJSON(w, http.StatusOK, b.secure.publicStatus())
 }
 
 func (m *secureSessionManager) requestRestart() {
