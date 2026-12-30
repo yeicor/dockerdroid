@@ -401,6 +401,10 @@ type createContainerRequest struct {
 	CapDrop            []string          `json:"capDrop"`
 	MemoryBytes        int64             `json:"memoryBytes"`
 	NanoCpus           int64             `json:"nanoCpus"`
+	PidsLimit          int64             `json:"pidsLimit"`
+	ExtraHosts         []string          `json:"extraHosts"`
+	Dns                []string          `json:"dns"`
+	Sysctls            map[string]string `json:"sysctls"`
 }
 
 var capabilityRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
@@ -444,6 +448,73 @@ func validateHostname(hostname string) error {
 		return fmt.Errorf("hostname must start with a letter or digit and use letters, digits, '.' or '-'")
 	}
 	return nil
+}
+
+func normalizeExtraHosts(values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, raw := range values {
+		spec := strings.TrimSpace(raw)
+		if spec == "" {
+			continue
+		}
+		if strings.ContainsAny(spec, " \t\r\n") {
+			return nil, fmt.Errorf("extra host %q must not contain whitespace", raw)
+		}
+		host, ip, ok := strings.Cut(spec, ":")
+		host = strings.TrimSpace(host)
+		ip = strings.TrimSpace(ip)
+		if !ok || host == "" || ip == "" {
+			return nil, fmt.Errorf("extra host %q must be host:ip", raw)
+		}
+		if !hostnameRe.MatchString(host) {
+			return nil, fmt.Errorf("invalid extra host name %q", host)
+		}
+		if ip != "host-gateway" {
+			check := strings.TrimSuffix(strings.TrimPrefix(ip, "["), "]")
+			if net.ParseIP(check) == nil {
+				return nil, fmt.Errorf("invalid extra host IP %q", ip)
+			}
+		}
+		normalized := host + ":" + ip
+		if !seen[normalized] {
+			seen[normalized] = true
+			out = append(out, normalized)
+		}
+	}
+	return out, nil
+}
+
+func normalizeDNS(values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, raw := range values {
+		server := strings.TrimSpace(raw)
+		if server == "" {
+			continue
+		}
+		if net.ParseIP(server) == nil {
+			return nil, fmt.Errorf("invalid DNS server %q", raw)
+		}
+		if !seen[server] {
+			seen[server] = true
+			out = append(out, server)
+		}
+	}
+	return out, nil
+}
+
+func normalizeSysctls(values map[string]string) (map[string]string, error) {
+	out, err := normalizeKeyValues(values)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range out {
+		if strings.ContainsAny(key, "\x00\r\n") || strings.ContainsAny(value, "\x00\r\n") {
+			return nil, fmt.Errorf("invalid sysctl %q", key)
+		}
+	}
+	return out, nil
 }
 
 func bindDestination(spec string) string {
@@ -516,12 +587,31 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "capDrop: "+err.Error())
 		return
 	}
+	extraHosts, err := normalizeExtraHosts(req.ExtraHosts)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "extraHosts: "+err.Error())
+		return
+	}
+	dnsServers, err := normalizeDNS(req.Dns)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "dns: "+err.Error())
+		return
+	}
+	sysctls, err := normalizeSysctls(req.Sysctls)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "sysctls: "+err.Error())
+		return
+	}
 	if req.MemoryBytes < 0 {
 		writeErr(w, http.StatusBadRequest, "memory limit cannot be negative")
 		return
 	}
 	if req.NanoCpus < 0 {
 		writeErr(w, http.StatusBadRequest, "CPU limit cannot be negative")
+		return
+	}
+	if req.PidsLimit < 0 {
+		writeErr(w, http.StatusBadRequest, "PIDs limit cannot be negative")
 		return
 	}
 	if req.PullIfMissing {
@@ -599,6 +689,18 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.NanoCpus > 0 {
 		hostConfig["NanoCpus"] = req.NanoCpus
+	}
+	if req.PidsLimit > 0 {
+		hostConfig["PidsLimit"] = req.PidsLimit
+	}
+	if len(extraHosts) > 0 {
+		hostConfig["ExtraHosts"] = extraHosts
+	}
+	if len(dnsServers) > 0 {
+		hostConfig["Dns"] = dnsServers
+	}
+	if len(sysctls) > 0 {
+		hostConfig["Sysctls"] = sysctls
 	}
 	body := map[string]any{
 		"Image":      req.Image,
@@ -779,6 +881,7 @@ type containerUpdateRequest struct {
 	RestartPolicy *string `json:"restartPolicy"`
 	MemoryBytes   *int64  `json:"memoryBytes"`
 	NanoCpus      *int64  `json:"nanoCpus"`
+	PidsLimit     *int64  `json:"pidsLimit"`
 }
 
 func buildContainerUpdateBody(req containerUpdateRequest) (map[string]any, error) {
@@ -805,6 +908,16 @@ func buildContainerUpdateBody(req containerUpdateRequest) (map[string]any, error
 			return nil, fmt.Errorf("CPU limit cannot be negative")
 		}
 		body["NanoCpus"] = *req.NanoCpus
+	}
+	if req.PidsLimit != nil {
+		if *req.PidsLimit < -1 {
+			return nil, fmt.Errorf("PIDs limit must be positive or -1 for unlimited")
+		}
+		limit := *req.PidsLimit
+		if limit == 0 {
+			limit = -1
+		}
+		body["PidsLimit"] = limit
 	}
 	if len(body) == 0 {
 		return nil, fmt.Errorf("no update fields provided")

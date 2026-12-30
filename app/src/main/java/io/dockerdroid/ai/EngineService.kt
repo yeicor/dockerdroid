@@ -22,6 +22,7 @@ class EngineService : Service() {
         private const val INFO_REFRESH_MS = 15_000L
         const val ACTION_START = "io.dockerdroid.ai.action.START_ENGINE"
         const val ACTION_STOP = "io.dockerdroid.ai.action.STOP_ENGINE"
+        const val ACTION_RESTART = "io.dockerdroid.ai.action.RESTART_ENGINE"
         const val ACTION_CONFIRM_STOP = "io.dockerdroid.ai.action.CONFIRM_STOP"
         const val EXTRA_CONFIRM_STOP = "io.dockerdroid.ai.extra.CONFIRM_STOP"
 
@@ -46,6 +47,19 @@ class EngineService : Service() {
                 ctx.startService(intent)
             } catch (_: Throwable) {
                 EngineController.stopAsync()
+            }
+        }
+
+        fun restart(ctx: Context) {
+            val intent = Intent(ctx, EngineService::class.java).setAction(ACTION_RESTART)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ctx.startForegroundService(intent)
+                } else {
+                    ctx.startService(intent)
+                }
+            } catch (_: Throwable) {
+                EngineController.restartAsync()
             }
         }
     }
@@ -104,6 +118,27 @@ class EngineService : Service() {
                     mainHandler.post {
                         stopForeground(true)
                         stopSelf()
+                    }
+                }
+            }
+            ACTION_RESTART -> {
+                stopping = false
+                mainHandler.removeCallbacks(infoRefresh)
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification("Restarting containers, dockerd and rootd…"),
+                )
+                executor.execute {
+                    EngineController.stopBlocking()
+                    EngineController.startBlocking()
+                    val status = EngineController.status.value
+                    mainHandler.post {
+                        if (destroyed || stopping) return@post
+                        notifyStatus(status)
+                        if (status is EngineStatus.Running) {
+                            mainHandler.removeCallbacks(infoRefresh)
+                            mainHandler.postDelayed(infoRefresh, INFO_REFRESH_MS)
+                        }
                     }
                 }
             }

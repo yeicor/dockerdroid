@@ -73,6 +73,17 @@ object EngineController {
         Thread({ runCatching { stopBlocking() } }, "engine-stop").start()
     }
 
+    fun restartAsync() {
+        Thread({ runCatching { restartBlocking() } }, "engine-restart").start()
+    }
+
+    fun restartBlocking() {
+        synchronized(lifecycleLock) {
+            stopBlocking()
+            startBlocking()
+        }
+    }
+
     fun startBlocking() {
         synchronized(lifecycleLock) {
             val ctx = requireContext()

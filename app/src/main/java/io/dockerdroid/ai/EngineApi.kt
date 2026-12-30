@@ -108,6 +108,10 @@ data class ContainerInfo(
     val networkMode: String = "",
     val capAdd: List<String> = emptyList(),
     val capDrop: List<String> = emptyList(),
+    val pidsLimit: Long = 0,
+    val extraHosts: List<String> = emptyList(),
+    val dns: List<String> = emptyList(),
+    val sysctls: Map<String, String> = emptyMap(),
 ) {
     val shortId: String get() = id.take(12)
     val isRunning: Boolean get() = state == "running"
@@ -119,6 +123,26 @@ data class ImagePruneResult(
     val deleted: List<String>,
     val reclaimedBytes: Long,
     val danglingOnly: Boolean,
+)
+
+data class ContainerPruneResult(
+    val deleted: List<String>,
+    val reclaimedBytes: Long,
+)
+
+data class ImageHistoryEntry(
+    val id: String,
+    val createdAt: String,
+    val createdBy: String,
+    val tags: List<String>,
+    val size: Long,
+    val comment: String,
+)
+
+data class ImagePushResult(
+    val status: String,
+    val ref: String,
+    val output: String,
 )
 
 data class SystemUsage(
@@ -444,6 +468,10 @@ private fun parseContainer(o: JSONObject): ContainerInfo {
         networkMode = o.str("networkMode"),
         capAdd = o.arrayVal("capAdd").strings(),
         capDrop = o.arrayVal("capDrop").strings(),
+        pidsLimit = o.longVal("pidsLimit"),
+        extraHosts = o.arrayVal("extraHosts").strings(),
+        dns = o.arrayVal("dns").strings(),
+        sysctls = parseStringMap(o.optJSONObject("sysctls")),
     )
 }
 
@@ -757,6 +785,36 @@ class EngineApi(val handshake: Handshake) {
         )
     }
 
+    fun imageHistory(ref: String): List<ImageHistoryEntry> {
+        val resp = JSONObject(request("GET", "/v1/images/history?ref=${seg(ref)}"))
+        val arr = resp.arrayVal("history")
+        val out = ArrayList<ImageHistoryEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            out.add(
+                ImageHistoryEntry(
+                    id = item.str("id"),
+                    createdAt = item.str("createdAt"),
+                    createdBy = item.str("createdBy"),
+                    tags = item.arrayVal("tags").strings(),
+                    size = item.longVal("size"),
+                    comment = item.str("comment"),
+                )
+            )
+        }
+        return out
+    }
+
+    fun pushImage(ref: String): ImagePushResult {
+        val body = JSONObject().put("ref", ref)
+        val o = JSONObject(request("POST", "/v1/images/push", body, timeoutMs = 600_000))
+        return ImagePushResult(
+            status = o.str("status"),
+            ref = o.str("ref"),
+            output = o.str("output"),
+        )
+    }
+
     fun tagImage(source: String, target: String): ImageInfo {
         val body = JSONObject().put("source", source).put("target", target)
         val resp = JSONObject(request("POST", "/v1/images/tag", body, timeoutMs = 60_000))
@@ -845,6 +903,14 @@ class EngineApi(val handshake: Handshake) {
         return parseContainer(resp.getJSONObject("container"))
     }
 
+    fun pruneContainers(): ContainerPruneResult {
+        val o = JSONObject(request("POST", "/v1/containers/prune", JSONObject(), timeoutMs = 120_000))
+        return ContainerPruneResult(
+            deleted = o.arrayVal("deleted").strings(),
+            reclaimedBytes = o.longVal("reclaimedBytes"),
+        )
+    }
+
     fun killContainer(ref: String, signal: String = "") {
         val suffix = if (signal.isBlank()) "" else "?signal=${seg(signal)}"
         request("POST", "/v1/containers/${seg(ref)}/kill$suffix")
@@ -865,11 +931,13 @@ class EngineApi(val handshake: Handshake) {
         restartPolicy: String? = null,
         memoryBytes: Long? = null,
         nanoCpus: Long? = null,
+        pidsLimit: Long? = null,
     ): ContainerInfo {
         val body = JSONObject()
         if (restartPolicy != null) body.put("restartPolicy", restartPolicy)
         if (memoryBytes != null) body.put("memoryBytes", memoryBytes)
         if (nanoCpus != null) body.put("nanoCpus", nanoCpus)
+        if (pidsLimit != null) body.put("pidsLimit", pidsLimit)
         val resp = JSONObject(request("POST", "/v1/containers/${seg(ref)}/update", body, timeoutMs = 60_000))
         return parseContainer(resp.getJSONObject("container"))
     }

@@ -110,6 +110,91 @@ private fun DetailLine(label: String, value: String, mono: Boolean = false) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+fun KillContainerDialog(
+    api: EngineApi,
+    container: ContainerInfo,
+    onDismiss: () -> Unit,
+    onKilled: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var signal by remember(container.id) { mutableStateOf("KILL") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val signals = listOf(
+        "KILL" to "SIGKILL · stop immediately (unsaved data may be lost)",
+        "TERM" to "SIGTERM · graceful termination",
+        "INT" to "SIGINT · interrupt",
+        "HUP" to "SIGHUP · hang up / reload",
+        "QUIT" to "SIGQUIT · quit with core dump",
+        "USR1" to "SIGUSR1 · application defined",
+        "USR2" to "SIGUSR2 · application defined",
+        "STOP" to "SIGSTOP · pause the process",
+        "CONT" to "SIGCONT · resume the process",
+    )
+    CompactDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Send signal", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Signal sent to '${container.name}'.",
+                    fontSize = 12.sp,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    signals.forEach { (value, _) ->
+                        FilterChip(
+                            selected = signal == value,
+                            onClick = {
+                                signal = value
+                                error = null
+                            },
+                            enabled = !busy,
+                            label = { Text(value, fontSize = 11.sp) },
+                        )
+                    }
+                }
+                Text(
+                    text = signals.firstOrNull { it.first == signal }?.second.orEmpty(),
+                    fontSize = 12.sp,
+                    color = if (signal == "KILL" || signal == "STOP") WarnAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                error?.let { NoticeBanner(it, ErrRed) }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !busy,
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        error = null
+                        try {
+                            withContext(Dispatchers.IO) { api.killContainer(container.id, signal) }
+                            onKilled(signal)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(if (busy) "Sending…" else "Send SIG$signal") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 fun ContainerDetailDialog(
     target: ContainerInfo,
     api: EngineApi?,
@@ -152,6 +237,9 @@ fun ContainerDetailDialog(
                 ""
             }
         )
+    }
+    var updatePids by remember(target.id) {
+        mutableStateOf(if (target.pidsLimit > 0) target.pidsLimit.toString() else "")
     }
     var showCommit by remember(target.id) { mutableStateOf(false) }
     var commitRepo by remember(target.id) { mutableStateOf("") }
@@ -404,6 +492,7 @@ fun ContainerDetailDialog(
                                 } else {
                                     ""
                                 }
+                                updatePids = if (target.pidsLimit > 0) target.pidsLimit.toString() else ""
                                 showUpdate = true
                             },
                         )
@@ -459,6 +548,9 @@ fun ContainerDetailDialog(
                 if (target.nanoCpus > 0) {
                     DetailLine("CPU limit", String.format(Locale.US, "%.2f cores", target.cpuLimitCores))
                 }
+                if (target.pidsLimit > 0) {
+                    DetailLine("PIDs limit", target.pidsLimit.toString())
+                }
                 val flags = buildList {
                     if (target.readOnlyRootfs) add("read-only rootfs")
                     if (target.autoRemove) add("auto-remove")
@@ -469,6 +561,19 @@ fun ContainerDetailDialog(
                 if (target.capAdd.isNotEmpty()) DetailLine("Cap add", target.capAdd.joinToString(", "), mono = true)
                 if (target.capDrop.isNotEmpty()) DetailLine("Cap drop", target.capDrop.joinToString(", "), mono = true)
                 if (target.networkMode.isNotBlank()) DetailLine("Network mode", target.networkMode, mono = true)
+                if (target.extraHosts.isNotEmpty()) {
+                    DetailLine("Extra hosts", target.extraHosts.joinToString("\n"), mono = true)
+                }
+                if (target.dns.isNotEmpty()) {
+                    DetailLine("DNS", target.dns.joinToString(", "), mono = true)
+                }
+                if (target.sysctls.isNotEmpty()) {
+                    DetailLine(
+                        "Sysctls",
+                        target.sysctls.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
+                        mono = true,
+                    )
+                }
                 if (target.networks.isNotEmpty()) {
                     DetailLine(
                         "Networks",
@@ -547,17 +652,17 @@ fun ContainerDetailDialog(
         },
     )
 
-    if (confirmKill) {
-        ConfirmActionDialog(
-            title = "Kill container?",
-            message = "Sends SIGKILL to '${target.name}'. Unsaved data may be lost.",
-            confirmLabel = "Kill",
+    if (confirmKill && api != null) {
+        KillContainerDialog(
+            api = api,
+            container = target,
             onDismiss = { confirmKill = false },
-            onConfirm = {
+            onKilled = { signal ->
                 confirmKill = false
-                runAction("kill", "Killed ${target.name}") { engine ->
-                    engine.killContainer(target.id, "KILL")
-                }
+                actionError = null
+                actionNotice = "Sent SIG$signal to ${target.name}"
+                refreshTick++
+                onChanged()
             },
         )
     }
@@ -600,8 +705,10 @@ fun ContainerDetailDialog(
     if (showUpdate) {
         val parsedMemory = updateMemory.trim().toLongOrNull()
         val parsedCpu = updateCpu.trim().toDoubleOrNull()
+        val parsedPids = updatePids.trim().toLongOrNull()
         val memoryValid = updateMemory.isBlank() || (parsedMemory != null && parsedMemory >= 0)
         val cpuValid = updateCpu.isBlank() || (parsedCpu != null && parsedCpu >= 0.0)
+        val pidsValid = updatePids.isBlank() || (parsedPids != null && parsedPids > 0)
         CompactDialog(
             onDismissRequest = { if (busyAction == null) showUpdate = false },
             title = { Text("Update container limits", style = MaterialTheme.typography.titleMedium) },
@@ -662,11 +769,20 @@ fun ContainerDetailDialog(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    OutlinedTextField(
+                        value = updatePids,
+                        onValueChange = { updatePids = it.filter(Char::isDigit).take(7) },
+                        label = { Text("PIDs limit") },
+                        placeholder = { Text("Blank = unlimited") },
+                        singleLine = true,
+                        isError = !pidsValid,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = busyAction == null && memoryValid && cpuValid,
+                    enabled = busyAction == null && memoryValid && cpuValid && pidsValid,
                     onClick = {
                         val policy = if (updatePolicy == "on-failure" && updateRetries.isNotBlank()) {
                             "on-failure:${updateRetries.trim()}"
@@ -675,6 +791,7 @@ fun ContainerDetailDialog(
                         }
                         val memoryBytes = (parsedMemory ?: 0L) * 1024 * 1024
                         val nanoCpus = ((parsedCpu ?: 0.0) * 1_000_000_000.0).toLong()
+                        val pidsLimit = parsedPids ?: 0L
                         showUpdate = false
                         runAction("update", "Updated ${target.name}") { engine ->
                             engine.updateContainer(
@@ -682,6 +799,7 @@ fun ContainerDetailDialog(
                                 restartPolicy = policy,
                                 memoryBytes = memoryBytes,
                                 nanoCpus = nanoCpus,
+                                pidsLimit = pidsLimit,
                             )
                         }
                     },

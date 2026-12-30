@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -87,6 +88,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
     var error by remember { mutableStateOf<String?>(null) }
     var logText by remember { mutableStateOf(EngineController.lastLog) }
     var busy by remember { mutableStateOf(false) }
+    var confirmRestart by remember { mutableStateOf(false) }
 
     var devMode by remember { mutableStateOf(AppPrefs.developerMode(context)) }
     var versionTaps by remember { mutableStateOf(0) }
@@ -137,19 +139,32 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Button(
                     onClick = { EngineService.start(context) },
                     enabled = status is EngineStatus.Stopped || status is EngineStatus.Error,
                     modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                 ) {
-                    Text(if (status is EngineStatus.Error) "Retry engine" else "Start engine")
+                    Text(
+                        text = if (status is EngineStatus.Error) "Retry" else "Start",
+                        maxLines = 1,
+                    )
+                }
+                OutlinedButton(
+                    onClick = { confirmRestart = true },
+                    enabled = status is EngineStatus.Running,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                ) {
+                    Text("Restart", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = { EngineController.requestStopConfirmation() },
                     enabled = status is EngineStatus.Running || status is EngineStatus.Starting,
                     modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     border = BorderStroke(
                         1.dp,
                         if (status is EngineStatus.Running || status is EngineStatus.Starting) {
@@ -166,8 +181,20 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                         },
                     ),
                 ) {
-                    Text("Stop engine")
+                    Text("Stop", maxLines = 1)
                 }
+            }
+            if (confirmRestart) {
+                ConfirmActionDialog(
+                    title = "Restart engine?",
+                    message = "Stops running containers, then restarts dockerd and rootd. Containers with a restart policy will start again.",
+                    confirmLabel = "Restart",
+                    onDismiss = { confirmRestart = false },
+                    onConfirm = {
+                        confirmRestart = false
+                        EngineService.restart(context)
+                    },
+                )
             }
             if (status is EngineStatus.Error) {
                 NoticeBanner(status.message.ifBlank { "Docker did not start." }, ErrRed)

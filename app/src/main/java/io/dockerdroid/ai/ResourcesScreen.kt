@@ -142,9 +142,11 @@ fun ResourcesScreen(
     var composeDownRemoveVolumes by remember { mutableStateOf(false) }
     var pendingComposeDelete by remember { mutableStateOf<ComposeProject?>(null) }
     var pendingVolumeRemove by remember { mutableStateOf<VolumeInfo?>(null) }
+    var pendingVolumeForce by remember { mutableStateOf(false) }
     var pendingNetworkRemove by remember { mutableStateOf<NetworkInfo?>(null) }
     var confirmPruneVolumes by remember { mutableStateOf(false) }
     var confirmPruneNetworks by remember { mutableStateOf(false) }
+    var confirmPruneContainers by remember { mutableStateOf(false) }
     var outputDialog by remember { mutableStateOf<OutputDialogData?>(null) }
     var detailFor by remember { mutableStateOf<ContainerInfo?>(null) }
     var detailVolume by remember { mutableStateOf<VolumeInfo?>(null) }
@@ -527,13 +529,21 @@ fun ResourcesScreen(
                         CompactAction("Prune", onClick = { showPrune = true })
                         CompactAction("Build", onClick = { showBuild = true })
                     }
-                    ResourceSection.Containers -> Button(
-                        onClick = {
-                            createSeed = ""
-                            showCreate = true
-                        },
-                        enabled = api != null,
-                    ) { Text("New") }
+                    ResourceSection.Containers -> {
+                        CompactAction(
+                            text = "Prune",
+                            enabled = api != null && busyId == null &&
+                                containers.any { it.state != "running" },
+                            onClick = { confirmPruneContainers = true },
+                        )
+                        Button(
+                            onClick = {
+                                createSeed = ""
+                                showCreate = true
+                            },
+                            enabled = api != null,
+                        ) { Text("New") }
+                    }
                     ResourceSection.Compose -> Button(
                         onClick = { editorState = ComposeEditorState("", "", editing = false) },
                         enabled = api != null,
@@ -720,6 +730,11 @@ fun ResourcesScreen(
                     placeholder = { Text("Image reference") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "DockerDroid runs native linux/arm64 images only; other platforms are rejected (no emulation).",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1025,6 +1040,18 @@ fun ResourcesScreen(
                                                 color = AccentBlue,
                                                 enabled = busyId == null,
                                                 onClick = { openShell(c) },
+                                            )
+                                            CompactAction(
+                                                text = "Files",
+                                                color = AccentBlue,
+                                                enabled = busyId == null,
+                                                onClick = {
+                                                    openDockerFiles(
+                                                        context = context,
+                                                        rootId = "containers",
+                                                        documentPath = "/containers/${c.name}",
+                                                    )
+                                                },
                                             )
                                         }
                                         if (c.isRunning || c.isPaused) {
@@ -1433,7 +1460,10 @@ fun ResourcesScreen(
                                             text = "Remove",
                                             color = ErrRed,
                                             enabled = busyVolume == null,
-                                            onClick = { pendingVolumeRemove = volume },
+                                            onClick = {
+                                                pendingVolumeForce = false
+                                                pendingVolumeRemove = volume
+                                            },
                                         )
                                     }
                                 }
@@ -2208,35 +2238,59 @@ fun ResourcesScreen(
     }
 
     pendingVolumeRemove?.let { volume ->
-        ConfirmActionDialog(
-            title = "Remove volume?",
-            message = if (volume.inUse) {
-                "Volume '${volume.name}' is used by a container. Removing it permanently deletes its data and may fail while in use."
-            } else {
-                "Permanently deletes volume '${volume.name}' and its data."
-            },
-            confirmLabel = "Remove",
-            onDismiss = { pendingVolumeRemove = null },
-            onConfirm = {
-                pendingVolumeRemove = null
-                if (api == null) {
-                    error = "Engine is stopped"
-                } else {
-                    scope.launch {
-                        busyVolume = volume.name
-                        error = null
-                        try {
-                            withContext(Dispatchers.IO) { api.removeVolume(volume.name, force = false) }
-                            refresh()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            error = e.message ?: e.toString()
-                        } finally {
-                            busyVolume = null
-                        }
+        CompactDialog(
+            onDismissRequest = { pendingVolumeRemove = null },
+            title = { Text("Remove volume?", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (volume.inUse) {
+                            "Volume '${volume.name}' is used by a container. Removing it permanently deletes its data and may fail while in use."
+                        } else {
+                            "Permanently deletes volume '${volume.name}' and its data."
+                        },
+                        fontSize = 12.sp,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = pendingVolumeForce,
+                            onCheckedChange = { pendingVolumeForce = it },
+                        )
+                        Text("Force remove (ignore in-use checks)", fontSize = 12.sp, color = WarnAmber)
                     }
                 }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val force = pendingVolumeForce
+                        pendingVolumeRemove = null
+                        if (api == null) {
+                            error = "Engine is stopped"
+                        } else {
+                            scope.launch {
+                                busyVolume = volume.name
+                                error = null
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        api.removeVolume(volume.name, force = force)
+                                    }
+                                    message = "Removed volume ${volume.name}"
+                                    refresh()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    error = e.message ?: e.toString()
+                                } finally {
+                                    busyVolume = null
+                                }
+                            }
+                        }
+                    },
+                ) { Text("Remove", color = ErrRed, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingVolumeRemove = null }) { Text("Cancel") }
             },
         )
     }
@@ -2410,34 +2464,19 @@ fun ResourcesScreen(
     }
 
     pendingKill?.let { target ->
-        ConfirmActionDialog(
-            title = "Kill container?",
-            message = "Sends SIGKILL to '${target.name}'. The container stops immediately and unsaved data may be lost.",
-            confirmLabel = "Kill",
-            onDismiss = { pendingKill = null },
-            onConfirm = {
-                pendingKill = null
-                if (api == null) {
-                    error = "Engine is stopped"
-                } else {
-                    scope.launch {
-                        busyId = target.id
-                        error = null
-                        try {
-                            withContext(Dispatchers.IO) { api.killContainer(target.id, "KILL") }
-                            message = "Killed ${target.name}"
-                            refresh()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            error = e.message ?: e.toString()
-                        } finally {
-                            busyId = null
-                        }
-                    }
-                }
-            },
-        )
+        if (api != null) {
+            KillContainerDialog(
+                api = api,
+                container = target,
+                onDismiss = { pendingKill = null },
+                onKilled = { signal ->
+                    pendingKill = null
+                    error = null
+                    message = "Sent SIG$signal to ${target.name}"
+                    refresh()
+                },
+            )
+        }
     }
 
     connectionsFor?.let { selected ->
@@ -2489,6 +2528,43 @@ fun ResourcesScreen(
             },
         )
     }
+
+    if (confirmPruneContainers) {
+        ConfirmActionDialog(
+            title = "Prune stopped containers?",
+            message = "Removes every stopped container. Images, networks and volumes are kept.",
+            confirmLabel = "Prune",
+            onDismiss = { confirmPruneContainers = false },
+            onConfirm = {
+                confirmPruneContainers = false
+                if (api == null) {
+                    error = "Engine is stopped"
+                } else {
+                    scope.launch {
+                        busyId = "*"
+                        error = null
+                        try {
+                            val result = withContext(Dispatchers.IO) { api.pruneContainers() }
+                            val text = if (result.deleted.isEmpty()) {
+                                "No stopped containers."
+                            } else {
+                                "Deleted ${formatCount(result.deleted.size, "container")} · reclaimed ${formatBytes(result.reclaimedBytes)}\n\n" +
+                                    result.deleted.joinToString("\n")
+                            }
+                            outputDialog = OutputDialogData("Containers pruned", text)
+                            refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busyId = null
+                        }
+                    }
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2517,6 +2593,10 @@ private fun CreateContainerDialog(
     var cpuCores by remember { mutableStateOf("") }
     var capAdd by remember { mutableStateOf("") }
     var capDrop by remember { mutableStateOf("") }
+    var pidsLimit by remember { mutableStateOf("") }
+    var extraHosts by remember { mutableStateOf("") }
+    var dns by remember { mutableStateOf("") }
+    var sysctls by remember { mutableStateOf("") }
     var readOnly by remember { mutableStateOf(false) }
     var autoRemove by remember { mutableStateOf(false) }
     var privileged by remember { mutableStateOf(false) }
@@ -2736,6 +2816,36 @@ private fun CreateContainerDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = pidsLimit,
+                        onValueChange = { pidsLimit = it.filter(Char::isDigit).take(7) },
+                        label = { Text("PIDs limit (optional)") },
+                        placeholder = { Text("256") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = extraHosts,
+                        onValueChange = { extraHosts = it },
+                        label = { Text("Extra hosts (host:ip per line)") },
+                        placeholder = { Text("api.local:10.0.0.5\nhost.docker.internal:host-gateway") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = dns,
+                        onValueChange = { dns = it },
+                        label = { Text("DNS servers (comma separated)") },
+                        placeholder = { Text("1.1.1.1, 8.8.8.8") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = sysctls,
+                        onValueChange = { sysctls = it },
+                        label = { Text("Sysctls (KEY=VALUE per line)") },
+                        placeholder = { Text("net.ipv4.ip_forward=1") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = pullIfMissing, onCheckedChange = { pullIfMissing = it })
                         Text("Pull image if missing", fontSize = 13.sp)
@@ -2772,6 +2882,9 @@ private fun CreateContainerDialog(
                                 (cpuCores.isNotBlank() && cpuCores.toDoubleOrNull() == null)
                             ) {
                                 throw IllegalArgumentException("Invalid memory or CPU limit")
+                            }
+                            if (pidsLimit.isNotBlank() && (pidsLimit.toLongOrNull() ?: 0L) <= 0L) {
+                                throw IllegalArgumentException("PIDs limit must be a positive number")
                             }
                             val entryTokens = if (entrypoint.isBlank()) emptyList() else splitCommandTokens(entrypoint.trim())
                             val commandTokens = if (command.isBlank()) {
@@ -2814,6 +2927,13 @@ private fun CreateContainerDialog(
                             if (addedCaps.isNotEmpty()) req.put("capAdd", JSONArray(addedCaps))
                             val droppedCaps = parseStringList(capDrop)
                             if (droppedCaps.isNotEmpty()) req.put("capDrop", JSONArray(droppedCaps))
+                            pidsLimit.toLongOrNull()?.let { if (it > 0) req.put("pidsLimit", it) }
+                            val hostEntries = parseStringList(extraHosts)
+                            if (hostEntries.isNotEmpty()) req.put("extraHosts", JSONArray(hostEntries))
+                            val dnsServers = parseStringList(dns)
+                            if (dnsServers.isNotEmpty()) req.put("dns", JSONArray(dnsServers))
+                            val sysctlMap = parseKeyValueLines(sysctls, "Sysctls")
+                            if (sysctlMap.isNotEmpty()) req.put("sysctls", JSONObject(sysctlMap))
                             val bindList = binds.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             if (bindList.isNotEmpty()) req.put("binds", JSONArray(bindList))
                             val portList = ports.lines().map { it.trim() }.filter { it.isNotEmpty() }

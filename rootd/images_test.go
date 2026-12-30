@@ -72,6 +72,29 @@ func TestMapImageDetailFromInspect(t *testing.T) {
 	}
 }
 
+func TestMapImageHistoryEntry(t *testing.T) {
+	got := mapImageHistoryEntry(map[string]any{
+		"Id":        "sha256:layer",
+		"Created":   float64(1700000000),
+		"CreatedBy": "/bin/sh -c echo hi",
+		"Tags":      []any{"app:latest"},
+		"Size":      float64(1234),
+		"Comment":   "build",
+	})
+	if got["id"] != "sha256:layer" || got["createdBy"] != "/bin/sh -c echo hi" ||
+		got["size"] != int64(1234) || got["comment"] != "build" ||
+		got["createdAt"] != "2023-11-14T22:13:20Z" {
+		t.Fatalf("mapImageHistoryEntry() = %#v", got)
+	}
+	if tags, ok := got["tags"].([]string); !ok || !reflect.DeepEqual(tags, []string{"app:latest"}) {
+		t.Fatalf("history tags = %#v", got["tags"])
+	}
+	empty := mapImageHistoryEntry(map[string]any{})
+	if tags, ok := empty["tags"].([]string); !ok || len(tags) != 0 {
+		t.Fatalf("empty history tags = %#v", empty["tags"])
+	}
+}
+
 func TestMapImageDetailDefaults(t *testing.T) {
 	got := mapImageDetailFromInspect(map[string]any{})
 	if got.RepoTags == nil || got.RepoDigests == nil || got.Config.Entrypoint == nil ||

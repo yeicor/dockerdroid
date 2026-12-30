@@ -31,6 +31,46 @@ func TestNormalizeCapabilities(t *testing.T) {
 	}
 }
 
+func TestNormalizeExtraHosts(t *testing.T) {
+	got, err := normalizeExtraHosts([]string{" api.local:10.0.0.5 ", "gw:host-gateway", "v6:2001:db8::1", ""})
+	if err != nil {
+		t.Fatalf("normalizeExtraHosts() error: %v", err)
+	}
+	want := []string{"api.local:10.0.0.5", "gw:host-gateway", "v6:2001:db8::1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("normalizeExtraHosts() = %#v, want %#v", got, want)
+	}
+	for _, bad := range [][]string{{"missing-ip"}, {"host:not-an-ip"}, {"bad host:10.0.0.1"}, {"host:10.0.0.1 extra"}} {
+		if _, err := normalizeExtraHosts(bad); err == nil {
+			t.Fatalf("normalizeExtraHosts(%#v) expected error", bad)
+		}
+	}
+}
+
+func TestNormalizeDNS(t *testing.T) {
+	got, err := normalizeDNS([]string{" 1.1.1.1 ", "2001:4860:4860::8888", "1.1.1.1", ""})
+	if err != nil {
+		t.Fatalf("normalizeDNS() error: %v", err)
+	}
+	want := []string{"1.1.1.1", "2001:4860:4860::8888"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("normalizeDNS() = %#v, want %#v", got, want)
+	}
+	if _, err := normalizeDNS([]string{"not-an-ip"}); err == nil {
+		t.Fatal("normalizeDNS() expected error for invalid server")
+	}
+}
+
+func TestNormalizeSysctls(t *testing.T) {
+	got, err := normalizeSysctls(map[string]string{" net.ipv4.ip_forward ": "1"})
+	if err != nil || got["net.ipv4.ip_forward"] != "1" {
+		t.Fatalf("normalizeSysctls() = %#v, %v", got, err)
+	}
+	if _, err := normalizeSysctls(map[string]string{"bad key": "1"}); err == nil {
+		t.Fatal("normalizeSysctls() expected error for invalid key")
+	}
+}
+
 func TestNormalizeKeyValues(t *testing.T) {
 	got, err := normalizeKeyValues(map[string]string{
 		" com.example.key ": " value ",
@@ -83,6 +123,34 @@ func TestBuildContainerUpdateBody(t *testing.T) {
 	badPolicy := "bogus"
 	if _, err := buildContainerUpdateBody(containerUpdateRequest{RestartPolicy: &badPolicy}); err == nil {
 		t.Fatal("expected error for invalid restart policy")
+	}
+	pids := int64(128)
+	body, err = buildContainerUpdateBody(containerUpdateRequest{PidsLimit: &pids})
+	if err != nil || body["PidsLimit"] != int64(128) {
+		t.Fatalf("pids update body = %#v, %v", body, err)
+	}
+	zeroPids := int64(0)
+	body, err = buildContainerUpdateBody(containerUpdateRequest{PidsLimit: &zeroPids})
+	if err != nil || body["PidsLimit"] != int64(-1) {
+		t.Fatalf("zero pids update body = %#v, %v", body, err)
+	}
+	tooLow := int64(-2)
+	if _, err := buildContainerUpdateBody(containerUpdateRequest{PidsLimit: &tooLow}); err == nil {
+		t.Fatal("expected error for invalid pids limit")
+	}
+}
+
+func TestMapContainerPruneResult(t *testing.T) {
+	deleted, reclaimed := mapContainerPruneResult(map[string]any{
+		"ContainersDeleted": []any{"old-1", "old-2"},
+		"SpaceReclaimed":    float64(2048),
+	})
+	if !reflect.DeepEqual(deleted, []string{"old-1", "old-2"}) || reclaimed != 2048 {
+		t.Fatalf("mapContainerPruneResult() = %#v, %d", deleted, reclaimed)
+	}
+	empty, zero := mapContainerPruneResult(map[string]any{})
+	if empty == nil || len(empty) != 0 || zero != 0 {
+		t.Fatalf("empty prune = %#v, %d", empty, zero)
 	}
 }
 

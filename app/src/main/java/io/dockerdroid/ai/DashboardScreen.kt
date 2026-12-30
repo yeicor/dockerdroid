@@ -80,6 +80,7 @@ private fun EngineHeroCard(
     status: EngineStatus,
     onStart: () -> Unit,
     onStop: () -> Unit,
+    onRestart: () -> Unit = {},
 ) {
     val color = engineStatusColor(status)
     val title = when (status) {
@@ -184,14 +185,28 @@ private fun EngineHeroCard(
                     ) {
                         Text(if (status is EngineStatus.Error) "Retry engine" else "Start engine")
                     }
-                    is EngineStatus.Running, is EngineStatus.Starting -> OutlinedButton(
-                        onClick = onStop,
+                    is EngineStatus.Running, is EngineStatus.Starting -> Row(
                         modifier = Modifier.fillMaxWidth(),
-                        border = BorderStroke(1.dp, ErrRed.copy(alpha = 0.45f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrRed),
-                        contentPadding = PaddingValues(vertical = 11.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Stop engine")
+                        if (status is EngineStatus.Running) {
+                            OutlinedButton(
+                                onClick = onRestart,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(vertical = 11.dp),
+                            ) {
+                                Text("Restart")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onStop,
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, ErrRed.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrRed),
+                            contentPadding = PaddingValues(vertical = 11.dp),
+                        ) {
+                            Text("Stop engine")
+                        }
                     }
                     is EngineStatus.Stopping -> OutlinedButton(
                         onClick = {},
@@ -226,6 +241,15 @@ fun DashboardScreen(
     var pruneBusy by remember { mutableStateOf(false) }
     var pruneError by remember { mutableStateOf<String?>(null) }
     var pruneNotice by remember { mutableStateOf<String?>(null) }
+    var confirmRestart by remember { mutableStateOf(false) }
+    var showSystemPrune by remember { mutableStateOf(false) }
+    var pruneContainers by remember { mutableStateOf(true) }
+    var pruneImages by remember { mutableStateOf(true) }
+    var pruneNetworks by remember { mutableStateOf(true) }
+    var pruneBuild by remember { mutableStateOf(true) }
+    var pruneVolumes by remember { mutableStateOf(false) }
+    var systemPruneBusy by remember { mutableStateOf(false) }
+    var systemPruneError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(status, usageRefresh) {
         val running = status as? EngineStatus.Running
@@ -286,6 +310,7 @@ fun DashboardScreen(
             status = status,
             onStart = { EngineService.start(context) },
             onStop = { EngineController.requestStopConfirmation() },
+            onRestart = { confirmRestart = true },
         )
 
         error?.let {
@@ -345,6 +370,19 @@ fun DashboardScreen(
                         CompactAction(
                             text = "Refresh",
                             onClick = { usageRefresh++ },
+                        )
+                        CompactAction(
+                            text = "Prune unused",
+                            color = WarnAmber,
+                            onClick = {
+                                systemPruneError = null
+                                pruneContainers = true
+                                pruneImages = true
+                                pruneNetworks = true
+                                pruneBuild = true
+                                pruneVolumes = false
+                                showSystemPrune = true
+                            },
                         )
                         CompactAction(
                             text = "Prune build cache",
@@ -504,6 +542,139 @@ fun DashboardScreen(
                     )
                 }
             }
+        }
+
+        if (confirmRestart) {
+            ConfirmActionDialog(
+                title = "Restart engine?",
+                message = "Stops running containers, then restarts dockerd and rootd. Containers with a restart policy will start again.",
+                confirmLabel = "Restart",
+                onDismiss = { confirmRestart = false },
+                onConfirm = {
+                    confirmRestart = false
+                    EngineService.restart(context)
+                },
+            )
+        }
+
+        if (showSystemPrune) {
+            val anySelected = pruneContainers || pruneImages || pruneNetworks || pruneBuild || pruneVolumes
+            CompactDialog(
+                onDismissRequest = { if (!systemPruneBusy) showSystemPrune = false },
+                title = { Text("Prune unused resources", style = MaterialTheme.typography.titleMedium) },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            "Removes stopped containers, unused images, networks and build cache. Running containers are never removed.",
+                            fontSize = 12.sp,
+                        )
+                        listOf(
+                            Triple("Stopped containers", pruneContainers) { v: Boolean -> pruneContainers = v },
+                            Triple("Unused images", pruneImages) { v: Boolean -> pruneImages = v },
+                            Triple("Unused networks", pruneNetworks) { v: Boolean -> pruneNetworks = v },
+                            Triple("Build cache", pruneBuild) { v: Boolean -> pruneBuild = v },
+                        ).forEach { (label, checked, setter) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = setter,
+                                    enabled = !systemPruneBusy,
+                                )
+                                Text(label, fontSize = 12.sp)
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = pruneVolumes,
+                                onCheckedChange = { pruneVolumes = it },
+                                enabled = !systemPruneBusy,
+                            )
+                            Text(
+                                "Unused volumes (deletes data permanently)",
+                                fontSize = 12.sp,
+                                color = ErrRed,
+                            )
+                        }
+                        if (systemPruneBusy) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        systemPruneError?.let { NoticeBanner(it, ErrRed) }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !systemPruneBusy && anySelected,
+                        onClick = {
+                            val running = status as? EngineStatus.Running
+                            if (running == null) {
+                                systemPruneError = "Engine is stopped"
+                            } else {
+                                val doContainers = pruneContainers
+                                val doImages = pruneImages
+                                val doNetworks = pruneNetworks
+                                val doBuild = pruneBuild
+                                val doVolumes = pruneVolumes
+                                systemPruneBusy = true
+                                systemPruneError = null
+                                scope.launch {
+                                    try {
+                                        val summary = withContext(Dispatchers.IO) {
+                                            val api = EngineApi(running.handshake)
+                                            var bytes = 0L
+                                            val parts = mutableListOf<String>()
+                                            if (doContainers) {
+                                                val r = api.pruneContainers()
+                                                bytes += r.reclaimedBytes
+                                                parts += "${r.deleted.size} containers"
+                                            }
+                                            if (doImages) {
+                                                val r = api.pruneImages(danglingOnly = false)
+                                                bytes += r.reclaimedBytes
+                                                parts += "${r.deleted.size} images"
+                                            }
+                                            if (doNetworks) {
+                                                val r = api.pruneNetworks()
+                                                parts += "${r.deleted.size} networks"
+                                            }
+                                            if (doVolumes) {
+                                                val r = api.pruneVolumes()
+                                                bytes += r.reclaimedBytes
+                                                parts += "${r.deleted.size} volumes"
+                                            }
+                                            if (doBuild) {
+                                                val r = api.pruneBuildCache()
+                                                bytes += r.reclaimedBytes
+                                                parts += "${r.deleted.size} cache entries"
+                                            }
+                                            "Pruned ${parts.joinToString(", ")} · reclaimed ${formatBytes(bytes)}"
+                                        }
+                                        showSystemPrune = false
+                                        pruneNotice = summary
+                                        usageRefresh++
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        systemPruneError = e.message ?: e.toString()
+                                    } finally {
+                                        systemPruneBusy = false
+                                    }
+                                }
+                            }
+                        },
+                    ) { Text(if (systemPruneBusy) "Pruning…" else "Prune") }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showSystemPrune = false },
+                        enabled = !systemPruneBusy,
+                    ) { Text("Cancel") }
+                },
+            )
         }
 
         if (showPruneBuild) {

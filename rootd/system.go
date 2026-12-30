@@ -24,6 +24,7 @@ type systemUsage struct {
 func (b *bridge) registerSystemRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/system/df", b.handleSystemDf)
 	mux.HandleFunc("POST /v1/build/prune", b.handleBuildPrune)
+	mux.HandleFunc("POST /v1/containers/prune", b.handleContainersPrune)
 }
 
 func mapSystemUsage(raw map[string]any) systemUsage {
@@ -80,6 +81,29 @@ func mapSystemUsage(raw map[string]any) systemUsage {
 		}
 	}
 	return usage
+}
+
+func mapContainerPruneResult(raw map[string]any) ([]string, int64) {
+	deleted := stringSlice(raw["ContainersDeleted"])
+	if deleted == nil {
+		deleted = []string{}
+	}
+	return deleted, int64(asNum(raw["SpaceReclaimed"]))
+}
+
+func (b *bridge) handleContainersPrune(w http.ResponseWriter, r *http.Request) {
+	q := url.Values{}
+	q.Set("filters", "{}")
+	var raw map[string]any
+	if _, _, err := b.d.doJSON(120*time.Second, "POST", "/containers/prune?"+q.Encode(), nil, &raw); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	deleted, reclaimed := mapContainerPruneResult(raw)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted":        deleted,
+		"reclaimedBytes": reclaimed,
+	})
 }
 
 func (b *bridge) handleSystemDf(w http.ResponseWriter, r *http.Request) {

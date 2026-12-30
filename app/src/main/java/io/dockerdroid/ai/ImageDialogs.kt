@@ -192,6 +192,84 @@ fun PruneImagesDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+fun PushImageDialog(
+    api: EngineApi,
+    ref: String,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var busy by remember(ref) { mutableStateOf(false) }
+    var error by remember(ref) { mutableStateOf<String?>(null) }
+    var result by remember(ref) { mutableStateOf<ImagePushResult?>(null) }
+
+    CompactDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Push image", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val pushed = result
+                if (pushed == null) {
+                    Text(
+                        "Pushes $ref to its configured registry using saved credentials. Only native linux/arm64 image content is pushed.",
+                        fontSize = 12.sp,
+                    )
+                    if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    error?.let { NoticeBanner(it, ErrRed) }
+                } else {
+                    Text(
+                        "Pushed ${pushed.ref}",
+                        fontSize = 12.sp,
+                        color = OkGreen,
+                    )
+                    SelectionContainer {
+                        Text(
+                            text = pushed.output.ifBlank { "Push completed." },
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (result == null) {
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            error = null
+                            try {
+                                result = withContext(Dispatchers.IO) { api.pushImage(ref) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = e.message ?: e.toString()
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                ) { Text(if (busy) "Pushing…" else "Push") }
+            } else {
+                Button(onClick = onDismiss) { Text("Close") }
+            }
+        },
+        dismissButton = {
+            if (result == null) {
+                TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+@Composable
 fun ImageDetailsDialog(
     api: EngineApi,
     image: ImageInfo,
@@ -199,10 +277,16 @@ fun ImageDetailsDialog(
     onAssistant: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val ref = image.repoTags.firstOrNull() ?: image.id
     var detail by remember(image.id) { mutableStateOf<ImageDetail?>(null) }
     var loading by remember(image.id) { mutableStateOf(true) }
     var error by remember(image.id) { mutableStateOf<String?>(null) }
+    var history by remember(image.id) { mutableStateOf<List<ImageHistoryEntry>?>(null) }
+    var historyBusy by remember(image.id) { mutableStateOf(false) }
+    var historyError by remember(image.id) { mutableStateOf<String?>(null) }
+    var showHistory by remember(image.id) { mutableStateOf(false) }
+    var showPush by remember(image.id) { mutableStateOf(false) }
 
     LaunchedEffect(image.id) {
         loading = true
@@ -248,12 +332,71 @@ fun ImageDetailsDialog(
                                 copyTextToClipboard(context, "Image inspect", imageDetailText(d))
                             },
                         )
+                        CompactAction(
+                            text = if (showHistory) "Hide history" else "History",
+                            enabled = !historyBusy,
+                            onClick = {
+                                if (showHistory) {
+                                    showHistory = false
+                                } else {
+                                    showHistory = true
+                                    if (history == null) {
+                                        historyBusy = true
+                                        historyError = null
+                                        scope.launch {
+                                            try {
+                                                history = withContext(Dispatchers.IO) { api.imageHistory(ref) }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                historyError = e.message ?: e.toString()
+                                            } finally {
+                                                historyBusy = false
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                        if (image.repoTags.isNotEmpty()) {
+                            CompactAction(
+                                text = "Push",
+                                color = WarnAmber,
+                                onClick = { showPush = true },
+                            )
+                        }
                         if (onAssistant != null) {
                             CompactAction(
                                 text = "Assistant",
                                 color = AccentBlue,
                                 onClick = onAssistant,
                             )
+                        }
+                    }
+                    if (showHistory) {
+                        if (historyBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        historyError?.let { NoticeBanner(it, ErrRed) }
+                        history?.let { entries ->
+                            if (entries.isEmpty()) {
+                                Text(
+                                    "No image history.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                SelectionContainer {
+                                    Text(
+                                        text = entries.joinToString("\n") { h ->
+                                            val whenText = if (h.createdAt.isNotBlank()) formatTimestamp(h.createdAt) else ""
+                                            val tags = if (h.tags.isEmpty()) "" else " [${h.tags.joinToString(", ")}]"
+                                            "${h.id.removePrefix("sha256:").take(12)}  $whenText${tags}\n  ${h.createdBy.ifBlank { h.comment }}"
+                                        },
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        lineHeight = 16.sp,
+                                    )
+                                }
+                            }
                         }
                     }
                     SelectionContainer {
@@ -271,4 +414,11 @@ fun ImageDetailsDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         },
     )
+    if (showPush) {
+        PushImageDialog(
+            api = api,
+            ref = ref,
+            onDismiss = { showPush = false },
+        )
+    }
 }

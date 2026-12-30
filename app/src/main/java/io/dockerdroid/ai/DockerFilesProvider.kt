@@ -224,6 +224,52 @@ class DockerFilesProvider : DocumentsProvider() {
         }
     }
 
+    /**
+     * Lets DocumentsUI resolve EXTRA_INITIAL_URI deep links such as a volume or
+     * running container root into a navigable document stack.
+     */
+    override fun findDocumentPath(
+        parentDocumentId: String?,
+        childDocumentId: String,
+    ): DocumentsContract.Path {
+        val childPath = decodeDocumentId(childDocumentId)
+        val roots = try {
+            api().fileRoots().ifEmpty { fallbackRoots("Docker engine returned no file roots") }
+        } catch (e: FileNotFoundException) {
+            throw e
+        } catch (_: Exception) {
+            fallbackRoots("Start the Docker engine in DockerDroid")
+        }
+        val root = roots
+            .filter { rootEntry ->
+                childPath == rootEntry.documentId ||
+                    childPath.startsWith(rootEntry.documentId.trimEnd('/') + "/")
+            }
+            .maxByOrNull { it.documentId.length }
+            ?: throw FileNotFoundException("Document is outside DockerDroid roots")
+        if (parentDocumentId != null) {
+            val parentPath = decodeDocumentId(parentDocumentId)
+            val parentMatches = parentPath == root.documentId ||
+                childPath == parentPath ||
+                childPath.startsWith(parentPath.trimEnd('/') + "/")
+            if (!parentMatches) {
+                throw FileNotFoundException("Document is not under the requested parent")
+            }
+        }
+        val path = ArrayList<String>()
+        path.add(encodeDocumentId(root.documentId))
+        val remainder = childPath.removePrefix(root.documentId).trimStart('/')
+        if (remainder.isNotEmpty()) {
+            var current = root.documentId.trimEnd('/')
+            for (segment in remainder.split('/')) {
+                if (segment.isEmpty()) continue
+                current = joinPath(current, segment)
+                path.add(encodeDocumentId(current))
+            }
+        }
+        return DocumentsContract.Path(root.id, path)
+    }
+
     override fun getDocumentType(documentId: String): String {
         return try {
             val entry = api().statFile(decodeDocumentId(documentId))

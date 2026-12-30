@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -39,8 +41,128 @@ type imageDetail struct {
 
 func (b *bridge) registerImageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/images/inspect", b.handleImageInspect)
+	mux.HandleFunc("GET /v1/images/history", b.handleImageHistory)
 	mux.HandleFunc("POST /v1/images/tag", b.handleImageTag)
 	mux.HandleFunc("POST /v1/images/prune", b.handleImagePrune)
+	mux.HandleFunc("POST /v1/images/push", b.handleImagesPush)
+}
+
+func mapImageHistoryEntry(raw map[string]any) map[string]any {
+	tags := stringSlice(raw["Tags"])
+	if tags == nil {
+		tags = []string{}
+	}
+	return map[string]any{
+		"id":        asString(raw["Id"]),
+		"createdAt": unixToRFC3339(raw["Created"]),
+		"createdBy": asString(raw["CreatedBy"]),
+		"tags":      tags,
+		"size":      int64(asNum(raw["Size"])),
+		"comment":   asString(raw["Comment"]),
+	}
+}
+
+func (b *bridge) handleImageHistory(w http.ResponseWriter, r *http.Request) {
+	ref := strings.TrimSpace(r.URL.Query().Get("ref"))
+	if ref == "" {
+		writeErr(w, http.StatusBadRequest, "image reference is required")
+		return
+	}
+	var raw []map[string]any
+	if _, _, err := b.d.doJSON(20*time.Second, "GET", "/images/"+imagePath(ref)+"/history", nil, &raw); err != nil {
+		if isDockerNotFound(err) {
+			writeErr(w, http.StatusNotFound, "image not found")
+			return
+		}
+		writeDockerErr(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		out = append(out, mapImageHistoryEntry(item))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"history": out})
+}
+
+func (b *bridge) pushImage(ctx context.Context, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", errors.New("image reference is required")
+	}
+	if strings.Contains(ref, "@") {
+		return "", errors.New("push requires a tagged image reference, not a digest")
+	}
+	repo, tag, err := splitImageTagTarget(ref)
+	if err != nil {
+		return "", err
+	}
+	q := url.Values{}
+	q.Set("tag", tag)
+	headers := map[string]string{}
+	if auth := b.auth.headerFor(ref); auth != "" {
+		headers["X-Registry-Auth"] = auth
+	}
+	resp, err := b.d.doRaw(ctx, "POST", "/images/"+imagePath(repo)+"/push?"+q.Encode(), nil, headers)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+		return "", &dockerStatusError{Status: resp.StatusCode, Message: dockerErrorMessage(data, resp.StatusCode)}
+	}
+	dec := json.NewDecoder(resp.Body)
+	lines := make([]string, 0, 32)
+	for {
+		var ev map[string]any
+		if err := dec.Decode(&ev); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return "", fmt.Errorf("reading push stream: %w", err)
+		}
+		if msg := asString(ev["error"]); msg != "" {
+			return "", errors.New(msg)
+		}
+		if ed := asMap(ev["errorDetail"]); ed != nil {
+			if msg := asString(ed["message"]); msg != "" {
+				return "", errors.New(msg)
+			}
+		}
+		if status := asString(ev["status"]); status != "" {
+			line := status
+			if id := asString(ev["id"]); id != "" {
+				line = id + ": " + status
+			}
+			if len(lines) == 0 || lines[len(lines)-1] != line {
+				lines = append(lines, line)
+			}
+		}
+	}
+	if len(lines) > 200 {
+		lines = lines[len(lines)-200:]
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func (b *bridge) handleImagesPush(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Ref string `json:"ref"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	output, err := b.pushImage(r.Context(), req.Ref)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": "pushed",
+		"ref":    strings.TrimSpace(req.Ref),
+		"output": output,
+	})
 }
 
 func mapImagePruneResult(raw map[string]any) ([]string, int64) {
