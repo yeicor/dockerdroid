@@ -274,7 +274,11 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 writeAssistantContext(current, ws, root, task)
             }
             val info = ensureAssistantRunning(api, current, img, cname, root, ws, ws, ctxFile)
-            val cmd = customCmd ?: if (useAuthCmd) current.authCmd else current.tuiCmd
+            val cmd = customCmd ?: if (useAuthCmd) {
+                current.authCmd
+            } else {
+                assistantTuiCommand(current, buildAssistantTuiPrompt(task, ctxFile))
+            }
             val label = customLabel ?: if (useAuthCmd) {
                 "${current.provider.label} ${current.authLabel.lowercase()}"
             } else {
@@ -686,9 +690,9 @@ fun AssistantQuickDialog(
                 )
                 Text(
                     if (resource == null) {
-                        "Default workspace · Writes .dockerdroid/assistant-context.md · Docker, Compose and Buildx available."
+                        "Default workspace · Task opens in the TUI · Context saved to .dockerdroid/assistant-context.md"
                     } else {
-                        "Default workspace · Resource context included · Docker, Compose and Buildx available."
+                        "Default workspace · Request and resource context open in the TUI · Docker, Compose and Buildx available."
                     },
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
@@ -711,13 +715,13 @@ fun AssistantQuickDialog(
                             val cname = AppPrefs.assistantName(context, provider).trim()
                             if (img.isEmpty()) throw IllegalArgumentException("Image is required")
                             if (cname.isEmpty()) throw IllegalArgumentException("Container name is required")
+                            val resourceContext = resource?.buildContext(api).orEmpty()
                             val ctx = withContext(Dispatchers.IO) {
                                 val dir = File(ws)
                                 if (!dir.exists() && !dir.mkdirs()) {
                                     throw IOException("Could not create workdir $ws")
                                 }
                                 if (!dir.isDirectory) throw IOException("Workdir is not a directory: $ws")
-                                val resourceContext = resource?.buildContext(api)
                                 writeAssistantContext(preset, ws, workspaceRoot, task, resourceContext)
                             }
                             val info = withContext(Dispatchers.IO) {
@@ -725,7 +729,9 @@ fun AssistantQuickDialog(
                                     api, preset, img, cname, workspaceRoot, defaultWorkspace, ws, ctx,
                                 )
                             }
-                            openAssistantSession(api, info, ws, preset.tuiCmd, "${provider.label} · $cname")
+                            val prompt = buildAssistantTuiPrompt(task, ctx, resourceContext)
+                            val launchCmd = assistantTuiCommand(preset, prompt)
+                            openAssistantSession(api, info, ws, launchCmd, "${provider.label} · $cname")
                             onOpenTerminal()
                             onDismiss()
                         } catch (e: CancellationException) {

@@ -90,12 +90,14 @@ object AssistantPresets {
             tuiCmd = listOf(
                 "sh", "-c",
                 "if ! command -v claude >/dev/null 2>&1; then mkdir -p \"\$HOME/.local\" && " +
-                    "npm install --prefix \"\$HOME/.local\" -g @anthropic-ai/claude-code; fi; exec claude",
+                    "npm install --prefix \"\$HOME/.local\" -g @anthropic-ai/claude-code; fi; exec claude \"\$@\"",
+                "claude",
             ),
             authCmd = listOf(
                 "sh", "-c",
                 "if ! command -v claude >/dev/null 2>&1; then mkdir -p \"\$HOME/.local\" && " +
-                    "npm install --prefix \"\$HOME/.local\" -g @anthropic-ai/claude-code; fi; exec claude",
+                    "npm install --prefix \"\$HOME/.local\" -g @anthropic-ai/claude-code; fi; exec claude \"\$@\"",
+                "claude",
             ),
             authLabel = "Login",
             loginHint = "The first session installs `@anthropic-ai/claude-code` into /root/.local (persistent), then opens the TUI; sign in with `/login`.",
@@ -113,6 +115,50 @@ fun validateAssistantPath(label: String, value: String): String {
         throw IllegalArgumentException("$label must be a single path")
     }
     return path
+}
+
+fun buildAssistantTuiPrompt(
+    task: String,
+    contextFile: String?,
+    resourceContext: String? = null,
+): String? {
+    val trimmedTask = task.trim()
+    val context = resourceContext?.trim().orEmpty()
+    if (trimmedTask.isEmpty() && context.isEmpty()) return null
+    val file = contextFile?.trim().orEmpty()
+    return buildString {
+        if (trimmedTask.isNotEmpty()) {
+            append(trimmedTask)
+            if (context.isNotEmpty()) {
+                appendLine()
+                appendLine()
+                if (file.isNotEmpty()) {
+                    append("DockerDroid resource context is saved in `$file`. Read it before acting on this request.")
+                } else {
+                    appendLine("DockerDroid resource context:")
+                    append(context)
+                }
+            }
+        } else if (file.isNotEmpty()) {
+            append("Read the DockerDroid context file `$file` and inspect the selected resource. ")
+            append("Summarize its current state, point out issues, and suggest next steps.")
+        } else {
+            appendLine("Inspect the selected DockerDroid resource. Summarize its current state, point out issues, and suggest next steps.")
+            appendLine()
+            appendLine("DockerDroid resource context:")
+            append(context)
+        }
+    }
+}
+
+fun assistantTuiCommand(preset: AssistantPreset, prompt: String?): List<String> {
+    val text = prompt?.trim().orEmpty()
+    if (text.isEmpty()) return preset.tuiCmd
+    return when (preset.provider) {
+        AssistantProvider.OPENCODE -> preset.tuiCmd + listOf("--prompt=$text")
+        AssistantProvider.CODEX, AssistantProvider.CLAUDE -> preset.tuiCmd + listOf("--", text)
+        AssistantProvider.NONE -> preset.tuiCmd
+    }
 }
 
 private fun pathWithin(path: String, root: String): Boolean {
@@ -210,7 +256,7 @@ private fun assistantRequest(
         "TERM=xterm-256color",
         "COLORTERM=truecolor",
     )
-    if (!contextFile.isNullOrBlank()) env.add("DOCKERDROID_CONTEXT=$ASSISTANT_CONTEXT_DIR/$ASSISTANT_CONTEXT_FILE")
+    if (!contextFile.isNullOrBlank()) env.add("DOCKERDROID_CONTEXT=$contextFile")
     env.addAll(preset.extraEnv)
 
     val binds = LinkedHashSet<String>()
