@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.os.ProxyFileDescriptorCallback
+import android.os.StrictMode
 import android.os.storage.StorageManager
 import android.util.Log
 import android.provider.DocumentsContract
@@ -21,22 +22,61 @@ import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.RandomAccessFile
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
- * Exposes Docker named volumes, running container filesystems, managed Compose
- * files, and the shared workspace to Android's Storage Access Framework. Listing and metadata come
+ * Exposes Docker named volumes, running container filesystems, and the shared
+ * workspace to Android's Storage Access Framework. Listing and metadata come
  * from rootd's authenticated file API; file contents are served on demand with
  * range reads and copy-on-write uploads, so Docker storage stays private inside
- * app storage and nothing is exported to shared storage.
+ * app storage and nothing is exported to shared storage. Managed Compose files
+ * remain reachable through the /compose virtual path in the in-app browser and
+ * file API, but are not registered as a separate SAF root.
  */
 class DockerFilesProvider : DocumentsProvider() {
     private val authority: String
         get() = (context?.packageName ?: "io.dockerdroid.ai") + ".documents"
 
+    private val apiExecutor: ExecutorService by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread({
+                StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.LAX)
+                runnable.run()
+            }, "dockerdroid-saf-api")
+        }
+    }
+
     private val proxyHandler: Handler by lazy {
-        val thread = HandlerThread("dockerdroid-saf")
+        val thread = object : HandlerThread("dockerdroid-saf") {
+            override fun onLooperPrepared() {
+                StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.LAX)
+            }
+        }
         thread.start()
         Handler(thread.looper)
+    }
+
+    /**
+     * DocumentsProvider callbacks can arrive on the main thread, where Android
+     * rejects the provider's loopback network calls. Run all file API work on a
+     * dedicated worker with StrictMode relaxed and rethrow the original cause.
+     */
+    private fun <T> onApiThread(block: () -> T): T {
+        val future = apiExecutor.submit(Callable { block() })
+        return try {
+            future.get()
+        } catch (e: ExecutionException) {
+            val cause = e.cause ?: e
+            if (cause is Error) throw cause
+            throw cause
+        } catch (e: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            throw FileNotFoundException("Docker file access was interrupted").apply { initCause(e) }
+        }
     }
 
     override fun onCreate(): Boolean {
@@ -83,8 +123,9 @@ class DockerFilesProvider : DocumentsProvider() {
     }
 
     private fun fileError(e: Exception): FileNotFoundException {
-        val message = e.message?.takeIf { it.isNotBlank() } ?: "Docker file access failed"
-        return FileNotFoundException(message).apply { initCause(e) }
+        if (e is FileNotFoundException && !e.message.isNullOrBlank()) return e
+        val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+        return FileNotFoundException("Docker file access failed: $detail").apply { initCause(e) }
     }
 
     private fun safeDisplayName(displayName: String): String {
@@ -183,11 +224,10 @@ class DockerFilesProvider : DocumentsProvider() {
     private fun fallbackRoots(engineHint: String): List<DockerFileRoot> = listOf(
         DockerFileRoot("volumes", "Docker volumes", engineHint, "/volumes"),
         DockerFileRoot("containers", "Running containers", engineHint, "/containers"),
-        DockerFileRoot("compose", "Compose projects", engineHint, "/compose"),
         DockerFileRoot("workspace", "Workspace", engineHint, "/workspace"),
     )
 
-    override fun queryRoots(projection: Array<out String>?): Cursor {
+    override fun queryRoots(projection: Array<out String>?): Cursor = onApiThread {
         val ctx = providerContext()
         val available = runCatching {
             android.os.StatFs(ctx.filesDir.path).availableBytes
@@ -197,14 +237,14 @@ class DockerFilesProvider : DocumentsProvider() {
         } catch (_: Exception) {
             fallbackRoots("Start the Docker engine in DockerDroid")
         }
-        return buildRootCursor(projection, roots, available)
+        buildRootCursor(projection, roots, available)
     }
 
-    override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
+    override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor = onApiThread {
         val path = decodeDocumentId(documentId)
         try {
             val entry = api().statFile(path)
-            return buildDocumentCursor(projection, listOf(entry))
+            buildDocumentCursor(projection, listOf(entry))
         } catch (e: Exception) {
             throw fileError(e)
         }
@@ -214,11 +254,11 @@ class DockerFilesProvider : DocumentsProvider() {
         parentDocumentId: String,
         projection: Array<out String>?,
         sortOrder: String?,
-    ): Cursor {
+    ): Cursor = onApiThread {
         val parentPath = decodeDocumentId(parentDocumentId)
         try {
             val entries = api().listFiles(parentPath)
-            return buildDocumentCursor(projection, entries)
+            buildDocumentCursor(projection, entries)
         } catch (e: Exception) {
             throw fileError(e)
         }
@@ -231,7 +271,7 @@ class DockerFilesProvider : DocumentsProvider() {
     override fun findDocumentPath(
         parentDocumentId: String?,
         childDocumentId: String,
-    ): DocumentsContract.Path {
+    ): DocumentsContract.Path = onApiThread {
         val childPath = decodeDocumentId(childDocumentId)
         val roots = try {
             api().fileRoots().ifEmpty { fallbackRoots("Docker engine returned no file roots") }
@@ -267,11 +307,11 @@ class DockerFilesProvider : DocumentsProvider() {
                 path.add(encodeDocumentId(current))
             }
         }
-        return DocumentsContract.Path(root.id, path)
+        DocumentsContract.Path(root.id, path)
     }
 
-    override fun getDocumentType(documentId: String): String {
-        return try {
+    override fun getDocumentType(documentId: String): String = onApiThread {
+        try {
             val entry = api().statFile(decodeDocumentId(documentId))
             mimeType(entry)
         } catch (_: Exception) {
@@ -304,7 +344,7 @@ class DockerFilesProvider : DocumentsProvider() {
         documentId: String,
         mode: String,
         signal: CancellationSignal?,
-    ): ParcelFileDescriptor {
+    ): ParcelFileDescriptor = onApiThread {
         val ctx = providerContext()
         val path = decodeDocumentId(documentId)
         val flags = parseOpenMode(mode)
@@ -345,7 +385,7 @@ class DockerFilesProvider : DocumentsProvider() {
                     // Read-only callback holds no resources.
                 }
             }
-            return storage.openProxyFileDescriptor(
+            return@onApiThread storage.openProxyFileDescriptor(
                 ParcelFileDescriptor.MODE_READ_ONLY,
                 callback,
                 handler,
@@ -447,7 +487,7 @@ class DockerFilesProvider : DocumentsProvider() {
                 }
             }
         }
-        return try {
+        try {
             storage.openProxyFileDescriptor(
                 ParcelFileDescriptor.MODE_READ_WRITE,
                 callback,
@@ -470,38 +510,41 @@ class DockerFilesProvider : DocumentsProvider() {
         }
     }
 
-    override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
-        val parentPath = decodeDocumentId(parentDocumentId)
-        val name = safeDisplayName(displayName)
-        val newPath = joinPath(parentPath, name)
-        try {
-            val api = api()
-            val entry = if (mimeType == Document.MIME_TYPE_DIR) {
-                api.makeDirectory(newPath)
-            } else {
-                api.createEmptyFile(newPath)
+    override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String =
+        onApiThread {
+            val parentPath = decodeDocumentId(parentDocumentId)
+            val name = safeDisplayName(displayName)
+            val newPath = joinPath(parentPath, name)
+            try {
+                val api = api()
+                val entry = if (mimeType == Document.MIME_TYPE_DIR) {
+                    api.makeDirectory(newPath)
+                } else {
+                    api.createEmptyFile(newPath)
+                }
+                notifyChanged(parentPath)
+                encodeDocumentId(entry.path)
+            } catch (e: FileNotFoundException) {
+                throw e
+            } catch (e: Exception) {
+                throw fileError(e)
             }
-            notifyChanged(parentPath)
-            return encodeDocumentId(entry.path)
-        } catch (e: FileNotFoundException) {
-            throw e
-        } catch (e: Exception) {
-            throw fileError(e)
         }
-    }
 
     override fun deleteDocument(documentId: String) {
-        val path = decodeDocumentId(documentId)
-        val parent = path.substringBeforeLast('/', "")
-        try {
-            api().deleteFile(path)
-            if (parent.isNotEmpty()) notifyChanged(parent)
-        } catch (e: Exception) {
-            throw fileError(e)
+        onApiThread {
+            val path = decodeDocumentId(documentId)
+            val parent = path.substringBeforeLast('/', "")
+            try {
+                api().deleteFile(path)
+                if (parent.isNotEmpty()) notifyChanged(parent)
+            } catch (e: Exception) {
+                throw fileError(e)
+            }
         }
     }
 
-    override fun renameDocument(documentId: String, displayName: String): String {
+    override fun renameDocument(documentId: String, displayName: String): String = onApiThread {
         val path = decodeDocumentId(documentId)
         val name = safeDisplayName(displayName)
         val parent = path.substringBeforeLast('/', "")
@@ -509,7 +552,7 @@ class DockerFilesProvider : DocumentsProvider() {
         try {
             val entry = api().renameFile(path, target)
             notifyChanged(parent.ifEmpty { "/" })
-            return encodeDocumentId(entry.path)
+            encodeDocumentId(entry.path)
         } catch (e: Exception) {
             throw fileError(e)
         }
@@ -519,7 +562,7 @@ class DockerFilesProvider : DocumentsProvider() {
         sourceDocumentId: String,
         sourceParentDocumentId: String?,
         targetParentDocumentId: String,
-    ): String? {
+    ): String? = onApiThread {
         val sourcePath = decodeDocumentId(sourceDocumentId)
         val targetParent = decodeDocumentId(targetParentDocumentId)
         val name = safeDisplayName(sourcePath.substringAfterLast('/'))
@@ -527,7 +570,7 @@ class DockerFilesProvider : DocumentsProvider() {
         try {
             val entry = api().renameFile(sourcePath, targetPath)
             notifyChanged(targetParent)
-            return encodeDocumentId(entry.path)
+            encodeDocumentId(entry.path)
         } catch (e: Exception) {
             throw fileError(e)
         }

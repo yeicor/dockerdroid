@@ -264,7 +264,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 actions = listOf(
                     ActionItem(
                         label = "Browse files",
-                        onClick = { activity.openDockerFiles() },
+                        onClick = { AppNavigation.requestDockerFiles() },
                     ),
                     ActionItem(
                         label = "Pin widget",

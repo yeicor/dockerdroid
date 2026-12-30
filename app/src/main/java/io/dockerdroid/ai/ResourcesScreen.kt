@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +79,13 @@ private data class OutputDialogData(
     val text: String,
 )
 
+private enum class ContainerStateFilter(val label: String) {
+    All("All"),
+    Running("Running"),
+    Paused("Paused"),
+    Exited("Exited"),
+}
+
 private data class LoadedResources(
     val containers: List<ContainerInfo>,
     val projects: List<ComposeProject>,
@@ -129,6 +137,7 @@ fun ResourcesScreen(
     var showCreateNetwork by remember { mutableStateOf(false) }
     var connectionsFor by remember { mutableStateOf<NetworkInfo?>(null) }
     var filterQuery by remember { mutableStateOf("") }
+    var containerFilter by remember { mutableStateOf(ContainerStateFilter.All) }
     var error by remember { mutableStateOf<String?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var busyId by remember { mutableStateOf<String?>(null) }
@@ -166,6 +175,7 @@ fun ResourcesScreen(
         val requested = sectionRequest ?: return@LaunchedEffect
         section = requested
         filterQuery = ""
+        containerFilter = ContainerStateFilter.All
         AppNavigation.consumeResourceSection()
     }
 
@@ -478,7 +488,7 @@ fun ResourcesScreen(
     }
 
     val query = filterQuery.trim().lowercase()
-    val filteredContainers = remember(containers, query) {
+    val queryMatchedContainers = remember(containers, query) {
         if (query.isEmpty()) {
             containers
         } else {
@@ -492,6 +502,22 @@ fun ResourcesScreen(
                     c.composeService.lowercase().contains(query) ||
                     c.ports.any { it.lowercase().contains(query) }
             }
+        }
+    }
+    val containerCounts = remember(queryMatchedContainers) {
+        mapOf(
+            ContainerStateFilter.All to queryMatchedContainers.size,
+            ContainerStateFilter.Running to queryMatchedContainers.count { it.isRunning },
+            ContainerStateFilter.Paused to queryMatchedContainers.count { it.isPaused },
+            ContainerStateFilter.Exited to queryMatchedContainers.count { !it.isRunning && !it.isPaused },
+        )
+    }
+    val filteredContainers = remember(queryMatchedContainers, containerFilter) {
+        when (containerFilter) {
+            ContainerStateFilter.All -> queryMatchedContainers
+            ContainerStateFilter.Running -> queryMatchedContainers.filter { it.isRunning }
+            ContainerStateFilter.Paused -> queryMatchedContainers.filter { it.isPaused }
+            ContainerStateFilter.Exited -> queryMatchedContainers.filter { !it.isRunning && !it.isPaused }
         }
     }
     val filteredProjects = remember(projects, query) {
@@ -580,7 +606,9 @@ fun ResourcesScreen(
         ResourceSection.Volumes -> filteredVolumes.size
         ResourceSection.Networks -> filteredNetworks.size
     }
-    val countLabel = if (query.isNotEmpty() && shownCount != totalCount) {
+    val narrowed = query.isNotEmpty() ||
+        (section == ResourceSection.Containers && containerFilter != ContainerStateFilter.All)
+    val countLabel = if (narrowed && shownCount != totalCount) {
         "$shownCount/$totalCount"
     } else {
         shownCount.toString()
@@ -599,6 +627,12 @@ fun ResourcesScreen(
             ) {
                 if (api != null) {
                     SmallTag(countLabel, AccentBlue)
+                    ActionButton(
+                        text = "Files",
+                        enabled = busyId == null && busyProject == null &&
+                            busyVolume == null && busyNetwork == null,
+                        onClick = { AppNavigation.requestDockerFiles() },
+                    )
                 }
                 when (section) {
                     ResourceSection.Images -> if (api != null) {
@@ -693,6 +727,7 @@ fun ResourcesScreen(
                             onClick = {
                                 section = item
                                 filterQuery = ""
+                                containerFilter = ContainerStateFilter.All
                                 message = null
                             },
                         ),
@@ -738,10 +773,62 @@ fun ResourcesScreen(
         )
 
         if (section == ResourceSection.Containers && containers.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ContainerStateFilter.values().forEach { stateFilter ->
+                    FilterChip(
+                        selected = containerFilter == stateFilter,
+                        onClick = { containerFilter = stateFilter },
+                        label = {
+                            Text(
+                                text = "${stateFilter.label} (${containerCounts[stateFilter] ?: 0})",
+                                fontSize = 11.sp,
+                            )
+                        },
+                    )
+                }
+            }
+            val startable = filteredContainers.filter { !it.isRunning && !it.isPaused }
+            val stoppable = filteredContainers.filter { it.isRunning }
+            val restartable = filteredContainers.filter { it.isRunning }
             val pausable = filteredContainers.filter { it.isRunning }
             val unpausable = filteredContainers.filter { it.isPaused }
             AdaptiveActions(
                 actions = listOf(
+                    ActionItem(
+                        label = "Start all (${startable.size})",
+                        color = OkGreen,
+                        enabled = busyId == null && startable.isNotEmpty(),
+                        onClick = {
+                            runBulkContainerAction("Started", startable) { engine, c ->
+                                engine.startContainer(c.id)
+                            }
+                        },
+                    ),
+                    ActionItem(
+                        label = "Stop all (${stoppable.size})",
+                        color = WarnAmber,
+                        enabled = busyId == null && stoppable.isNotEmpty(),
+                        onClick = {
+                            runBulkContainerAction("Stopped", stoppable) { engine, c ->
+                                engine.stopContainer(c.id, 8)
+                            }
+                        },
+                    ),
+                    ActionItem(
+                        label = "Restart all (${restartable.size})",
+                        enabled = busyId == null && restartable.isNotEmpty(),
+                        onClick = {
+                            runBulkContainerAction("Restarted", restartable) { engine, c ->
+                                engine.restartContainer(c.id, 8)
+                            }
+                        },
+                    ),
                     ActionItem(
                         label = "Pause all (${pausable.size})",
                         color = WarnAmber,
@@ -763,7 +850,7 @@ fun ResourcesScreen(
                         },
                     ),
                 ),
-                maxPerRow = 2,
+                maxPerRow = 3,
             )
             if (busyId == "*") {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -771,10 +858,46 @@ fun ResourcesScreen(
         }
 
         if (section == ResourceSection.Compose && projects.isNotEmpty()) {
+            val startableProjects = filteredProjects.filter {
+                !it.isRunning && !it.isPaused && it.configFile.isNotBlank()
+            }
+            val stoppableProjects = filteredProjects.filter { it.activeCount > 0 }
+            val restartableProjects = filteredProjects.filter {
+                it.hasContainers && it.configFile.isNotBlank()
+            }
             val pausableProjects = filteredProjects.filter { it.running > 0 }
             val unpausableProjects = filteredProjects.filter { it.paused > 0 }
             AdaptiveActions(
                 actions = listOf(
+                    ActionItem(
+                        label = "Start all (${startableProjects.size})",
+                        color = OkGreen,
+                        enabled = busyProject == null && startableProjects.isNotEmpty(),
+                        onClick = {
+                            runBulkComposeAction("Started", startableProjects) { engine, project ->
+                                engine.composeUp(project.name)
+                            }
+                        },
+                    ),
+                    ActionItem(
+                        label = "Stop all (${stoppableProjects.size})",
+                        color = WarnAmber,
+                        enabled = busyProject == null && stoppableProjects.isNotEmpty(),
+                        onClick = {
+                            runBulkComposeAction("Stopped", stoppableProjects) { engine, project ->
+                                engine.composeStop(project.name)
+                            }
+                        },
+                    ),
+                    ActionItem(
+                        label = "Restart all (${restartableProjects.size})",
+                        enabled = busyProject == null && restartableProjects.isNotEmpty(),
+                        onClick = {
+                            runBulkComposeAction("Restarted", restartableProjects) { engine, project ->
+                                engine.composeRestart(project.name)
+                            }
+                        },
+                    ),
                     ActionItem(
                         label = "Pause all (${pausableProjects.size})",
                         color = WarnAmber,
@@ -796,7 +919,7 @@ fun ResourcesScreen(
                         },
                     ),
                 ),
-                maxPerRow = 2,
+                maxPerRow = 3,
             )
             if (busyProject == "*") {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -974,10 +1097,11 @@ fun ResourcesScreen(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = Alignment.Center,
                     ) {
+                        val containersFiltered = query.isNotEmpty() || containerFilter != ContainerStateFilter.All
                         EmptyState(
-                            title = if (query.isNotEmpty()) "No matching containers" else "No containers",
-                            subtitle = if (query.isNotEmpty()) {
-                                "Try a different filter."
+                            title = if (containersFiltered) "No matching containers" else "No containers",
+                            subtitle = if (containersFiltered) {
+                                "Try a different search or state filter."
                             } else {
                                 "Tap New to create one from an image."
                             },

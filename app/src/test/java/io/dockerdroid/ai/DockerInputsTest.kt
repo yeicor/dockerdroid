@@ -39,4 +39,30 @@ class DockerInputsTest {
             parseKeyValueLines("missing-separator", "Environment")
         }
     }
+
+    @Test
+    fun validatesIpv4Addresses() {
+        assertEquals(true, isValidIpv4Address("172.20.0.9"))
+        assertEquals(true, isValidIpv4Address(" 10.0.0.1 "))
+        assertEquals(false, isValidIpv4Address(""))
+        assertEquals(false, isValidIpv4Address("172.20.0.256"))
+        assertEquals(false, isValidIpv4Address("172.20.0"))
+        assertEquals(false, isValidIpv4Address("172.20.0.01"))
+        assertEquals(false, isValidIpv4Address("fd00::1"))
+        assertEquals(false, isValidIpv4Address("172.20.0.9/16"))
+    }
+
+    @Test
+    fun resolvesDockerFileBrowserPaths() {
+        assertEquals("/volumes/app/data.txt", joinDockerFilePath("/volumes/app", "data.txt"))
+        assertEquals("/data.txt", joinDockerFilePath("/", "data.txt"))
+        assertEquals("/", joinDockerFilePath("/", ""))
+        assertEquals("/", dockerFileParentPath("/volumes"))
+        assertEquals("/volumes", dockerFileParentPath("/volumes/app"))
+        assertEquals("/", dockerFileParentPath("/"))
+        assertEquals(true, isDockerFileVirtualRoot("/"))
+        assertEquals(true, isDockerFileVirtualRoot("/volumes/app"))
+        assertEquals(false, isDockerFileVirtualRoot("/volumes/app/data.txt"))
+        assertEquals(false, isDockerFileVirtualRoot("/compose/demo-app.yaml"))
+    }
 }

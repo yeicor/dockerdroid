@@ -394,6 +394,11 @@ fun DashboardScreen(
                             },
                         )
                         CompactAction(
+                            text = "Browse files",
+                            color = AccentBlue,
+                            onClick = { AppNavigation.requestDockerFiles() },
+                        )
+                        CompactAction(
                             text = "Share usage",
                             onClick = {
                                 shareText(

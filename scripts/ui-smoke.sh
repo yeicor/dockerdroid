@@ -263,7 +263,23 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Resources" 10
   tap_text "Containers"
   sleep 2
+  assert_text "All (" 10 contains
+  assert_text "Running (" 10 contains
   shot 11_rooted_containers
+
+  tap_text "Running (" 10 contains
+  sleep 1
+  shot 11b_rooted_containers_running
+  tap_text "All (" 10 contains
+  sleep 1
+
+  # Open the in-app Docker file browser from a running container card.
+  tap_text "Files"
+  assert_text "Docker files" 15
+  assert_text "Current path" 10
+  shot 11c_rooted_files_browser
+  adb_cmd shell input keyevent 4
+  assert_text "Resources" 10
 
   # Open the first available container log tab, if any.
   if dump_ui && coords="$(find_node "Logs")" && [[ -n "$coords" ]]; then

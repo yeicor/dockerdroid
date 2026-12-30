@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -84,6 +86,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     var updateInfo by remember { mutableStateOf<AssistantUpdateInfo?>(null) }
     var confirmUpdate by remember { mutableStateOf<AssistantUpdateInfo?>(null) }
     var savedRevision by remember { mutableStateOf(0) }
+    var showOpenCodeCleanup by remember { mutableStateOf(false) }
 
     val preset = AssistantPresets.forProvider(provider)
     val presetLabel = preset?.provider?.label ?: "Assistant"
@@ -91,6 +94,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     LaunchedEffect(status) {
         if (running == null) {
             containers = emptyList()
+            showOpenCodeCleanup = false
             return@LaunchedEffect
         }
         val api = EngineApi(running.handshake)
@@ -462,6 +466,15 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                 onClick = { confirmReprovision = true },
                             )
                         )
+                        if (basePreset.provider == AssistantProvider.OPENCODE) {
+                            add(
+                                ActionItem(
+                                    label = "Cleanup sessions",
+                                    enabled = !busy && running != null,
+                                    onClick = { showOpenCodeCleanup = true },
+                                )
+                            )
+                        }
                         if (container.isRunning) {
                             add(
                                 ActionItem(
@@ -481,7 +494,10 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                             )
                         )
                     }
-                    AdaptiveActions(actions = containerActions, maxPerRow = 3)
+                    AdaptiveActions(
+                        actions = containerActions,
+                        maxPerRow = if (containerActions.size <= 3) 3 else 2,
+                    )
                 } else {
                     Text(
                         if (running == null) "Start the engine first."
@@ -574,6 +590,15 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     lineHeight = 17.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (basePreset.provider == AssistantProvider.OPENCODE) {
+                    Text(
+                        "Cleanup sessions deletes old sessions through OpenCode's own API; " +
+                            "credentials under /root stay in volume ${basePreset.volumeName}, and SQLite reuses freed space.",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -618,6 +643,260 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             onConfirm = {
                 confirmUpdate = null
                 updateAssistant(updateDialog)
+            },
+        )
+    }
+    if (showOpenCodeCleanup && preset?.provider == AssistantProvider.OPENCODE && container != null) {
+        val active = running
+        if (active != null) {
+            OpenCodeCleanupDialog(
+                api = EngineApi(active.handshake),
+                containerId = container.id,
+                containerName = container.name,
+                onDismiss = { showOpenCodeCleanup = false },
+                onCleaned = { deleted ->
+                    if (deleted > 0) {
+                        message = "Deleted $deleted old OpenCode session${if (deleted == 1) "" else "s"}."
+                        error = null
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun OpenCodeCleanupDialog(
+    api: EngineApi,
+    containerId: String,
+    containerName: String,
+    onDismiss: () -> Unit,
+    onCleaned: (Int) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var sessions by remember(containerId) { mutableStateOf<List<OpenCodeSessionSummary>>(emptyList()) }
+    var loading by remember(containerId) { mutableStateOf(true) }
+    var loadError by remember(containerId) { mutableStateOf<String?>(null) }
+    var loadAttempt by remember(containerId) { mutableStateOf(0) }
+    var age by remember(containerId) { mutableStateOf(OpenCodeCleanupAge.DAYS_30) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var deleteProgress by remember { mutableStateOf(0) }
+    var deleteTotal by remember { mutableStateOf(0) }
+    var resultMessage by remember { mutableStateOf<String?>(null) }
+    var resultError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(containerId, loadAttempt) {
+        loading = true
+        loadError = null
+        val loaded = try {
+            withContext(Dispatchers.IO) {
+                val info = api.inspectContainer(containerId)
+                if (info.isPaused) {
+                    api.unpauseContainer(containerId)
+                } else if (!info.isRunning) {
+                    api.startContainer(containerId)
+                }
+                loadOpenCodeSessions(api, containerId)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            loadError = e.message ?: e.toString()
+            emptyList()
+        }
+        if (loadError == null) {
+            sessions = topLevelOpenCodeSessions(loaded)
+        }
+        loading = false
+    }
+
+    val nowMillis = System.currentTimeMillis()
+    val topCounts = OpenCodeCleanupAge.entries.associateWith { option ->
+        filterOpenCodeSessionsForCleanup(sessions, option, nowMillis).size
+    }
+    val candidates = filterOpenCodeSessionsForCleanup(sessions, age, nowMillis)
+
+    CompactDialog(
+        onDismissRequest = { if (!deleting) onDismiss() },
+        title = {
+            Text(
+                "Cleanup OpenCode sessions",
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Deletes old OpenCode sessions from '$containerName' through its own API. " +
+                        "Login credentials and configuration under /root are kept; SQLite reuses freed pages.",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (loading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("Loading sessions…", fontSize = 12.sp, color = DimText)
+                    }
+                }
+                loadError?.let { NoticeBanner(it, ErrRed) }
+                if (!loading && loadError == null) {
+                    Text(
+                        "${sessions.size} top-level session${if (sessions.size == 1) "" else "s"} found.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text("Delete sessions older than", fontSize = 11.sp, color = DimText)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OpenCodeCleanupAge.entries.forEach { option ->
+                            FilterChip(
+                                selected = age == option,
+                                onClick = {
+                                    age = option
+                                    resultMessage = null
+                                    resultError = null
+                                },
+                                enabled = !deleting,
+                                label = {
+                                    Text(
+                                        "${option.label} (${topCounts[option] ?: 0})",
+                                        fontSize = 11.sp,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    if (age == OpenCodeCleanupAge.ALL && sessions.isNotEmpty()) {
+                        NoticeBanner(
+                            "All top-level sessions will be deleted, including recent ones.",
+                            WarnAmber,
+                        )
+                    }
+                    if (candidates.isEmpty()) {
+                        Text(
+                            if (sessions.isEmpty()) "No top-level OpenCode sessions found."
+                            else "No sessions match this cutoff.",
+                            fontSize = 12.sp,
+                            color = DimText,
+                        )
+                    } else {
+                        Text(
+                            "${candidates.size} session${if (candidates.size == 1) "" else "s"} selected" +
+                                if (age.days != null) " (older than ${age.label})." else ".",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    if (deleting) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            "Deleting $deleteProgress/$deleteTotal…",
+                            fontSize = 11.sp,
+                            color = DimText,
+                        )
+                    }
+                    resultMessage?.let { NoticeBanner(it, OkGreen) }
+                    resultError?.let { NoticeBanner(it, ErrRed) }
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                loadError != null -> {
+                    TextButton(onClick = { loadAttempt++ }, enabled = !loading) { Text("Retry") }
+                }
+                loading -> {
+                    TextButton(onClick = {}, enabled = false) { Text("Loading…") }
+                }
+                else -> {
+                    val enabled = !deleting && candidates.isNotEmpty()
+                    TextButton(
+                        onClick = { confirmDelete = true },
+                        enabled = enabled,
+                    ) {
+                        Text(
+                            if (deleting) "Deleting…" else "Delete (${candidates.size})",
+                            color = if (enabled) ErrRed else DimText,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !deleting) { Text("Close") }
+        },
+    )
+
+    if (confirmDelete) {
+        val ids = candidates.map { it.id }
+        ConfirmActionDialog(
+            title = "Delete ${ids.size} OpenCode session${if (ids.size == 1) "" else "s"}?",
+            message = if (age.days != null) {
+                "Deletes ${ids.size} top-level session${if (ids.size == 1) "" else "s"} older than ${age.label} " +
+                    "from '$containerName'. Credentials under /root are kept; this cannot be undone."
+            } else {
+                "Deletes all ${ids.size} top-level OpenCode session${if (ids.size == 1) "" else "s"} " +
+                    "from '$containerName'. Credentials under /root are kept; this cannot be undone."
+            },
+            confirmLabel = "Delete",
+            onDismiss = { confirmDelete = false },
+            onConfirm = {
+                confirmDelete = false
+                if (!deleting && ids.isNotEmpty()) {
+                    deleting = true
+                    deleteProgress = 0
+                    deleteTotal = ids.size
+                    resultMessage = null
+                    resultError = null
+                    scope.launch {
+                        var deleted = 0
+                        var firstError: String? = null
+                        try {
+                            for (id in ids) {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        deleteOpenCodeSession(api, containerId, id)
+                                    }
+                                    deleted++
+                                    sessions = sessions.filterNot { it.id == id }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    if (firstError == null) firstError = e.message ?: e.toString()
+                                }
+                                deleteProgress++
+                            }
+                        } finally {
+                            deleting = false
+                        }
+                        if (deleted > 0) {
+                            resultMessage = "Deleted $deleted session${if (deleted == 1) "" else "s"}. " +
+                                "Remaining top-level sessions: ${sessions.size}."
+                            onCleaned(deleted)
+                        }
+                        if (firstError != null) {
+                            val failed = ids.size - deleted
+                            resultError = "$failed deletion${if (failed == 1) "" else "s"} failed: $firstError"
+                        }
+                    }
+                }
             },
         )
     }

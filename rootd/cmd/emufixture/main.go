@@ -36,6 +36,7 @@ type fixture struct {
 	uid        int
 	mu         sync.Mutex
 	sessions   map[string]*session
+	files      map[string]*fixtureFile
 	seq        int
 	ws         websocket.Upgrader
 	shutdown   chan struct{}
@@ -110,6 +111,7 @@ func main() {
 		pidFile:    cfg.pidFile,
 		uid:        cfg.uid,
 		sessions:   map[string]*session{},
+		files:      defaultFixtureFiles(),
 		ws: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
@@ -220,6 +222,7 @@ func (f *fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/compose/projects/{name}/logs", f.handleComposeLogs)
 	mux.HandleFunc("GET /v1/volumes", f.handleVolumes)
 	mux.HandleFunc("GET /v1/networks", f.handleNetworks)
+	f.registerFileRoutes(mux)
 	mux.HandleFunc("GET /v1/auth", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"credentials": []any{}})
 	})
@@ -386,11 +389,11 @@ func container(id, name, image, state, status string, exitCode int, created stri
 }
 
 const (
-	webID   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	apiID   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	dbID    = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	webID    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	apiID    = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	dbID     = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	backupID = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-	toolsID = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	toolsID  = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 )
 
 func (f *fixture) containers() []map[string]any {
@@ -552,7 +555,7 @@ func (f *fixture) handleComposeGet(w http.ResponseWriter, r *http.Request) {
 		{
 			"name": "demo-app", "status": "running", "managed": true,
 			"configFile": filepath.Join(f.runtimeDir, "compose", "demo-app.yaml"),
-			"running": 3, "paused": 0, "total": 3,
+			"running":    3, "paused": 0, "total": 3,
 			"services": []string{"api", "db", "web"}, "updatedAt": 1767085800000,
 		},
 	}
@@ -623,7 +626,7 @@ func (f *fixture) handleNetworks(w http.ResponseWriter, r *http.Request) {
 		{
 			"id": fakeID("net-"), "name": "bridge", "driver": "bridge", "scope": "local",
 			"createdAt": "2026-12-20T10:00:00Z", "builtin": true,
-			"ipam": []map[string]any{{"subnet": "172.17.0.0/16", "gateway": "172.17.0.1"}},
+			"ipam":      []map[string]any{{"subnet": "172.17.0.0/16", "gateway": "172.17.0.1"}},
 			"endpoints": []map[string]any{}, "usedBy": []string{}, "labels": map[string]string{}, "options": map[string]string{},
 		},
 		{
@@ -647,18 +650,18 @@ func (f *fixture) handleNetworks(w http.ResponseWriter, r *http.Request) {
 				{"id": apiID, "name": "api", "ipv4": "172.20.0.2"},
 				{"id": dbID, "name": "db", "ipv4": "172.20.0.4"},
 			},
-			"usedBy": []string{"api", "db", "web"},
-			"labels": map[string]string{"com.docker.compose.project": "demo-app", "com.docker.compose.network": "default"},
+			"usedBy":  []string{"api", "db", "web"},
+			"labels":  map[string]string{"com.docker.compose.project": "demo-app", "com.docker.compose.network": "default"},
 			"options": map[string]string{}, "project": "demo-app",
 		},
 		{
 			"id": fakeID("net-"), "name": "scratch_default", "driver": "bridge", "scope": "local",
 			"createdAt": "2026-12-29T18:00:00Z", "attachable": true,
-			"ipam": []map[string]any{{"subnet": "172.21.0.0/16", "gateway": "172.21.0.1"}},
+			"ipam":      []map[string]any{{"subnet": "172.21.0.0/16", "gateway": "172.21.0.1"}},
 			"endpoints": []map[string]any{},
-			"usedBy": []string{},
-			"labels": map[string]string{"com.docker.compose.project": "scratch", "com.docker.compose.network": "default"},
-			"options": map[string]string{}, "project": "scratch",
+			"usedBy":    []string{},
+			"labels":    map[string]string{"com.docker.compose.project": "scratch", "com.docker.compose.network": "default"},
+			"options":   map[string]string{}, "project": "scratch",
 		},
 	}})
 }

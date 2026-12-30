@@ -61,6 +61,11 @@ data class ComposeImportDraft(
     val suggestedName: String = "",
 )
 
+data class DockerFilesRequest(
+    val rootId: String = "volumes",
+    val documentPath: String? = null,
+)
+
 /** One-shot navigation requests from launcher shortcuts, widgets, tiles, dashboard tiles and share intents. */
 object AppNavigation {
     private val _tabRequest = MutableStateFlow<String?>(null)
@@ -69,6 +74,8 @@ object AppNavigation {
     val resourceSectionRequest: StateFlow<ResourceSection?> = _resourceSectionRequest
     private val _composeImportDraft = MutableStateFlow<ComposeImportDraft?>(null)
     val composeImportDraft: StateFlow<ComposeImportDraft?> = _composeImportDraft
+    private val _dockerFilesRequest = MutableStateFlow<DockerFilesRequest?>(null)
+    val dockerFilesRequest: StateFlow<DockerFilesRequest?> = _dockerFilesRequest
 
     fun requestTab(tab: AppTab) {
         _tabRequest.value = tab.name
@@ -95,6 +102,14 @@ object AppNavigation {
     fun consumeComposeImportDraft() {
         _composeImportDraft.value = null
     }
+
+    fun requestDockerFiles(rootId: String = "volumes", documentPath: String? = null) {
+        _dockerFilesRequest.value = DockerFilesRequest(rootId = rootId, documentPath = documentPath)
+    }
+
+    fun consumeDockerFilesRequest() {
+        _dockerFilesRequest.value = null
+    }
 }
 
 @Suppress("DEPRECATION")
@@ -119,6 +134,9 @@ fun AppRoot(activity: MainActivity) {
     val stopConfirm by EngineController.stopConfirmation.collectAsState()
     val fullscreen by TerminalController.fullscreen.collectAsState()
     val requestedTab by AppNavigation.tabRequest.collectAsState()
+    val filesRequest by AppNavigation.dockerFilesRequest.collectAsState()
+    val activeHandshake = (status as? EngineStatus.Running)?.handshake
+    val filesApi = remember(activeHandshake) { activeHandshake?.let { EngineApi(it) } }
     val assistantRevision by AssistantState.revision.collectAsState()
     val assistantProvider = remember(assistantRevision) { AppPrefs.assistantProvider(context) }
     var tabName by rememberSaveable { mutableStateOf(AppTab.Engine.name) }
@@ -308,6 +326,14 @@ fun AppRoot(activity: MainActivity) {
                     EngineController.clearStopConfirmation()
                     EngineService.stop(context)
                 },
+            )
+        }
+
+        filesRequest?.let { request ->
+            DockerFilesBrowserDialog(
+                api = filesApi,
+                initialPath = request.documentPath?.takeIf { it.isNotBlank() } ?: "/",
+                onDismiss = { AppNavigation.consumeDockerFilesRequest() },
             )
         }
     }

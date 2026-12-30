@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
                 intent.action = null
             }
             ACTION_SHORTCUT_BROWSE_FILES -> {
-                openDockerFiles()
+                AppNavigation.requestDockerFiles()
                 intent.action = null
             }
         }
@@ -179,15 +179,18 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Opens Android's Storage Access Framework browser on this app's
-     * DocumentsProvider so Docker volumes, running container filesystems,
-     * managed Compose files and the workspace can be browsed in Files on demand.
+     * DocumentsProvider so Docker volumes, running container filesystems and
+     * the workspace can be browsed in Files on demand.
      */
     fun openDockerFiles(rootId: String = "volumes", documentPath: String? = null) {
         val authority = "$packageName.documents"
-        val initialUri = if (!documentPath.isNullOrBlank()) {
+        val safPath = documentPath?.takeUnless {
+            it.isBlank() || it == "/" || it == "/compose" || it.startsWith("/compose/")
+        }
+        val initialUri = if (safPath != null) {
             DocumentsContract.buildDocumentUri(
                 authority,
-                DockerFilesProvider.encodeDockerDocumentId(documentPath),
+                DockerFilesProvider.encodeDockerDocumentId(safPath),
             )
         } else {
             DocumentsContract.buildRootUri(authority, rootId)

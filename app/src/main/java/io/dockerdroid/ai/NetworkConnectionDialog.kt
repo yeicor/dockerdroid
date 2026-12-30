@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,14 +40,19 @@ fun NetworkConnectionDialog(
     val scope = rememberCoroutineScope()
     var busyKey by remember(network.name) { mutableStateOf<String?>(null) }
     var error by remember(network.name) { mutableStateOf<String?>(null) }
+    var staticIpv4 by remember(network.name) { mutableStateOf("") }
     val restricted = network.name == "host" || network.name == "none"
+    val trimmedIpv4 = staticIpv4.trim()
+    val ipv4Valid = trimmedIpv4.isEmpty() || isValidIpv4Address(trimmedIpv4)
+    val subnetHint = network.ipam.firstOrNull { it.subnet.isNotBlank() }?.subnet.orEmpty()
 
-    fun runAction(key: String, block: suspend () -> Unit) {
+    fun runAction(key: String, onSuccess: () -> Unit = {}, block: suspend () -> Unit) {
         scope.launch {
             busyKey = key
             error = null
             try {
                 withContext(Dispatchers.IO) { block() }
+                onSuccess()
                 onChanged()
             } catch (e: CancellationException) {
                 throw e
@@ -170,6 +176,32 @@ fun NetworkConnectionDialog(
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                } else {
+                    OutlinedTextField(
+                        value = staticIpv4,
+                        onValueChange = { staticIpv4 = it.trim() },
+                        label = { Text("Static IPv4 (optional)") },
+                        placeholder = { Text("172.20.0.10") },
+                        supportingText = {
+                            Text(
+                                text = when {
+                                    !ipv4Valid -> "Enter a valid IPv4 address without a prefix length."
+                                    subnetHint.isNotBlank() -> "Leave blank for automatic IPAM · subnet $subnetHint"
+                                    else -> "Leave blank for automatic IPAM."
+                                },
+                                fontSize = 10.sp,
+                                color = if (!ipv4Valid) ErrRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        singleLine = true,
+                        enabled = busyKey == null,
+                        isError = !ipv4Valid,
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontSize = 12.sp,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 available.forEach { c ->
                     Row(
@@ -199,10 +231,14 @@ fun NetworkConnectionDialog(
                         CompactAction(
                             text = "Connect",
                             color = AccentBlue,
-                            enabled = busyKey == null,
+                            enabled = busyKey == null && ipv4Valid,
                             onClick = {
-                                runAction("con:${c.id}") {
-                                    api.connectNetwork(network.name, c.id)
+                                val requestedIp = trimmedIpv4
+                                runAction(
+                                    key = "con:${c.id}",
+                                    onSuccess = { if (requestedIp.isNotEmpty()) staticIpv4 = "" },
+                                ) {
+                                    api.connectNetwork(network.name, c.id, requestedIp)
                                 }
                             },
                         )

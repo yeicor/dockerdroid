@@ -43,16 +43,12 @@ fun Context.findMainActivity(): MainActivity? {
     return null
 }
 
-/** Opens Android Files at one of the app's SAF roots or documents. */
+/** Opens the in-app Docker file browser at a root or document path. */
+@Suppress("UNUSED_PARAMETER")
 fun openDockerFiles(
     context: Context,
     rootId: String = "volumes",
     documentPath: String? = null,
 ) {
-    val activity = context.findMainActivity()
-    if (activity != null) {
-        activity.openDockerFiles(rootId, documentPath)
-    } else {
-        Toast.makeText(context, "Open the Files app and choose DockerDroid", Toast.LENGTH_LONG).show()
-    }
+    AppNavigation.requestDockerFiles(rootId, documentPath)
 }

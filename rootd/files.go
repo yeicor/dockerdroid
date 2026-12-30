@@ -164,9 +164,10 @@ func (b *bridge) containerRoot(ref string) (string, error) {
 	return merged, nil
 }
 
-// resolveVirtual maps a SAF virtual path under /volumes, /containers,
-// /compose or /workspace to a physical path. It rejects traversal and symlink
-// escapes.
+// resolveVirtual maps a virtual path under /volumes, /containers, /compose
+// or /workspace to a physical path. /compose stays available to the in-app
+// browser and file API even though it is not a SAF root. It rejects traversal
+// and symlink escapes.
 func (b *bridge) resolveVirtual(virtual string, allowMissing bool) (physical, root string, err error) {
 	virtual, err = cleanVirtualPath(virtual)
 	if err != nil {
@@ -261,12 +262,6 @@ func (b *bridge) fileRoots() []fileRoot {
 			DocumentID: "/containers",
 		},
 	}
-	roots = append(roots, fileRoot{
-		ID:         "compose",
-		Title:      "Compose projects",
-		Summary:    "Compose YAML files managed on this device",
-		DocumentID: "/compose",
-	})
 	if workspaceDir != "" {
 		if info, err := os.Stat(workspaceDir); err == nil && info.IsDir() {
 			roots = append(roots, fileRoot{
