@@ -391,11 +391,46 @@
   };
 
   // ---- One-shot editable prompt prefill for assistant resource launches ----
+  function normalizePrefillText(text) {
+    // LF (Ctrl+J) inserts a newline in TUI composers without submitting, unlike
+    // CR (Enter). Strip CR so Windows/newline variants never trigger submit.
+    return String(text || "").replace(/\r\n?/g, "\n");
+  }
+
+  function prefillSamples(text) {
+    var lines = normalizePrefillText(text).split("\n")
+      .map(function (line) { return line.toLowerCase().replace(/\s+/g, ""); })
+      .filter(function (line) { return line.length >= 8; });
+    if (!lines.length) return [];
+    var samples = [];
+    function add(s) {
+      if (s.length >= 8 && samples.indexOf(s) < 0) samples.push(s);
+    }
+    // Short snippets from a few logical lines; short enough to survive TUI
+    // wrapping/borders and whitespace normalization in the visible viewport.
+    var indexes = [0];
+    if (lines.length > 2) indexes.push(Math.floor((lines.length - 1) / 2));
+    if (lines.length > 1) indexes.push(lines.length - 1);
+    for (var i = 0; i < indexes.length; i++) {
+      var compact = lines[indexes[i]];
+      var size = Math.min(12, compact.length);
+      add(compact.slice(0, size));
+      add(compact.slice(Math.floor((compact.length - size) / 2), Math.floor((compact.length - size) / 2) + size));
+      add(compact.slice(compact.length - size));
+    }
+    return samples;
+  }
+
   function stopPrefillWatcher(s) {
     var p = s && s.prefill;
-    if (p && p.timer) {
+    if (!p) return;
+    if (p.timer) {
       window.clearInterval(p.timer);
       p.timer = null;
+    }
+    if (p.typeTimer) {
+      window.clearInterval(p.typeTimer);
+      p.typeTimer = null;
     }
   }
 
@@ -416,10 +451,12 @@
       }
     } catch (e) {}
     if (!screen) return false;
-    var lower = screen.toLowerCase();
-    if (lower.indexOf("pasted") >= 0 || lower.indexOf("[paste") >= 0) return true;
-    var marker = String(p.marker || "").toLowerCase();
-    return marker.length > 0 && lower.indexOf(marker) >= 0;
+    var normalized = screen.toLowerCase().replace(/\s+/g, "");
+    var samples = p.samples || [];
+    for (var j = 0; j < samples.length; j++) {
+      if (normalized.indexOf(samples[j]) >= 0) return true;
+    }
+    return false;
   }
 
   function finishPrefill(s, p) {
@@ -430,31 +467,82 @@
     callBridge("reportPrefillComplete", [String(s.id)]);
   }
 
+  function stopPrefillTyping(s, p) {
+    if (p.typeTimer) {
+      window.clearInterval(p.typeTimer);
+      p.typeTimer = null;
+    }
+    if (s.prefill === p) p.typing = false;
+  }
+
+  function typePrefillStep(s, p) {
+    if (!s || s.prefill !== p || p.done || !p.typing) {
+      if (p) stopPrefillTyping(s, p);
+      return;
+    }
+    if (!s.term || !s.ws || s.ws.readyState !== 1) {
+      stopPrefillTyping(s, p);
+      return;
+    }
+    var chars = p.chars || [];
+    if (p.typeIndex >= chars.length) {
+      stopPrefillTyping(s, p);
+      p.typingFinishedAt = Date.now();
+      p.lastInjectedAt = p.typingFinishedAt;
+      return;
+    }
+    var chunk = "";
+    var take = p.chunkSize || 1;
+    while (take > 0 && p.typeIndex < chars.length) {
+      var ch = chars[p.typeIndex];
+      if (ch === "\n") {
+        // Always send newline (Ctrl+J) in its own frame so it never merges with
+        // adjacent text in a paste-like burst.
+        if (!chunk.length) {
+          chunk = ch;
+          p.typeIndex++;
+        }
+        break;
+      }
+      chunk += ch;
+      p.typeIndex++;
+      take--;
+    }
+    if (chunk) sendInput(s, chunk);
+    if (p.typeIndex >= chars.length) {
+      stopPrefillTyping(s, p);
+      p.typingFinishedAt = Date.now();
+      p.lastInjectedAt = p.typingFinishedAt;
+    }
+  }
+
   function injectPrefill(s, p) {
     if (!s || !p || p.done || !s.term || s.mode !== "shell") return;
     p.attempts = (p.attempts || 0) + 1;
-    p.lastInjectedAt = Date.now();
+    p.lastInjectedAt = 0;
+    p.typingFinishedAt = 0;
     p.visibleSince = 0;
-    var text = String(p.text || "");
-    var bracketed = false;
-    try { bracketed = !!(s.term.modes && s.term.modes.bracketedPasteMode); } catch (e) {}
-    // Without bracketed-paste support, flatten newlines so a fallback paste
-    // cannot submit the draft line by line.
-    if (!bracketed) text = text.replace(/\r?\n/g, " ");
-    try {
-      s.pasting = true;
-      try {
-        s.term.paste(text);
-      } catch (e) {
-        if (bracketed) {
-          sendInput(s, "\u001b[200~" + text.replace(/\r?\n/g, "\r") + "\u001b[201~");
-        } else {
-          sendInput(s, text);
-        }
-      }
-    } finally {
-      s.pasting = false;
-    }
+    var text = normalizePrefillText(p.text || "");
+    // Type real keystrokes instead of bracketed paste so TUIs keep the draft
+    // editable as normal prompt text (no "Pasted text" blob). Keep pacing fast
+    // but visible; long contexts use slightly larger chunks to finish quickly.
+    var chars = Array.from(text);
+    p.chars = chars;
+    p.typeIndex = 0;
+    p.chunkSize = Math.max(1, Math.min(12, Math.ceil(chars.length / 600)));
+    p.typing = true;
+    if (p.typeTimer) window.clearInterval(p.typeTimer);
+    p.typeTimer = window.setInterval(function () { typePrefillStep(s, p); }, 4);
+  }
+
+  function clearTypedPrefill(s, p) {
+    if (!p || !p.typeIndex) return;
+    // Backspace over whatever was typed before a retry so a startup dialog
+    // that swallowed (or a late redraw that cleared) the draft cannot leave
+    // duplicated context behind.
+    var count = p.typeIndex;
+    var bs = new Array(count + 1).join("\u007f");
+    sendInput(s, bs);
   }
 
   function tickPrefill(s, p) {
@@ -463,6 +551,7 @@
       return;
     }
     if (!s.term || !s.ws || s.ws.readyState !== 1) return;
+    if (p.typing) return;
     var now = Date.now();
     if (p.lastInjectedAt) {
       if (prefillVisible(s, p)) {
@@ -476,11 +565,16 @@
       } else {
         p.visibleSince = 0;
       }
-      // A startup dialog/modal may have swallowed the paste, or an early paste
-      // may have been cleared by a late startup redraw; retry until it sticks.
-      if (now - p.lastInjectedAt >= 2200) {
-        p.visibleSince = 0;
-        injectPrefill(s, p);
+      // A startup dialog/modal may have swallowed the keystrokes, or a late
+      // startup redraw may have cleared them; clear and retype a couple times
+      // before giving up so the draft is never duplicated or typed forever.
+      if (p.typingFinishedAt && now - p.typingFinishedAt >= 3200) {
+        if ((p.attempts || 0) < 3) {
+          clearTypedPrefill(s, p);
+          injectPrefill(s, p);
+        } else if (now - p.typingFinishedAt >= 6000) {
+          finishPrefill(s, p);
+        }
       }
       return;
     }
@@ -496,8 +590,8 @@
     } else {
       p.readySince = 0;
     }
-    // Wait until the full-screen TUI/paste mode is up and output has settled
-    // so the draft lands in the composer rather than during startup.
+    // Wait until the full-screen TUI is up and output has settled so the draft
+    // lands in the composer rather than during startup.
     if (p.readySince && now - p.readySince >= 700 && p.lastDataAt && now - p.lastDataAt >= 900) {
       injectPrefill(s, p);
       return;
@@ -1029,13 +1123,19 @@
       keyboardFocusAllowed: false,
       prefill: prefillText ? {
         text: prefillText,
-        marker: prefillText.split(/\r?\n/)[0].slice(0, 28),
+        samples: prefillSamples(prefillText),
         done: false,
         timer: null,
+        typeTimer: null,
+        typing: false,
+        chars: [],
+        typeIndex: 0,
+        chunkSize: 1,
         startedAt: 0,
         readySince: 0,
         lastDataAt: 0,
         lastInjectedAt: 0,
+        typingFinishedAt: 0,
         visibleSince: 0,
         attempts: 0
       } : null
