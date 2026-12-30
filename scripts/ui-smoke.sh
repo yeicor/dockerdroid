@@ -293,6 +293,26 @@ if [[ "$ROOTED" == "1" ]]; then
   adb_cmd shell input keyevent 4
   assert_text "Resources" 10
 
+  # Container details expose archive copy in/out, monitor and lifecycle controls.
+  tap_text "Details"
+  assert_text "Copy out" 10
+  assert_text "Copy in" 10
+  shot 11d_rooted_container_detail
+  tap_text "Copy out"
+  assert_text "Copy from container" 10
+  assert_text "Save tar" 10
+  shot 11e_rooted_container_copy_out
+  tap_text "Cancel"
+  assert_text "Copy out" 10
+  tap_text "Copy in"
+  assert_text "Copy to container" 10
+  assert_text "Choose tar" 10
+  shot 11f_rooted_container_copy_in
+  tap_text "Cancel"
+  assert_text "Copy out" 10
+  tap_text "Close"
+  assert_text "Resources" 10
+
   # Open the first available container log tab, if any.
   if dump_ui && coords="$(find_node "Logs")" && [[ -n "$coords" ]]; then
     # shellcheck disable=SC2086

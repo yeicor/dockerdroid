@@ -555,6 +555,8 @@ fun ContainerDetailDialog(
     var commitPause by remember(target.id) { mutableStateOf(true) }
     var showExec by remember(target.id) { mutableStateOf(false) }
     var showChanges by remember(target.id) { mutableStateOf(false) }
+    var showCopyOut by remember(target.id) { mutableStateOf(false) }
+    var showCopyIn by remember(target.id) { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/x-tar")
@@ -741,6 +743,24 @@ fun ContainerDetailDialog(
                             color = AccentBlue,
                             enabled = busyAction == null,
                             onClick = { showChanges = true },
+                        )
+                        CompactAction(
+                            text = "Copy out",
+                            color = AccentBlue,
+                            enabled = busyAction == null,
+                            onClick = {
+                                actionError = null
+                                showCopyOut = true
+                            },
+                        )
+                        CompactAction(
+                            text = "Copy in",
+                            color = AccentBlue,
+                            enabled = busyAction == null,
+                            onClick = {
+                                actionError = null
+                                showCopyIn = true
+                            },
                         )
                         CompactAction(
                             text = "Export",
@@ -1027,6 +1047,34 @@ fun ContainerDetailDialog(
             api = api,
             container = target,
             onDismiss = { showChanges = false },
+        )
+    }
+
+    if (showCopyOut && api != null) {
+        ContainerCopyOutDialog(
+            api = api,
+            container = target,
+            onDismiss = { showCopyOut = false },
+            onCopied = { notice ->
+                showCopyOut = false
+                actionError = null
+                actionNotice = notice
+            },
+        )
+    }
+
+    if (showCopyIn && api != null) {
+        ContainerCopyInDialog(
+            api = api,
+            container = target,
+            onDismiss = { showCopyIn = false },
+            onCopied = { notice ->
+                showCopyIn = false
+                actionError = null
+                actionNotice = notice
+                refreshTick++
+                onChanged()
+            },
         )
     }
 

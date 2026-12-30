@@ -232,8 +232,8 @@ fun ResourcesScreen(
         refreshTick++
     }
 
-    fun doPull() {
-        val ref = pullRef.trim()
+    fun pullImageRef(rawRef: String) {
+        val ref = rawRef.trim()
         if (ref.isEmpty()) {
             error = "Enter an image reference"
             return
@@ -261,6 +261,8 @@ fun ResourcesScreen(
             }
         }
     }
+
+    fun doPull() = pullImageRef(pullRef)
 
     val loadImageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -1068,6 +1070,14 @@ fun ResourcesScreen(
                                                 saveImageLauncher.launch(archiveFileName("image", ref))
                                             },
                                         )
+                                        if (img.repoTags.isNotEmpty()) {
+                                            CompactAction(
+                                                text = "Pull latest",
+                                                color = AccentBlue,
+                                                enabled = !pulling && !imageTransferBusy,
+                                                onClick = { pullImageRef(img.repoTags.first()) },
+                                            )
+                                        }
                                         if (assistantReady) {
                                             CompactAction(
                                                 text = "Assistant",
@@ -1823,7 +1833,7 @@ fun ResourcesScreen(
                                             onClick = { detailNetwork = network },
                                         )
                                         CompactAction(
-                                            text = "Connect",
+                                            text = "Manage",
                                             color = AccentBlue,
                                             enabled = busyNetwork == null,
                                             onClick = { connectionsFor = network },
@@ -2250,7 +2260,7 @@ fun ResourcesScreen(
                             },
                         )
                         CompactAction(
-                            text = "Connect",
+                            text = "Manage connections",
                             color = AccentBlue,
                             onClick = {
                                 detailNetwork = null

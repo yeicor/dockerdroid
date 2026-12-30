@@ -1087,6 +1087,41 @@ class EngineApi(val handshake: Handshake) {
         )
     }
 
+    /** Streams a file or directory from a container as a tar archive to [dest]. Does not close [dest]. */
+    fun downloadContainerArchive(ref: String, containerPath: String, dest: java.io.OutputStream) {
+        downloadStream(
+            path = "/v1/containers/${seg(ref)}/archive?path=${seg(containerPath)}",
+            dest = dest,
+            timeoutMs = 900_000,
+            accept = "application/x-tar, application/json",
+        )
+    }
+
+    /** Uploads a tar archive stream and extracts it into [containerPath] inside the container. */
+    fun uploadContainerArchive(ref: String, containerPath: String, input: java.io.InputStream) {
+        val conn = open(
+            "/v1/containers/${seg(ref)}/archive?path=${seg(containerPath)}",
+            "PUT",
+            900_000,
+        )
+        conn.setRequestProperty("Content-Type", "application/x-tar")
+        conn.setRequestProperty("Accept", "application/json")
+        try {
+            conn.doOutput = true
+            conn.setChunkedStreamingMode(64 * 1024)
+            conn.outputStream.use { out -> input.copyTo(out, 64 * 1024) }
+            finish(conn)
+        } catch (e: EngineApiException) {
+            throw e
+        } catch (e: IOException) {
+            try {
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+            throw e
+        }
+    }
+
     fun execRun(
         containerId: String,
         cmd: List<String>,

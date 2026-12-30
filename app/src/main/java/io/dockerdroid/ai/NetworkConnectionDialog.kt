@@ -73,7 +73,7 @@ fun NetworkConnectionDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Network · ${network.name}",
+                    text = "Connections · ${network.name}",
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

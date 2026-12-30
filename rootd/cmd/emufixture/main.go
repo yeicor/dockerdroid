@@ -6,17 +6,21 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -218,6 +222,8 @@ func (f *fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/containers", f.handleContainers)
 	mux.HandleFunc("GET /v1/containers/{ref}", f.handleContainer)
 	mux.HandleFunc("GET /v1/containers/{ref}/logs", f.handleContainerLogs)
+	mux.HandleFunc("GET /v1/containers/{ref}/archive", f.handleContainerArchiveGet)
+	mux.HandleFunc("PUT /v1/containers/{ref}/archive", f.handleContainerArchivePut)
 	mux.HandleFunc("POST /v1/containers/{ref}/exec", f.handleExec)
 	mux.HandleFunc("GET /v1/compose/projects", f.handleCompose)
 	mux.HandleFunc("GET /v1/compose/projects/{name}", f.handleComposeGet)
@@ -595,6 +601,102 @@ func (f *fixture) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
 		// Lines already carry an RFC3339 prefix; the UI displays them as-is.
 	}
 	_, _ = w.Write([]byte(text))
+}
+
+func (f *fixture) hasContainer(ref string) bool {
+	for _, c := range f.containers() {
+		if c["id"] == ref || c["name"] == ref {
+			return true
+		}
+	}
+	return false
+}
+
+func fixtureArchivePath(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.ContainsRune(raw, 0) {
+		return "", fmt.Errorf("container path must be absolute (start with /)")
+	}
+	return path.Clean(raw), nil
+}
+
+func fixtureArchiveName(ref, archivePath string) string {
+	base := path.Base(archivePath)
+	if base == "/" || base == "." || base == "" {
+		base = "root"
+	}
+	sanitize := func(value string) string {
+		var b strings.Builder
+		for _, ch := range value {
+			switch {
+			case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9', ch == '.', ch == '-', ch == '_':
+				b.WriteRune(ch)
+			default:
+				b.WriteByte('_')
+			}
+		}
+		return strings.Trim(b.String(), "_.-")
+	}
+	return fmt.Sprintf("container-%s-%s.tar", sanitize(ref), sanitize(base))
+}
+
+func (f *fixture) handleContainerArchiveGet(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	if !f.hasContainer(ref) {
+		writeErr(w, http.StatusNotFound, "container not found")
+		return
+	}
+	archivePath, err := fixtureArchivePath(r.URL.Query().Get("path"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	base := path.Base(archivePath)
+	if base == "/" || base == "." {
+		base = "root"
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	content := []byte("DockerDroid UI fixture archive for " + archivePath + "\n")
+	if err := tw.WriteHeader(&tar.Header{
+		Name:    base,
+		Mode:    0o644,
+		Size:    int64(len(content)),
+		ModTime: time.Unix(1767085800, 0),
+	}); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := tw.Write(content); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := tw.Close(); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fixtureArchiveName(ref, archivePath)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+func (f *fixture) handleContainerArchivePut(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	if !f.hasContainer(ref) {
+		writeErr(w, http.StatusNotFound, "container not found")
+		return
+	}
+	archivePath, err := fixtureArchivePath(r.URL.Query().Get("path"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": archivePath})
 }
 
 func (f *fixture) handleCompose(w http.ResponseWriter, r *http.Request) {
