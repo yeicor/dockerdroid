@@ -145,6 +145,28 @@ data class ImagePushResult(
     val output: String,
 )
 
+data class ImageLoadResult(
+    val output: String,
+    val loaded: List<String>,
+)
+
+data class ContainerChange(
+    val path: String,
+    val kind: String,
+    val kindCode: Int,
+)
+
+data class ExecRunResult(
+    val output: String,
+    val exitCode: Int,
+    val truncated: Boolean,
+)
+
+data class AuthCredential(
+    val registry: String,
+    val username: String,
+)
+
 data class SystemUsage(
     val layersSize: Long,
     val images: Int,
@@ -815,6 +837,76 @@ class EngineApi(val handshake: Handshake) {
         )
     }
 
+    private fun streamError(conn: HttpURLConnection, code: Int): EngineApiException {
+        val text = try {
+            conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        val msg = try {
+            JSONObject(text).optString("error", "")
+        } catch (_: Exception) {
+            ""
+        }
+        return EngineApiException(msg.ifBlank { text.ifBlank { "HTTP $code" } }, code)
+    }
+
+    private fun downloadStream(
+        path: String,
+        dest: java.io.OutputStream,
+        timeoutMs: Int,
+        accept: String,
+    ) {
+        val conn = open(path, "GET", timeoutMs)
+        conn.setRequestProperty("Accept", accept)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw streamError(conn, code)
+            conn.inputStream.use { input -> input.copyTo(dest, 64 * 1024) }
+        } catch (e: EngineApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw e
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** Streams a Docker image archive tar to [dest]. Does not close [dest]. */
+    fun saveImage(ref: String, dest: java.io.OutputStream) {
+        downloadStream(
+            path = "/v1/images/save?ref=${seg(ref)}",
+            dest = dest,
+            timeoutMs = 900_000,
+            accept = "application/x-tar, application/json",
+        )
+    }
+
+    /** Streams an image tar from [input] into Docker and returns the load summary. */
+    fun loadImage(input: java.io.InputStream, quiet: Boolean = false): ImageLoadResult {
+        val conn = open("/v1/images/load?quiet=${if (quiet) 1 else 0}", "POST", 900_000)
+        conn.setRequestProperty("Content-Type", "application/x-tar")
+        conn.setRequestProperty("Accept", "application/json")
+        try {
+            conn.doOutput = true
+            conn.setChunkedStreamingMode(64 * 1024)
+            conn.outputStream.use { out -> input.copyTo(out, 64 * 1024) }
+            val o = JSONObject(finish(conn))
+            return ImageLoadResult(
+                output = o.str("output"),
+                loaded = o.arrayVal("loaded").strings(),
+            )
+        } catch (e: EngineApiException) {
+            throw e
+        } catch (e: IOException) {
+            try {
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+            throw e
+        }
+    }
+
     fun tagImage(source: String, target: String): ImageInfo {
         val body = JSONObject().put("source", source).put("target", target)
         val resp = JSONObject(request("POST", "/v1/images/tag", body, timeoutMs = 60_000))
@@ -958,6 +1050,55 @@ class EngineApi(val handshake: Handshake) {
         if (author.isNotBlank()) body.put("author", author)
         val resp = JSONObject(request("POST", "/v1/containers/${seg(ref)}/commit", body, timeoutMs = 120_000))
         return parseImage(resp.getJSONObject("image"))
+    }
+
+    fun containerChanges(ref: String): List<ContainerChange> {
+        val arr = JSONObject(
+            request("GET", "/v1/containers/${seg(ref)}/changes", timeoutMs = 60_000)
+        ).arrayVal("changes")
+        val out = ArrayList<ContainerChange>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            out.add(
+                ContainerChange(
+                    path = item.str("path"),
+                    kind = item.str("kind"),
+                    kindCode = item.optInt("kindCode"),
+                )
+            )
+        }
+        return out
+    }
+
+    /** Streams the container filesystem diff tar to [dest]. Does not close [dest]. */
+    fun exportContainer(ref: String, dest: java.io.OutputStream) {
+        downloadStream(
+            path = "/v1/containers/${seg(ref)}/export",
+            dest = dest,
+            timeoutMs = 900_000,
+            accept = "application/x-tar, application/json",
+        )
+    }
+
+    fun execRun(
+        containerId: String,
+        cmd: List<String>,
+        workdir: String = "",
+        env: List<String> = emptyList(),
+        user: String = "",
+    ): ExecRunResult {
+        val body = JSONObject().put("cmd", JSONArray(cmd))
+        if (workdir.isNotBlank()) body.put("workdir", workdir)
+        if (env.isNotEmpty()) body.put("env", JSONArray(env))
+        if (user.isNotBlank()) body.put("user", user)
+        val o = JSONObject(
+            request("POST", "/v1/containers/${seg(containerId)}/exec/run", body, timeoutMs = 150_000)
+        )
+        return ExecRunResult(
+            output = o.str("output"),
+            exitCode = o.optInt("exitCode", -1),
+            truncated = o.boolVal("truncated"),
+        )
     }
 
     fun listComposeProjects(): List<ComposeProject> {
@@ -1149,6 +1290,7 @@ class EngineApi(val handshake: Handshake) {
         openStdin: Boolean = true,
         workdir: String = "",
         env: List<String> = emptyList(),
+        user: String = "",
     ): SessionInfo {
         val body = JSONObject()
             .put("cmd", JSONArray(cmd))
@@ -1156,6 +1298,7 @@ class EngineApi(val handshake: Handshake) {
             .put("openStdin", openStdin)
         if (workdir.isNotBlank()) body.put("workdir", workdir)
         if (env.isNotEmpty()) body.put("env", JSONArray(env))
+        if (user.isNotBlank()) body.put("user", user)
         val resp = JSONObject(request("POST", "/v1/containers/${seg(containerId)}/exec", body))
         return parseSession(resp.getJSONObject("session"))
     }
@@ -1184,6 +1327,25 @@ class EngineApi(val handshake: Handshake) {
                 .put("username", username)
                 .put("password", password)
         )
+    }
+
+    fun listAuthCredentials(): List<AuthCredential> {
+        val arr = JSONObject(request("GET", "/v1/auth")).arrayVal("credentials")
+        val out = ArrayList<AuthCredential>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            out.add(
+                AuthCredential(
+                    registry = item.str("registry"),
+                    username = item.str("username"),
+                )
+            )
+        }
+        return out
+    }
+
+    fun removeAuthCredential(registry: String) {
+        setAuth(registry, "", "")
     }
 
     fun secureSessionStatus(): SecureSessionStatus =

@@ -140,6 +140,51 @@ func TestBuildContainerUpdateBody(t *testing.T) {
 	}
 }
 
+func TestNormalizeExecRunRequest(t *testing.T) {
+	req := execRunRequest{
+		Cmd:     []string{"/bin/sh", "-c", "echo hi"},
+		Workdir: " /app ",
+		User:    "1000",
+		Env:     []string{" A=1 ", "", "B="},
+	}
+	if err := normalizeExecRunRequest(&req); err != nil {
+		t.Fatalf("normalizeExecRunRequest() error: %v", err)
+	}
+	if req.Workdir != "/app" || req.User != "1000" || !reflect.DeepEqual(req.Env, []string{"A=1", "B="}) {
+		t.Fatalf("normalized request = %#v", req)
+	}
+	badCases := []execRunRequest{
+		{},
+		{Cmd: []string{"a\x00b"}},
+		{Cmd: []string{"echo"}, Workdir: "relative"},
+		{Cmd: []string{"echo"}, User: "bad\nuser"},
+		{Cmd: []string{"echo"}, Env: []string{"NOEQUALS"}},
+	}
+	for _, bad := range badCases {
+		if err := normalizeExecRunRequest(&bad); err == nil {
+			t.Fatalf("normalizeExecRunRequest(%#v) expected error", bad)
+		}
+	}
+}
+
+func TestMapContainerChanges(t *testing.T) {
+	got := mapContainerChanges([]map[string]any{
+		{"Path": "/etc/hosts", "Kind": float64(0)},
+		{"Path": "/tmp/new", "Kind": float64(1)},
+		{"Path": "/old", "Kind": float64(2)},
+		{"Path": "", "Kind": float64(0)},
+	})
+	if len(got) != 3 {
+		t.Fatalf("mapContainerChanges() = %#v", got)
+	}
+	if got[0]["kind"] != "modified" || got[1]["kind"] != "added" || got[2]["kind"] != "deleted" {
+		t.Fatalf("kinds = %#v", got)
+	}
+	if got[0]["path"] != "/etc/hosts" || got[0]["kindCode"] != 0 {
+		t.Fatalf("first change = %#v", got[0])
+	}
+}
+
 func TestMapContainerPruneResult(t *testing.T) {
 	deleted, reclaimed := mapContainerPruneResult(map[string]any{
 		"ContainersDeleted": []any{"old-1", "old-2"},

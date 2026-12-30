@@ -27,6 +27,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +84,10 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
     var registry by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var authCredentials by remember { mutableStateOf<List<AuthCredential>>(emptyList()) }
+    var authLoading by remember { mutableStateOf(false) }
+    var authError by remember { mutableStateOf<String?>(null) }
+    var authReload by remember { mutableStateOf(0) }
     var autoStart by remember { mutableStateOf(AppPrefs.autoStart(context)) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -96,6 +101,29 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull().orEmpty()
+    }
+
+    LaunchedEffect(running?.handshake, authReload) {
+        val active = running
+        if (active == null) {
+            authCredentials = emptyList()
+            authError = null
+            authLoading = false
+            return@LaunchedEffect
+        }
+        authLoading = true
+        authError = null
+        try {
+            authCredentials = withContext(Dispatchers.IO) {
+                EngineApi(active.handshake).listAuthCredentials()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            authError = e.message ?: e.toString()
+        } finally {
+            authLoading = false
+        }
     }
 
     Column(
@@ -411,12 +439,18 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                         scope.launch {
                             busy = true
                             try {
+                                val removing = username.isBlank() && password.isBlank()
                                 withContext(Dispatchers.IO) {
                                     EngineApi(running.handshake).setAuth(registry.trim(), username, password)
                                 }
                                 password = ""
-                                message = "Saved registry credentials"
+                                message = if (removing) {
+                                    "Removed registry credentials for ${registry.trim()}"
+                                } else {
+                                    "Saved registry credentials"
+                                }
                                 error = null
+                                authReload++
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -428,6 +462,79 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                     }
                 },
             ) { Text("Save credentials") }
+            Text(
+                "Saved credentials (secrets hidden)",
+                fontSize = 11.sp,
+                color = DimText,
+            )
+            if (running == null) {
+                Text(
+                    "Start the engine to view or remove saved credentials.",
+                    fontSize = 11.sp,
+                    color = DimText,
+                )
+            } else {
+                if (authLoading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                authError?.let { NoticeBanner(it, ErrRed) }
+                if (!authLoading && authCredentials.isEmpty() && authError == null) {
+                    Text(
+                        "No saved registry credentials.",
+                        fontSize = 11.sp,
+                        color = DimText,
+                    )
+                }
+                authCredentials.forEach { cred ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = cred.registry,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = cred.username.ifBlank { "(token)" },
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        CompactAction(
+                            text = "Remove",
+                            color = ErrRed,
+                            enabled = !busy,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            EngineApi(running.handshake)
+                                                .removeAuthCredential(cred.registry)
+                                        }
+                                        message = "Removed registry credentials for ${cred.registry}"
+                                        error = null
+                                        authReload++
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        error = e.message ?: e.toString()
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
         }
 
         CollapsibleCard("Engine log", initiallyExpanded = false) {

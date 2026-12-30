@@ -1,5 +1,7 @@
 package io.dockerdroid.ai
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -115,6 +117,8 @@ fun ResourcesScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var showBuild by remember { mutableStateOf(false) }
     var showPrune by remember { mutableStateOf(false) }
+    var imageTransferBusy by remember { mutableStateOf(false) }
+    var pendingImageSave by remember { mutableStateOf<ImageInfo?>(null) }
     var imageDetailsFor by remember { mutableStateOf<ImageInfo?>(null) }
     var tagForImage by remember { mutableStateOf<ImageInfo?>(null) }
     var pendingImageRemove by remember { mutableStateOf<ImageInfo?>(null) }
@@ -244,6 +248,78 @@ fun ResourcesScreen(
                 message = null
             } finally {
                 pulling = false
+            }
+        }
+    }
+
+    val loadImageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val active = api
+        if (active == null) {
+            error = "Start the engine first"
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            imageTransferBusy = true
+            error = null
+            message = "Loading image archive…"
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Could not open the selected archive")
+                    input.use { active.loadImage(it) }
+                }
+                val loaded = result.loaded.joinToString(", ")
+                message = if (loaded.isNotBlank()) "Loaded $loaded" else "Image archive loaded"
+                if (result.output.isNotBlank()) {
+                    outputDialog = OutputDialogData("Image load", result.output)
+                }
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+                message = null
+            } finally {
+                imageTransferBusy = false
+            }
+        }
+    }
+
+    val saveImageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/x-tar")
+    ) { uri ->
+        val img = pendingImageSave
+        pendingImageSave = null
+        if (uri == null || img == null) return@rememberLauncherForActivityResult
+        val active = api
+        if (active == null) {
+            error = "Start the engine first"
+            return@rememberLauncherForActivityResult
+        }
+        val ref = img.repoTags.firstOrNull() ?: img.id
+        scope.launch {
+            imageTransferBusy = true
+            error = null
+            message = "Saving $ref…"
+            try {
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Could not open the destination file")
+                    output.use { active.saveImage(ref, it) }
+                }
+                val destination = displayNameForUri(context, uri) ?: "selected file"
+                message = "Saved $ref to $destination"
+                refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+                message = null
+            } finally {
+                imageTransferBusy = false
             }
         }
     }
@@ -723,7 +799,7 @@ fun ResourcesScreen(
         }
 
         if (section == ResourceSection.Images) {
-            SectionCard("Pull image") {
+            SectionCard("Pull or load image") {
                 OutlinedTextField(
                     value = pullRef,
                     onValueChange = { pullRef = it },
@@ -732,26 +808,36 @@ fun ResourcesScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    text = "DockerDroid runs native linux/arm64 images only; other platforms are rejected (no emulation).",
+                    text = "DockerDroid runs native linux/arm64 images only; other platforms are rejected (no emulation). Load accepts docker save tar archives.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Button(onClick = { doPull() }, enabled = !pulling) {
+                    Button(onClick = { doPull() }, enabled = !pulling && !imageTransferBusy) {
                         Text(if (pulling) "Pulling…" else "Pull")
                     }
                     CompactAction(
                         text = if (assistantProvider == AssistantProvider.NONE) "OpenCode image"
                         else "${assistantProvider.label} image",
                         onClick = { pullRef = AppPrefs.assistantImage(context, assistantProvider) },
-                        enabled = !pulling,
+                        enabled = !pulling && !imageTransferBusy,
+                    )
+                    CompactAction(
+                        text = "Load tar",
+                        color = AccentBlue,
+                        enabled = !pulling && !imageTransferBusy,
+                        onClick = {
+                            loadImageLauncher.launch(
+                                arrayOf("application/x-tar", "application/octet-stream", "*/*")
+                            )
+                        },
                     )
                 }
-                if (pulling) {
+                if (pulling || imageTransferBusy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -841,6 +927,16 @@ fun ResourcesScreen(
                                             text = "Tag",
                                             color = AccentBlue,
                                             onClick = { tagForImage = img },
+                                        )
+                                        CompactAction(
+                                            text = "Save",
+                                            color = AccentBlue,
+                                            enabled = !imageTransferBusy,
+                                            onClick = {
+                                                pendingImageSave = img
+                                                val ref = img.repoTags.firstOrNull() ?: img.id
+                                                saveImageLauncher.launch(archiveFileName("image", ref))
+                                            },
                                         )
                                         if (assistantReady) {
                                             CompactAction(

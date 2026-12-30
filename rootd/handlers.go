@@ -47,11 +47,15 @@ func (b *bridge) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/containers/{ref}/stats", b.handleContainerStats)
 	mux.HandleFunc("GET /v1/containers/{ref}/top", b.handleContainerTop)
 	mux.HandleFunc("POST /v1/containers/{ref}/exec", b.handleContainerExec)
+	mux.HandleFunc("POST /v1/containers/{ref}/exec/run", b.handleContainerExecRun)
+	mux.HandleFunc("GET /v1/containers/{ref}/changes", b.handleContainerChanges)
+	mux.HandleFunc("GET /v1/containers/{ref}/export", b.handleContainerExport)
 	mux.HandleFunc("GET /v1/sessions", b.handleSessionsList)
 	mux.HandleFunc("GET /v1/sessions/{id}", b.handleSessionGet)
 	mux.HandleFunc("DELETE /v1/sessions/{id}", b.handleSessionKill)
 	mux.HandleFunc("GET /v1/sessions/{id}/attach", b.handleSessionAttach)
 	mux.HandleFunc("POST /v1/dns", b.handleDNS)
+	mux.HandleFunc("GET /v1/auth", b.handleAuthList)
 	mux.HandleFunc("POST /v1/auth", b.handleAuth)
 	mux.HandleFunc("GET /v1/secure-session/status", b.handleSecureSessionStatus)
 	mux.HandleFunc("POST /v1/secure-session/configure", b.handleSecureSessionConfigure)
@@ -1089,6 +1093,7 @@ type execRequest struct {
 	OpenStdin bool     `json:"openStdin"`
 	Workdir   string   `json:"workdir"`
 	Env       []string `json:"env"`
+	User      string   `json:"user"`
 }
 
 func (b *bridge) handleContainerExec(w http.ResponseWriter, r *http.Request) {
@@ -1115,6 +1120,9 @@ func (b *bridge) handleContainerExec(w http.ResponseWriter, r *http.Request) {
 	if len(req.Env) > 0 {
 		body["Env"] = req.Env
 	}
+	if user := strings.TrimSpace(req.User); user != "" {
+		body["User"] = user
+	}
 	var resp struct {
 		Id string `json:"Id"`
 	}
@@ -1139,6 +1147,221 @@ func (b *bridge) handleContainerExec(w http.ResponseWriter, r *http.Request) {
 	b.sessions[sess.ID] = sess
 	b.sessionsMu.Unlock()
 	writeJSON(w, http.StatusCreated, map[string]any{"session": sess.view()})
+}
+
+const (
+	maxExecRunArgs     = 64
+	maxExecArgLen      = 8192
+	maxExecEnvEntries  = 64
+	maxExecOutputBytes = 2 << 20
+	execRunTimeout     = 120 * time.Second
+)
+
+type execRunRequest struct {
+	Cmd     []string `json:"cmd"`
+	Workdir string   `json:"workdir"`
+	Env     []string `json:"env"`
+	User    string   `json:"user"`
+}
+
+func normalizeExecRunRequest(req *execRunRequest) error {
+	if len(req.Cmd) == 0 {
+		return errors.New("cmd is required")
+	}
+	if len(req.Cmd) > maxExecRunArgs {
+		return fmt.Errorf("too many command arguments (max %d)", maxExecRunArgs)
+	}
+	for i, arg := range req.Cmd {
+		if strings.ContainsRune(arg, 0) || len(arg) > maxExecArgLen {
+			return fmt.Errorf("invalid command argument %d", i)
+		}
+	}
+	req.Workdir = strings.TrimSpace(req.Workdir)
+	if req.Workdir != "" {
+		if len(req.Workdir) > 1024 || strings.ContainsAny(req.Workdir, "\x00\r\n") ||
+			!strings.HasPrefix(req.Workdir, "/") {
+			return errors.New("workdir must be an absolute path")
+		}
+	}
+	req.User = strings.TrimSpace(req.User)
+	if strings.ContainsAny(req.User, "\x00\r\n") || len(req.User) > 128 {
+		return errors.New("invalid user")
+	}
+	if len(req.Env) > maxExecEnvEntries {
+		return fmt.Errorf("too many environment entries (max %d)", maxExecEnvEntries)
+	}
+	env := make([]string, 0, len(req.Env))
+	for _, raw := range req.Env {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		if strings.ContainsAny(entry, "\x00\r\n") || len(entry) > maxExecArgLen {
+			return errors.New("invalid environment entry")
+		}
+		if eq := strings.IndexByte(entry, '='); eq <= 0 {
+			return fmt.Errorf("environment entry must be KEY=VALUE: %s", entry)
+		}
+		env = append(env, entry)
+	}
+	req.Env = env
+	return nil
+}
+
+func (b *bridge) handleContainerExecRun(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	var req execRunRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if err := normalizeExecRunRequest(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	body := map[string]any{
+		"AttachStdin":  false,
+		"AttachStdout": true,
+		"AttachStderr": true,
+		"Tty":          false,
+		"Cmd":          req.Cmd,
+	}
+	if req.Workdir != "" {
+		body["WorkingDir"] = req.Workdir
+	}
+	if len(req.Env) > 0 {
+		body["Env"] = req.Env
+	}
+	if req.User != "" {
+		body["User"] = req.User
+	}
+	var created struct {
+		Id string `json:"Id"`
+	}
+	if _, _, err := b.d.doJSON(20*time.Second, "POST", "/containers/"+url.PathEscape(ref)+"/exec", body, &created); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	if created.Id == "" {
+		writeErr(w, http.StatusInternalServerError, "Docker did not return an exec id")
+		return
+	}
+	raw, br, err := b.dialExecStart(created.Id, false)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	_ = raw.SetDeadline(time.Now().Add(execRunTimeout))
+	stream := &dockerStreamReader{r: br}
+	data, readErr := io.ReadAll(io.LimitReader(stream, maxExecOutputBytes+1))
+	truncated := len(data) > maxExecOutputBytes
+	if truncated {
+		data = data[:maxExecOutputBytes]
+	}
+	exitCode := 0
+	if truncated {
+		b.killExecProcess(created.Id)
+		exitCode = -1
+	} else if readErr != nil {
+		if info, ierr := b.inspectExec(created.Id); ierr == nil && !info.Running {
+			exitCode = info.ExitCode
+		} else {
+			b.killExecProcess(created.Id)
+			exitCode = -1
+		}
+	} else {
+		exitCode = b.waitExecExit(created.Id, 5*time.Second)
+		if exitCode < 0 {
+			b.killExecProcess(created.Id)
+		}
+	}
+	_ = raw.Close()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"output":    strings.ToValidUTF8(string(data), "\uFFFD"),
+		"exitCode":  exitCode,
+		"truncated": truncated,
+	})
+}
+
+func containerChangeKind(code int) string {
+	switch code {
+	case 0:
+		return "modified"
+	case 1:
+		return "added"
+	case 2:
+		return "deleted"
+	default:
+		return "changed"
+	}
+}
+
+func mapContainerChanges(raw []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		path := asString(item["Path"])
+		if path == "" {
+			continue
+		}
+		code := int(asNum(item["Kind"]))
+		out = append(out, map[string]any{
+			"path":     path,
+			"kind":     containerChangeKind(code),
+			"kindCode": code,
+		})
+	}
+	return out
+}
+
+func archiveFileName(prefix, ref string) string {
+	var b strings.Builder
+	for _, ch := range strings.TrimSpace(ref) {
+		switch {
+		case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9', ch == '.', ch == '-', ch == '_':
+			b.WriteRune(ch)
+		default:
+			b.WriteByte('_')
+		}
+		if b.Len() >= 80 {
+			break
+		}
+	}
+	name := strings.Trim(b.String(), "._-")
+	if name == "" {
+		name = "archive"
+	}
+	return prefix + "-" + name + ".tar"
+}
+
+func (b *bridge) handleContainerChanges(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	var raw []map[string]any
+	if _, _, err := b.d.doJSON(30*time.Second, "GET", "/containers/"+url.PathEscape(ref)+"/changes", nil, &raw); err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"changes": mapContainerChanges(raw)})
+}
+
+func (b *bridge) handleContainerExport(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+	resp, err := b.d.doRaw(ctx, "GET", "/containers/"+url.PathEscape(ref)+"/export", nil, nil)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+		writeDockerErr(w, &dockerStatusError{Status: resp.StatusCode, Message: dockerErrorMessage(data, resp.StatusCode)})
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, archiveFileName("container", ref)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, resp.Body)
 }
 
 func (b *bridge) getSession(id string) *execSession {
@@ -1247,6 +1470,14 @@ func (b *bridge) handleDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (b *bridge) handleAuthList(w http.ResponseWriter, r *http.Request) {
+	creds := b.auth.list()
+	if creds == nil {
+		creds = []authCredentialSummary{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"credentials": creds})
 }
 
 func (b *bridge) handleAuth(w http.ResponseWriter, r *http.Request) {

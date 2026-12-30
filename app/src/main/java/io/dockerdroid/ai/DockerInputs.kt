@@ -79,3 +79,16 @@ fun splitCommandTokens(input: String): List<String> {
 /** Splits comma or newline separated values, trimming blanks. */
 fun parseStringList(text: String): List<String> =
     text.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+
+/** Builds a safe suggested filename for image/container tar exports. */
+fun archiveFileName(prefix: String, ref: String): String {
+    val base = buildString {
+        for (ch in ref.trim()) {
+            val safe = ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' ||
+                ch == '.' || ch == '-' || ch == '_'
+            append(if (safe) ch else '_')
+            if (length >= 80) break
+        }
+    }.trim('.', '_', '-').ifBlank { "archive" }
+    return "$prefix-$base.tar"
+}

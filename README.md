@@ -7,11 +7,11 @@ No QEMU, emulation, or binary translation is involved.
 ## Features
 
 - **Docker Engine** — real `dockerd` on `linux/arm64`, managed by a foreground service.
-- **Resources** — images and Buildx builds, containers, Compose projects, volumes, and networks in one tab.
+- **Resources** — images (pull, build, save/load tar, push), containers (shell, one-off exec, files, changes, export, logs, monitor), Compose projects, volumes, and networks in one tab.
 - **Assistant** — optional OpenCode, Codex, or Claude container with workspace access and full Docker access; resource cards can open an assistant with the selected resource's context.
 - **Terminal** — tabbed WebSocket PTY shells and live streaming container/Compose logs in xterm.js, with touch/mouse controls, pause/resume tail, timestamps, scrollback, fullscreen, and adjustable font size.
 - **Android integrations** — Storage Access Framework file provider, home-screen widget, Quick Settings tile, launcher shortcuts, and notifications.
-- **Private runtime** — Docker data, binaries, credentials, and sockets live under app-private storage.
+- **Private runtime** — Docker data, binaries, credentials (with secret-free credential management), and sockets live under app-private storage.
 
 ## Requirements
 

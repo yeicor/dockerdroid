@@ -1,5 +1,7 @@
 package io.dockerdroid.ai
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -193,6 +196,309 @@ fun KillContainerDialog(
     )
 }
 
+private fun changeKindColor(kind: String): androidx.compose.ui.graphics.Color = when (kind) {
+    "added" -> OkGreen
+    "deleted" -> ErrRed
+    "modified" -> WarnAmber
+    else -> AccentBlue
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RunContainerCommandDialog(
+    api: EngineApi,
+    container: ContainerInfo,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var command by remember(container.id) { mutableStateOf("") }
+    var workdir by remember(container.id) { mutableStateOf("") }
+    var user by remember(container.id) { mutableStateOf("") }
+    var envText by remember(container.id) { mutableStateOf("") }
+    var showOptions by remember(container.id) { mutableStateOf(false) }
+    var busy by remember(container.id) { mutableStateOf(false) }
+    var error by remember(container.id) { mutableStateOf<String?>(null) }
+    var result by remember(container.id) { mutableStateOf<ExecRunResult?>(null) }
+
+    CompactDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = {
+            Text(
+                "Run command · ${container.name}",
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 430.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val current = result
+                if (current == null) {
+                    Text(
+                        "Executes a non-interactive command in the running container. Output is capped at 2 MiB and commands time out after 120 seconds.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = command,
+                        onValueChange = { command = it },
+                        label = { Text("Command") },
+                        placeholder = { Text("ls -la /") },
+                        enabled = !busy,
+                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FilterChip(
+                        selected = showOptions,
+                        onClick = { showOptions = !showOptions },
+                        enabled = !busy,
+                        label = { Text("Options", fontSize = 11.sp) },
+                    )
+                    if (showOptions) {
+                        OutlinedTextField(
+                            value = workdir,
+                            onValueChange = { workdir = it },
+                            label = { Text("Working directory (optional)") },
+                            placeholder = { Text("/app") },
+                            singleLine = true,
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = user,
+                            onValueChange = { user = it },
+                            label = { Text("User / uid:gid (optional)") },
+                            placeholder = { Text("1000:1000") },
+                            singleLine = true,
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = envText,
+                            onValueChange = { envText = it },
+                            label = { Text("Environment (KEY=VALUE per line)") },
+                            enabled = !busy,
+                            textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    error?.let { NoticeBanner(it, ErrRed) }
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        SmallTag(
+                            text = "exit ${current.exitCode}",
+                            color = if (current.exitCode == 0) OkGreen else ErrRed,
+                        )
+                        if (current.truncated) SmallTag("output truncated", WarnAmber)
+                    }
+                    if (current.output.isBlank()) {
+                        Text(
+                            "Command finished with no output.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        SelectionContainer {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                ),
+                            ) {
+                                Text(
+                                    text = current.output,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(7.dp),
+                                )
+                            }
+                        }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            CompactAction(
+                                text = "Copy output",
+                                enabled = current.output.isNotBlank(),
+                                onClick = {
+                                    copyTextToClipboard(context, "Command output", current.output)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val current = result
+            if (current == null) {
+                Button(
+                    enabled = !busy && command.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            error = null
+                            try {
+                                val tokens = splitCommandTokens(command.trim())
+                                if (tokens.isEmpty()) throw IllegalArgumentException("Command is required")
+                                val env = parseKeyValueLines(envText, "Environment").entries
+                                    .map { "${it.key}=${it.value}" }
+                                result = withContext(Dispatchers.IO) {
+                                    api.execRun(
+                                        containerId = container.id,
+                                        cmd = tokens,
+                                        workdir = workdir.trim(),
+                                        env = env,
+                                        user = user.trim(),
+                                    )
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = e.message ?: e.toString()
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                ) { Text(if (busy) "Running…" else "Run") }
+            } else {
+                Button(onClick = onDismiss) { Text("Close") }
+            }
+        },
+        dismissButton = {
+            if (result == null) {
+                TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ContainerChangesDialog(
+    api: EngineApi,
+    container: ContainerInfo,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var changes by remember(container.id) { mutableStateOf<List<ContainerChange>?>(null) }
+    var busy by remember(container.id) { mutableStateOf(false) }
+    var error by remember(container.id) { mutableStateOf<String?>(null) }
+    var refreshTick by remember(container.id) { mutableStateOf(0) }
+
+    LaunchedEffect(container.id, refreshTick) {
+        busy = true
+        error = null
+        try {
+            changes = withContext(Dispatchers.IO) { api.containerChanges(container.id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: e.toString()
+        } finally {
+            busy = false
+        }
+    }
+
+    CompactDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                "Filesystem changes · ${container.name}",
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                error?.let { NoticeBanner(it, ErrRed) }
+                val list = changes
+                if (list != null) {
+                    if (list.isEmpty() && !busy) {
+                        Text(
+                            "No filesystem changes compared with the image.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (list.isNotEmpty()) {
+                        Text(
+                            "${formatCount(list.size, "changed path")} compared with the image",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            CompactAction(
+                                text = "Refresh",
+                                enabled = !busy,
+                                onClick = { refreshTick++ },
+                            )
+                            CompactAction(
+                                text = "Copy",
+                                enabled = !busy,
+                                onClick = {
+                                    copyTextToClipboard(
+                                        context,
+                                        "Container changes",
+                                        list.joinToString("\n") { "${it.kind.padEnd(8)} ${it.path}" },
+                                    )
+                                },
+                            )
+                        }
+                        list.forEach { change ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                SmallTag(change.kind, changeKindColor(change.kind))
+                                SelectionContainer {
+                                    Text(
+                                        text = change.path,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ContainerDetailDialog(
@@ -247,6 +553,38 @@ fun ContainerDetailDialog(
     var commitMessage by remember(target.id) { mutableStateOf("") }
     var commitAuthor by remember(target.id) { mutableStateOf("") }
     var commitPause by remember(target.id) { mutableStateOf(true) }
+    var showExec by remember(target.id) { mutableStateOf(false) }
+    var showChanges by remember(target.id) { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/x-tar")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val engine = api
+        if (engine == null) {
+            actionError = "Engine is stopped"
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            busyAction = "export"
+            actionError = null
+            try {
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Could not open the destination file")
+                    output.use { engine.exportContainer(target.id, it) }
+                }
+                val destination = displayNameForUri(context, uri) ?: "selected file"
+                actionNotice = "Exported ${target.name} to $destination"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                actionError = e.message ?: e.toString()
+            } finally {
+                busyAction = null
+            }
+        }
+    }
 
     fun runAction(
         key: String,
@@ -388,6 +726,30 @@ fun ContainerDetailDialog(
                                 onClick = { showMonitor = !showMonitor },
                             )
                         }
+                    }
+                    if (api != null && target.isRunning) {
+                        CompactAction(
+                            text = "Exec",
+                            color = AccentBlue,
+                            enabled = busyAction == null,
+                            onClick = { showExec = true },
+                        )
+                    }
+                    if (api != null) {
+                        CompactAction(
+                            text = "Changes",
+                            color = AccentBlue,
+                            enabled = busyAction == null,
+                            onClick = { showChanges = true },
+                        )
+                        CompactAction(
+                            text = "Export",
+                            enabled = busyAction == null,
+                            onClick = {
+                                actionError = null
+                                exportLauncher.launch(archiveFileName("container", target.name))
+                            },
+                        )
                     }
                 }
                 if (api != null) {
@@ -651,6 +1013,22 @@ fun ContainerDetailDialog(
             TextButton(onClick = onDismiss) { Text("Close") }
         },
     )
+
+    if (showExec && api != null) {
+        RunContainerCommandDialog(
+            api = api,
+            container = target,
+            onDismiss = { showExec = false },
+        )
+    }
+
+    if (showChanges && api != null) {
+        ContainerChangesDialog(
+            api = api,
+            container = target,
+            onDismiss = { showChanges = false },
+        )
+    }
 
     if (confirmKill && api != null) {
         KillContainerDialog(

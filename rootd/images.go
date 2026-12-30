@@ -43,8 +43,122 @@ func (b *bridge) registerImageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/images/inspect", b.handleImageInspect)
 	mux.HandleFunc("GET /v1/images/history", b.handleImageHistory)
 	mux.HandleFunc("POST /v1/images/tag", b.handleImageTag)
+	mux.HandleFunc("GET /v1/images/save", b.handleImageSave)
+	mux.HandleFunc("POST /v1/images/load", b.handleImagesLoad)
 	mux.HandleFunc("POST /v1/images/prune", b.handleImagePrune)
 	mux.HandleFunc("POST /v1/images/push", b.handleImagesPush)
+}
+
+const (
+	maxImageLoadBytes       int64 = 4 << 30
+	maxImageLoadOutputLines       = 200
+)
+
+func (b *bridge) handleImageSave(w http.ResponseWriter, r *http.Request) {
+	ref := strings.TrimSpace(r.URL.Query().Get("ref"))
+	if ref == "" {
+		writeErr(w, http.StatusBadRequest, "image reference is required")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+	resp, err := b.d.doRaw(ctx, "GET", "/images/"+imagePath(ref)+"/get", nil, nil)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+		writeDockerErr(w, &dockerStatusError{Status: resp.StatusCode, Message: dockerErrorMessage(data, resp.StatusCode)})
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, archiveFileName("image", ref)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, resp.Body)
+}
+
+func parseImageLoadStream(rd io.Reader) (string, []string, error) {
+	dec := json.NewDecoder(rd)
+	lines := make([]string, 0, 16)
+	loaded := make([]string, 0, 4)
+	seen := map[string]bool{}
+	for {
+		var ev map[string]any
+		if err := dec.Decode(&ev); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return strings.Join(lines, "\n"), loaded, fmt.Errorf("reading image load stream: %w", err)
+		}
+		if msg := asString(ev["error"]); msg != "" {
+			return strings.Join(lines, "\n"), loaded, errors.New(msg)
+		}
+		if ed := asMap(ev["errorDetail"]); ed != nil {
+			if msg := asString(ed["message"]); msg != "" {
+				return strings.Join(lines, "\n"), loaded, errors.New(msg)
+			}
+		}
+		stream := strings.TrimSpace(asString(ev["stream"]))
+		if stream == "" {
+			continue
+		}
+		for _, rawLine := range strings.Split(stream, "\n") {
+			line := strings.TrimSpace(rawLine)
+			if line == "" {
+				continue
+			}
+			if len(lines) < maxImageLoadOutputLines && (len(lines) == 0 || lines[len(lines)-1] != line) {
+				lines = append(lines, line)
+			}
+			for _, prefix := range []string{"Loaded image: ", "Loaded image ID: "} {
+				if strings.HasPrefix(line, prefix) {
+					ref := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+					if ref != "" && !seen[ref] {
+						seen[ref] = true
+						loaded = append(loaded, ref)
+					}
+				}
+			}
+		}
+	}
+	return strings.Join(lines, "\n"), loaded, nil
+}
+
+func (b *bridge) handleImagesLoad(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+	q := url.Values{}
+	if r.URL.Query().Get("quiet") == "1" {
+		q.Set("quiet", "1")
+	}
+	body := http.MaxBytesReader(w, r.Body, maxImageLoadBytes)
+	resp, err := b.d.doRaw(ctx, "POST", "/images/load?"+q.Encode(), body, map[string]string{
+		"Content-Type": "application/x-tar",
+	})
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+		writeDockerErr(w, &dockerStatusError{Status: resp.StatusCode, Message: dockerErrorMessage(data, resp.StatusCode)})
+		return
+	}
+	output, loaded, err := parseImageLoadStream(resp.Body)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	if loaded == nil {
+		loaded = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"output": output,
+		"loaded": loaded,
+	})
 }
 
 func mapImageHistoryEntry(raw map[string]any) map[string]any {

@@ -46,6 +46,22 @@ func newAuthStore(path string) *authStore {
 	return a
 }
 
+type authCredentialSummary struct {
+	Registry string `json:"registry"`
+	Username string `json:"username"`
+}
+
+func (a *authStore) list() []authCredentialSummary {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]authCredentialSummary, 0, len(a.creds))
+	for _, c := range a.creds {
+		out = append(out, authCredentialSummary{Registry: c.Registry, Username: c.Username})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Registry < out[j].Registry })
+	return out
+}
+
 func (a *authStore) set(registry, username, password string) error {
 	key := normalizeRegistry(registry)
 	a.mu.Lock()

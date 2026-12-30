@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -100,5 +101,44 @@ func TestMapImageDetailDefaults(t *testing.T) {
 	if got.RepoTags == nil || got.RepoDigests == nil || got.Config.Entrypoint == nil ||
 		got.Config.Cmd == nil || got.Config.ExposedPorts == nil || got.Config.Labels == nil {
 		t.Fatalf("expected non-nil collections: %#v", got)
+	}
+}
+
+func TestParseImageLoadStream(t *testing.T) {
+	stream := strings.Join([]string{
+		`{"stream":"Loading layer 1\n"}`,
+		`{"stream":"Loaded image: alpine:latest\n"}`,
+		`{"stream":"Loaded image ID: sha256:abc\n"}`,
+		`{"stream":"Loaded image: alpine:latest\n"}`,
+	}, "\n")
+	output, loaded, err := parseImageLoadStream(strings.NewReader(stream))
+	if err != nil {
+		t.Fatalf("parseImageLoadStream() error: %v", err)
+	}
+	if !strings.Contains(output, "Loading layer 1") || !strings.Contains(output, "Loaded image: alpine:latest") {
+		t.Fatalf("output = %q", output)
+	}
+	if !reflect.DeepEqual(loaded, []string{"alpine:latest", "sha256:abc"}) {
+		t.Fatalf("loaded = %#v", loaded)
+	}
+	if _, _, err := parseImageLoadStream(strings.NewReader(`{"error":"bad archive"}`)); err == nil {
+		t.Fatal("expected error from image load stream")
+	}
+	if _, _, err := parseImageLoadStream(strings.NewReader("not json")); err == nil {
+		t.Fatal("expected error from invalid image load stream")
+	}
+}
+
+func TestArchiveFileName(t *testing.T) {
+	cases := map[string]string{
+		"alpine:3.20":         "image-alpine_3.20.tar",
+		"ghcr.io/owner/app:1": "image-ghcr.io_owner_app_1.tar",
+		"  ..  ":              "image-archive.tar",
+		"bad\nname":           "image-bad_name.tar",
+	}
+	for ref, want := range cases {
+		if got := archiveFileName("image", ref); got != want {
+			t.Fatalf("archiveFileName(%q) = %q, want %q", ref, got, want)
+		}
 	}
 }

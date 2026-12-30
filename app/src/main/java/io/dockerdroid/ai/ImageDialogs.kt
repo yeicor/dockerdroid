@@ -1,5 +1,7 @@
 package io.dockerdroid.ai
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -287,6 +289,34 @@ fun ImageDetailsDialog(
     var historyError by remember(image.id) { mutableStateOf<String?>(null) }
     var showHistory by remember(image.id) { mutableStateOf(false) }
     var showPush by remember(image.id) { mutableStateOf(false) }
+    var saveBusy by remember(image.id) { mutableStateOf(false) }
+    var saveError by remember(image.id) { mutableStateOf<String?>(null) }
+    var saveNotice by remember(image.id) { mutableStateOf<String?>(null) }
+
+    val saveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/x-tar")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            saveBusy = true
+            saveError = null
+            saveNotice = null
+            try {
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Could not open the destination file")
+                    output.use { api.saveImage(ref, it) }
+                }
+                saveNotice = "Saved $ref to ${displayNameForUri(context, uri) ?: "selected file"}"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                saveError = e.message ?: e.toString()
+            } finally {
+                saveBusy = false
+            }
+        }
+    }
 
     LaunchedEffect(image.id) {
         loading = true
@@ -365,6 +395,12 @@ fun ImageDetailsDialog(
                                 onClick = { showPush = true },
                             )
                         }
+                        CompactAction(
+                            text = if (saveBusy) "Saving…" else "Save tar",
+                            color = AccentBlue,
+                            enabled = !saveBusy,
+                            onClick = { saveLauncher.launch(archiveFileName("image", ref)) },
+                        )
                         if (onAssistant != null) {
                             CompactAction(
                                 text = "Assistant",
@@ -373,6 +409,9 @@ fun ImageDetailsDialog(
                             )
                         }
                     }
+                    if (saveBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    saveError?.let { NoticeBanner(it, ErrRed) }
+                    saveNotice?.let { NoticeBanner(it, OkGreen) }
                     if (showHistory) {
                         if (historyBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         historyError?.let { NoticeBanner(it, ErrRed) }
