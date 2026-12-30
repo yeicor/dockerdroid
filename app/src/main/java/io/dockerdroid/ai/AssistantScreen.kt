@@ -631,7 +631,6 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AssistantQuickDialog(
     api: EngineApi,
@@ -648,10 +647,6 @@ fun AssistantQuickDialog(
 
     val workspaceRoot = remember { AppPrefs.workspaceRoot(context) }
     val defaultWorkspace = remember { AppPrefs.assistantWorkspace(context, provider) }
-    val suggestions = remember(workspaceRoot, defaultWorkspace) {
-        assistantWorkspaceSuggestions(workspaceRoot, defaultWorkspace)
-    }
-    var workdir by remember { mutableStateOf(defaultWorkspace) }
     var task by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -681,35 +676,6 @@ fun AssistantQuickDialog(
                     )
                 }
                 OutlinedTextField(
-                    value = workdir,
-                    onValueChange = { workdir = it },
-                    label = { Text("Project / workdir") },
-                    singleLine = true,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (suggestions.size > 1) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        suggestions.forEach { path ->
-                            val label = when (path) {
-                                workspaceRoot -> "workspace"
-                                defaultWorkspace -> "default"
-                                else -> File(path).name
-                            }
-                            CompactAction(
-                                text = label,
-                                enabled = !busy,
-                                color = if (path == workdir.trim()) AccentBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                onClick = { workdir = path },
-                            )
-                        }
-                    }
-                }
-                OutlinedTextField(
                     value = task,
                     onValueChange = { task = it },
                     label = { Text(if (resource == null) "Task (optional)" else "Ask / request (optional)") },
@@ -720,9 +686,9 @@ fun AssistantQuickDialog(
                 )
                 Text(
                     if (resource == null) {
-                        "Writes .dockerdroid/assistant-context.md · Docker, Compose and Buildx available."
+                        "Default workspace · Writes .dockerdroid/assistant-context.md · Docker, Compose and Buildx available."
                     } else {
-                        "Resource context included · Docker, Compose and Buildx available."
+                        "Default workspace · Resource context included · Docker, Compose and Buildx available."
                     },
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
@@ -740,7 +706,7 @@ fun AssistantQuickDialog(
                         busy = true
                         error = null
                         try {
-                            val ws = validateAssistantPath("Workdir", workdir)
+                            val ws = validateAssistantPath("Default workspace", defaultWorkspace)
                             val img = AppPrefs.assistantImage(context, provider).trim()
                             val cname = AppPrefs.assistantName(context, provider).trim()
                             if (img.isEmpty()) throw IllegalArgumentException("Image is required")

@@ -120,20 +120,6 @@ private fun pathWithin(path: String, root: String): Boolean {
     return path == r || path.startsWith("$r/")
 }
 
-fun assistantWorkspaceSuggestions(workspaceRoot: String, defaultWorkspace: String): List<String> {
-    val out = LinkedHashSet<String>()
-    if (defaultWorkspace.isNotBlank()) out.add(defaultWorkspace)
-    if (workspaceRoot.isNotBlank()) {
-        out.add(workspaceRoot)
-        File(workspaceRoot).listFiles()
-            ?.filter { it.isDirectory && !it.name.startsWith(".") }
-            ?.sortedBy { it.name.lowercase() }
-            ?.take(12)
-            ?.forEach { out.add(it.absolutePath) }
-    }
-    return out.toList()
-}
-
 private const val ASSISTANT_CONTEXT_DIR = ".dockerdroid"
 private const val ASSISTANT_CONTEXT_FILE = "assistant-context.md"
 
