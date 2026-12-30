@@ -140,6 +140,8 @@ class DockerFilesProvider : DocumentsProvider() {
     private fun joinPath(parent: String, name: String): String =
         if (parent == "/") "/$name" else "${parent.trimEnd('/')}/$name"
 
+    private fun parentPath(path: String): String = parentDockerPath(path)
+
     private fun mimeType(entry: DockerFileEntry): String {
         if (entry.isDir) return Document.MIME_TYPE_DIR
         val ext = entry.name.substringAfterLast('.', "").lowercase()
@@ -237,14 +239,28 @@ class DockerFilesProvider : DocumentsProvider() {
         } catch (_: Exception) {
             fallbackRoots("Start the Docker engine in DockerDroid")
         }
-        buildRootCursor(projection, roots, available)
+        buildRootCursor(projection, roots, available).apply {
+            runCatching {
+                setNotificationUri(
+                    providerContext().contentResolver,
+                    DocumentsContract.buildRootsUri(authority),
+                )
+            }
+        }
     }
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor = onApiThread {
         val path = decodeDocumentId(documentId)
         try {
             val entry = api().statFile(path)
-            buildDocumentCursor(projection, listOf(entry))
+            buildDocumentCursor(projection, listOf(entry)).apply {
+                runCatching {
+                    setNotificationUri(
+                        providerContext().contentResolver,
+                        DocumentsContract.buildDocumentUri(authority, documentId),
+                    )
+                }
+            }
         } catch (e: Exception) {
             throw fileError(e)
         }
@@ -258,7 +274,14 @@ class DockerFilesProvider : DocumentsProvider() {
         val parentPath = decodeDocumentId(parentDocumentId)
         try {
             val entries = api().listFiles(parentPath)
-            buildDocumentCursor(projection, entries)
+            buildDocumentCursor(projection, entries).apply {
+                runCatching {
+                    setNotificationUri(
+                        providerContext().contentResolver,
+                        DocumentsContract.buildChildDocumentsUri(authority, parentDocumentId),
+                    )
+                }
+            }
         } catch (e: Exception) {
             throw fileError(e)
         }
@@ -431,6 +454,8 @@ class DockerFilesProvider : DocumentsProvider() {
                 }
                 api.uploadFile(path, local)
                 dirty = false
+                notifyDocumentChanged(path)
+                notifyChildrenChanged(parentPath(path))
             }
 
             override fun onGetSize(): Long = synchronized(lock) {
@@ -500,7 +525,26 @@ class DockerFilesProvider : DocumentsProvider() {
         }
     }
 
-    private fun notifyChanged(path: String) {
+    /**
+     * DocumentsUI observes the child-documents URI of the directory it is
+     * displaying, not the directory's document URI. Notify both so the current
+     * folder reloads and metadata observers on the folder also update.
+     */
+    private fun notifyChildrenChanged(parentPath: String) {
+        val ctx = context ?: return
+        val parentId = encodeDocumentId(parentPath)
+        runCatching {
+            val resolver = ctx.contentResolver
+            val childUri = DocumentsContract.buildChildDocumentsUri(authority, parentId)
+            val docUri = DocumentsContract.buildDocumentUri(authority, parentId)
+            resolver.notifyChange(childUri, null)
+            resolver.notifyChange(docUri, null)
+        }.onFailure {
+            Log.w("DockerFilesProvider", "notifyChildrenChanged failed", it)
+        }
+    }
+
+    private fun notifyDocumentChanged(path: String) {
         val ctx = context ?: return
         runCatching {
             ctx.contentResolver.notifyChange(
@@ -522,7 +566,8 @@ class DockerFilesProvider : DocumentsProvider() {
                 } else {
                     api.createEmptyFile(newPath)
                 }
-                notifyChanged(parentPath)
+                notifyChildrenChanged(parentPath)
+                notifyDocumentChanged(entry.path)
                 encodeDocumentId(entry.path)
             } catch (e: FileNotFoundException) {
                 throw e
@@ -534,10 +579,11 @@ class DockerFilesProvider : DocumentsProvider() {
     override fun deleteDocument(documentId: String) {
         onApiThread {
             val path = decodeDocumentId(documentId)
-            val parent = path.substringBeforeLast('/', "")
+            val parent = parentPath(path)
             try {
                 api().deleteFile(path)
-                if (parent.isNotEmpty()) notifyChanged(parent)
+                notifyChildrenChanged(parent)
+                notifyDocumentChanged(path)
             } catch (e: Exception) {
                 throw fileError(e)
             }
@@ -547,11 +593,13 @@ class DockerFilesProvider : DocumentsProvider() {
     override fun renameDocument(documentId: String, displayName: String): String = onApiThread {
         val path = decodeDocumentId(documentId)
         val name = safeDisplayName(displayName)
-        val parent = path.substringBeforeLast('/', "")
-        val target = joinPath(parent.ifEmpty { "/" }, name)
+        val parent = parentPath(path)
+        val target = joinPath(parent, name)
         try {
             val entry = api().renameFile(path, target)
-            notifyChanged(parent.ifEmpty { "/" })
+            notifyChildrenChanged(parent)
+            notifyDocumentChanged(path)
+            notifyDocumentChanged(entry.path)
             encodeDocumentId(entry.path)
         } catch (e: Exception) {
             throw fileError(e)
@@ -564,12 +612,16 @@ class DockerFilesProvider : DocumentsProvider() {
         targetParentDocumentId: String,
     ): String? = onApiThread {
         val sourcePath = decodeDocumentId(sourceDocumentId)
+        val sourceParent = parentPath(sourcePath)
         val targetParent = decodeDocumentId(targetParentDocumentId)
         val name = safeDisplayName(sourcePath.substringAfterLast('/'))
         val targetPath = joinPath(targetParent, name)
         try {
             val entry = api().renameFile(sourcePath, targetPath)
-            notifyChanged(targetParent)
+            notifyChildrenChanged(sourceParent)
+            if (targetParent != sourceParent) notifyChildrenChanged(targetParent)
+            notifyDocumentChanged(sourcePath)
+            notifyDocumentChanged(entry.path)
             encodeDocumentId(entry.path)
         } catch (e: Exception) {
             throw fileError(e)
@@ -593,6 +645,13 @@ class DockerFilesProvider : DocumentsProvider() {
     }
 
     companion object {
+        fun parentDockerPath(path: String): String {
+            val trimmed = path.trimEnd('/')
+            if (trimmed.isEmpty() || trimmed == "/") return "/"
+            val slash = trimmed.lastIndexOf('/')
+            return if (slash <= 0) "/" else trimmed.substring(0, slash)
+        }
+
         fun encodeDockerDocumentId(virtualPath: String): String =
             Base64.encodeToString(
                 virtualPath.toByteArray(Charsets.UTF_8),
