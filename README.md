@@ -14,7 +14,7 @@ No QEMU, emulation, or binary translation is involved.
 | **Terminal shell** | **Assistant** | **Settings** |
 | <img src="docs/screenshots/shell.webp" width="240" alt="Embedded terminal shell connected to a container"> | <img src="docs/screenshots/assistant.webp" width="240" alt="Assistant configuration screen"> | <img src="docs/screenshots/settings.webp" width="240" alt="Settings screen"> |
 
-These screenshots are refreshed automatically by CI after pushes to `main`. The smoke tests use a generic emulator fixture and contain no personal device data.
+These screenshots are refreshed automatically by CI after pushes to `main`.
 
 ## Features
 
