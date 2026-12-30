@@ -169,6 +169,8 @@ fun ResourcesScreen(
     var detailFor by remember { mutableStateOf<ContainerInfo?>(null) }
     var detailVolume by remember { mutableStateOf<VolumeInfo?>(null) }
     var detailNetwork by remember { mutableStateOf<NetworkInfo?>(null) }
+    var volumeBackupFor by remember { mutableStateOf<VolumeInfo?>(null) }
+    var volumeRestoreFor by remember { mutableStateOf<VolumeInfo?>(null) }
     var detailProjectName by remember { mutableStateOf<String?>(null) }
     var shellFor by remember { mutableStateOf<ContainerInfo?>(null) }
 
@@ -1794,6 +1796,24 @@ fun ResourcesScreen(
                                             ),
                                         ),
                                         overflow = buildList {
+                                            if (volume.driver == "local") {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Back up",
+                                                        color = AccentBlue,
+                                                        enabled = busyVolume == null,
+                                                        onClick = { volumeBackupFor = volume },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
+                                                        label = "Restore",
+                                                        color = AccentBlue,
+                                                        enabled = busyVolume == null,
+                                                        onClick = { volumeRestoreFor = volume },
+                                                    )
+                                                )
+                                            }
                                             add(
                                                 ActionItem(
                                                     label = "Open in Files",
@@ -2368,6 +2388,37 @@ fun ResourcesScreen(
         )
     }
 
+    volumeBackupFor?.let { volume ->
+        api?.let { active ->
+            VolumeBackupDialog(
+                api = active,
+                volume = volume,
+                onDismiss = { volumeBackupFor = null },
+                onBackedUp = { notice ->
+                    volumeBackupFor = null
+                    message = notice
+                    error = null
+                },
+            )
+        }
+    }
+
+    volumeRestoreFor?.let { volume ->
+        api?.let { active ->
+            VolumeRestoreDialog(
+                api = active,
+                volume = volume,
+                onDismiss = { volumeRestoreFor = null },
+                onRestored = { notice ->
+                    volumeRestoreFor = null
+                    message = notice
+                    error = null
+                    refresh()
+                },
+            )
+        }
+    }
+
     detailVolume?.let { volume ->
         CompactDialog(
             onDismissRequest = { detailVolume = null },
@@ -2387,20 +2438,84 @@ fun ResourcesScreen(
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     AdaptiveActions(
-                        actions = listOf(
-                            ActionItem(
-                                label = "Open in Files",
-                                color = AccentBlue,
-                                onClick = {
-                                    detailVolume = null
-                                    openDockerFiles(
-                                        context = context,
-                                        rootId = "volumes",
-                                        documentPath = "/volumes/${volume.name}",
+                        actions = buildList {
+                            if (volume.driver == "local") {
+                                add(
+                                    ActionItem(
+                                        label = "Back up",
+                                        color = AccentBlue,
+                                        enabled = busyVolume == null,
+                                        onClick = {
+                                            detailVolume = null
+                                            volumeBackupFor = volume
+                                        },
                                     )
-                                },
-                            ),
-                        ),
+                                )
+                                add(
+                                    ActionItem(
+                                        label = "Restore",
+                                        color = AccentBlue,
+                                        enabled = busyVolume == null,
+                                        onClick = {
+                                            detailVolume = null
+                                            volumeRestoreFor = volume
+                                        },
+                                    )
+                                )
+                            }
+                            add(
+                                ActionItem(
+                                    label = "Open in Files",
+                                    color = AccentBlue,
+                                    onClick = {
+                                        detailVolume = null
+                                        openDockerFiles(
+                                            context = context,
+                                            rootId = "volumes",
+                                            documentPath = "/volumes/${volume.name}",
+                                        )
+                                    },
+                                )
+                            )
+                            add(
+                                ActionItem(
+                                    label = "Copy info",
+                                    color = AccentBlue,
+                                    onClick = {
+                                        copyTextToClipboard(
+                                            context,
+                                            "Volume ${volume.name}",
+                                            volumeInfoText(volume),
+                                        )
+                                    },
+                                )
+                            )
+                            if (assistantReady) {
+                                add(
+                                    ActionItem(
+                                        label = "Assistant",
+                                        color = AccentBlue,
+                                        enabled = !assistantBusy,
+                                        onClick = {
+                                            detailVolume = null
+                                            launchResourceAssistant(AssistantResource.Volume(volume))
+                                        },
+                                    )
+                                )
+                            }
+                            add(
+                                ActionItem(
+                                    label = "Remove",
+                                    color = ErrRed,
+                                    enabled = busyVolume == null,
+                                    onClick = {
+                                        detailVolume = null
+                                        pendingVolumeForce = false
+                                        pendingVolumeRemove = volume
+                                    },
+                                )
+                            )
+                        },
                     )
                     KV("Name", volume.name)
                     KV("Driver", volume.driver)
@@ -2469,16 +2584,57 @@ fun ResourcesScreen(
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     AdaptiveActions(
-                        actions = listOf(
-                            ActionItem(
-                                label = "Manage connections",
-                                color = AccentBlue,
-                                onClick = {
-                                    detailNetwork = null
-                                    connectionsFor = network
-                                },
-                            ),
-                        ),
+                        actions = buildList {
+                            add(
+                                ActionItem(
+                                    label = "Manage connections",
+                                    color = AccentBlue,
+                                    onClick = {
+                                        detailNetwork = null
+                                        connectionsFor = network
+                                    },
+                                )
+                            )
+                            add(
+                                ActionItem(
+                                    label = "Copy info",
+                                    color = AccentBlue,
+                                    onClick = {
+                                        copyTextToClipboard(
+                                            context,
+                                            "Network ${network.name}",
+                                            networkInfoText(network),
+                                        )
+                                    },
+                                )
+                            )
+                            if (assistantReady) {
+                                add(
+                                    ActionItem(
+                                        label = "Assistant",
+                                        color = AccentBlue,
+                                        enabled = !assistantBusy,
+                                        onClick = {
+                                            detailNetwork = null
+                                            launchResourceAssistant(AssistantResource.Network(network))
+                                        },
+                                    )
+                                )
+                            }
+                            if (!network.builtin) {
+                                add(
+                                    ActionItem(
+                                        label = "Remove",
+                                        color = ErrRed,
+                                        enabled = busyNetwork == null && network.usedBy.isEmpty(),
+                                        onClick = {
+                                            detailNetwork = null
+                                            pendingNetworkRemove = network
+                                        },
+                                    )
+                                )
+                            }
+                        },
                     )
                     KV("Name", network.name)
                     KV("ID", network.id)

@@ -230,6 +230,17 @@ fun SettingsScreen(
             ActionStrip(
                 actions = listOf(
                     ActionItem(
+                        label = "Browse workspace",
+                        enabled = AppPrefs.workspaceRoot(context).isNotBlank(),
+                        onClick = {
+                            openDockerFiles(
+                                context = context,
+                                rootId = "workspace",
+                                documentPath = "/workspace",
+                            )
+                        },
+                    ),
+                    ActionItem(
                         label = "Storage permission",
                         onClick = { activity.requestStoragePermissions() },
                     ),

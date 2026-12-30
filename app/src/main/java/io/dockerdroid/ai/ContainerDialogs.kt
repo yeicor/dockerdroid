@@ -70,6 +70,9 @@ private fun formatProcessTable(p: ContainerProcesses): String {
     return lines.joinToString("\n")
 }
 
+private fun mbField(bytes: Long): String =
+    if (bytes > 0) ((bytes + 1024 * 1024 - 1) / (1024 * 1024)).toString() else ""
+
 @Composable
 private fun DetailLine(label: String, value: String, mono: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -499,6 +502,20 @@ fun ContainerDetailDialog(
             }
         )
     }
+    var updateReservation by remember(target.id) {
+        mutableStateOf(mbField(target.memoryReservationBytes))
+    }
+    var updateSwap by remember(target.id) {
+        mutableStateOf(
+            when {
+                target.memorySwapBytes == -1L -> "-1"
+                else -> mbField(target.memorySwapBytes)
+            }
+        )
+    }
+    var updateShares by remember(target.id) {
+        mutableStateOf(if (target.cpuShares > 0) target.cpuShares.toString() else "")
+    }
     var updatePids by remember(target.id) {
         mutableStateOf(if (target.pidsLimit > 0) target.pidsLimit.toString() else "")
     }
@@ -841,6 +858,12 @@ fun ContainerDetailDialog(
                                     } else {
                                         ""
                                     }
+                                    updateReservation = mbField(target.memoryReservationBytes)
+                                    updateSwap = when {
+                                        target.memorySwapBytes == -1L -> "-1"
+                                        else -> mbField(target.memorySwapBytes)
+                                    }
+                                    updateShares = if (target.cpuShares > 0) target.cpuShares.toString() else ""
                                     updatePids = if (target.pidsLimit > 0) target.pidsLimit.toString() else ""
                                     showUpdate = true
                                 },
@@ -1137,19 +1160,45 @@ fun ContainerDetailDialog(
     }
 
     if (showUpdate) {
-        val parsedMemory = updateMemory.trim().toLongOrNull()
-        val parsedCpu = updateCpu.trim().toDoubleOrNull()
-        val parsedPids = updatePids.trim().toLongOrNull()
-        val memoryValid = updateMemory.isBlank() || (parsedMemory != null && parsedMemory >= 0)
-        val cpuValid = updateCpu.isBlank() || (parsedCpu != null && parsedCpu >= 0.0)
-        val pidsValid = updatePids.isBlank() || (parsedPids != null && parsedPids > 0)
+        val memoryValid = updateMemory.isBlank() ||
+            (updateMemory.trim().toLongOrNull()?.let { it >= 0L } == true)
+        val reservationValid = updateReservation.isBlank() ||
+            (updateReservation.trim().toLongOrNull()?.let { it >= 0L } == true)
+        val swapText = updateSwap.trim()
+        val swapValid = swapText.isBlank() || swapText == "-1" ||
+            (swapText.toLongOrNull()?.let { it >= 0L } == true)
+        val sharesValid = updateShares.isBlank() || updateShares.trim().toLongOrNull()
+            ?.let { it == 0L || it in 2L..262144L } == true
+        val cpuValid = updateCpu.isBlank() ||
+            (updateCpu.trim().toDoubleOrNull()?.let { it >= 0.0 } == true)
+        val pidsValid = updatePids.isBlank() ||
+            (updatePids.trim().toLongOrNull()?.let { it > 0L } == true)
+        val parsedUpdate = runCatching {
+            parseContainerUpdateInputs(
+                restartPolicy = updatePolicy,
+                restartRetries = updateRetries,
+                memoryMb = updateMemory,
+                memoryReservationMb = updateReservation,
+                memorySwapMb = updateSwap,
+                cpuShares = updateShares,
+                cpuCores = updateCpu,
+                pidsLimit = updatePids,
+            )
+        }
+        val updateInputs = parsedUpdate.getOrNull()
+        val updateError = parsedUpdate.exceptionOrNull()?.message
         CompactDialog(
             onDismissRequest = { if (busyAction == null) showUpdate = false },
             title = { Text("Update container limits", style = MaterialTheme.typography.titleMedium) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
-                        "Applies to the running container. Leave limits blank to remove them.",
+                        "Applies to the running container. Leave limits blank to remove them; swap blank lets Docker derive it from memory.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1199,37 +1248,73 @@ fun ContainerDetailDialog(
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    OutlinedTextField(
-                        value = updatePids,
-                        onValueChange = { updatePids = it.filter(Char::isDigit).take(7) },
-                        label = { Text("PIDs limit") },
-                        placeholder = { Text("Blank = unlimited") },
-                        singleLine = true,
-                        isError = !pidsValid,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = updateReservation,
+                            onValueChange = { updateReservation = it.filter(Char::isDigit).take(7) },
+                            label = { Text("Reservation MB") },
+                            singleLine = true,
+                            isError = !reservationValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = updateSwap,
+                            onValueChange = { value ->
+                                updateSwap = if (value.trim() == "-1") "-1"
+                                else value.filter(Char::isDigit).take(7)
+                            },
+                            label = { Text("Swap MB (-1 unlimited)") },
+                            placeholder = { Text("auto") },
+                            singleLine = true,
+                            isError = !swapValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = updateShares,
+                            onValueChange = { updateShares = it.filter(Char::isDigit).take(6) },
+                            label = { Text("CPU shares") },
+                            placeholder = { Text("1024") },
+                            singleLine = true,
+                            isError = !sharesValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = updatePids,
+                            onValueChange = { updatePids = it.filter(Char::isDigit).take(7) },
+                            label = { Text("PIDs limit") },
+                            placeholder = { Text("Blank = unlimited") },
+                            singleLine = true,
+                            isError = !pidsValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (updateError != null) NoticeBanner(updateError, ErrRed)
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = busyAction == null && memoryValid && cpuValid && pidsValid,
+                    enabled = busyAction == null && updateInputs != null,
                     onClick = {
-                        val policy = if (updatePolicy == "on-failure" && updateRetries.isNotBlank()) {
-                            "on-failure:${updateRetries.trim()}"
-                        } else {
-                            updatePolicy
-                        }
-                        val memoryBytes = (parsedMemory ?: 0L) * 1024 * 1024
-                        val nanoCpus = ((parsedCpu ?: 0.0) * 1_000_000_000.0).toLong()
-                        val pidsLimit = parsedPids ?: 0L
+                        val inputs = updateInputs ?: return@Button
                         showUpdate = false
                         runAction("update", "Updated ${target.name}") { engine ->
                             engine.updateContainer(
                                 target.id,
-                                restartPolicy = policy,
-                                memoryBytes = memoryBytes,
-                                nanoCpus = nanoCpus,
-                                pidsLimit = pidsLimit,
+                                restartPolicy = inputs.restartPolicy,
+                                memoryBytes = inputs.memoryBytes,
+                                memoryReservationBytes = inputs.memoryReservationBytes,
+                                memorySwapBytes = inputs.memorySwapBytes,
+                                cpuShares = inputs.cpuShares,
+                                nanoCpus = inputs.nanoCpus,
+                                pidsLimit = inputs.pidsLimit,
                             )
                         }
                     },

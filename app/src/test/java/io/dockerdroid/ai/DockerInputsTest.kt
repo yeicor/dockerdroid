@@ -300,6 +300,80 @@ class DockerInputsTest {
     }
 
     @Test
+    fun parsesContainerUpdateLimits() {
+        val parsed = parseContainerUpdateInputs(
+            restartPolicy = "on-failure",
+            restartRetries = "3",
+            memoryMb = "256",
+            memoryReservationMb = "128",
+            memorySwapMb = "512",
+            cpuShares = "512",
+            cpuCores = "1.5",
+            pidsLimit = "100",
+        )
+        assertEquals("on-failure:3", parsed.restartPolicy)
+        assertEquals(256L * 1024 * 1024, parsed.memoryBytes)
+        assertEquals(128L * 1024 * 1024, parsed.memoryReservationBytes)
+        assertEquals(512L * 1024 * 1024, parsed.memorySwapBytes)
+        assertEquals(512L, parsed.cpuShares)
+        assertEquals(1_500_000_000L, parsed.nanoCpus)
+        assertEquals(100L, parsed.pidsLimit)
+
+        val unlimited = parseContainerUpdateInputs(
+            restartPolicy = "always",
+            memoryMb = "64",
+            memorySwapMb = "-1",
+            cpuShares = "0",
+        )
+        assertEquals("always", unlimited.restartPolicy)
+        assertEquals(-1L, unlimited.memorySwapBytes)
+        assertEquals(0L, unlimited.cpuShares)
+        assertEquals(0L, unlimited.memoryReservationBytes)
+        assertEquals(0L, unlimited.nanoCpus)
+        assertEquals(0L, unlimited.pidsLimit)
+
+        val blankSwap = parseContainerUpdateInputs(restartPolicy = "no", memoryMb = "128")
+        assertEquals(null, blankSwap.memorySwapBytes)
+    }
+
+    @Test
+    fun rejectsInvalidContainerUpdateLimits() {
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(memoryMb = "128", memoryReservationMb = "256")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(memoryReservationMb = "64")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(memoryMb = "256", memorySwapMb = "128")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(memorySwapMb = "128")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(cpuShares = "1")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(cpuShares = "262145")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(pidsLimit = "0")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(restartPolicy = "on-failure", restartRetries = "1001")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(restartPolicy = "bogus")
+        }
+    }
+
+    @Test
+    fun buildsVolumeArchiveFileNames() {
+        assertEquals("volume-demo_data.tar", volumeArchiveFileName("demo_data"))
+        assertEquals("volume-bad_name.tar", volumeArchiveFileName("bad name!"))
+    }
+
+    @Test
     fun resolvesDockerFileBrowserPaths() {
         assertEquals("/volumes/app/data.txt", joinDockerFilePath("/volumes/app", "data.txt"))
         assertEquals("/data.txt", joinDockerFilePath("/", "data.txt"))

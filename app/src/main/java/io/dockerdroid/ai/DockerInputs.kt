@@ -314,6 +314,136 @@ private val injectedDockerDroidBinds = setOf(
 
 private const val injectedDockerHostEnv = "DOCKER_HOST=unix:///var/run/docker.sock"
 
+/** Validated limits sent to the container update endpoint. */
+data class ContainerUpdateInputs(
+    val restartPolicy: String,
+    val memoryBytes: Long,
+    val memoryReservationBytes: Long,
+    val memorySwapBytes: Long?,
+    val cpuShares: Long,
+    val nanoCpus: Long,
+    val pidsLimit: Long,
+)
+
+private const val bytesPerMb = 1024L * 1024L
+private const val maxCpuShares = 262144L
+
+/**
+ * Parses the container update dialog fields. Blank numeric fields reset
+ * limits; a blank swap field omits the swap override so Docker derives it
+ * from the memory limit, while "-1" means unlimited swap.
+ */
+fun parseContainerUpdateInputs(
+    restartPolicy: String = "no",
+    restartRetries: String = "",
+    memoryMb: String = "",
+    memoryReservationMb: String = "",
+    memorySwapMb: String = "",
+    cpuShares: String = "",
+    cpuCores: String = "",
+    pidsLimit: String = "",
+): ContainerUpdateInputs {
+    fun parseMb(raw: String, label: String): Long {
+        val text = raw.trim()
+        if (text.isEmpty()) return 0L
+        val value = text.toLongOrNull()
+            ?: throw IllegalArgumentException("$label must be a whole number of MB")
+        if (value < 0L) throw IllegalArgumentException("$label cannot be negative")
+        if (value > Long.MAX_VALUE / bytesPerMb) {
+            throw IllegalArgumentException("$label is too large")
+        }
+        return value * bytesPerMb
+    }
+
+    val policyName = restartPolicy.trim().ifBlank { "no" }
+    if (policyName !in setOf("no", "on-failure", "always", "unless-stopped")) {
+        throw IllegalArgumentException("Invalid restart policy")
+    }
+    val policy = if (policyName == "on-failure" && restartRetries.isNotBlank()) {
+        val retries = restartRetries.trim().toIntOrNull()
+            ?: throw IllegalArgumentException("Max retries must be a whole number")
+        if (retries !in 0..1000) {
+            throw IllegalArgumentException("Max retries must be between 0 and 1000")
+        }
+        "on-failure:$retries"
+    } else {
+        policyName
+    }
+
+    val memoryBytes = parseMb(memoryMb, "Memory")
+    val reservationBytes = parseMb(memoryReservationMb, "Memory reservation")
+    if (reservationBytes > memoryBytes) {
+        throw IllegalArgumentException("Memory reservation cannot exceed the memory limit")
+    }
+
+    val swapText = memorySwapMb.trim()
+    val swapBytes = when {
+        swapText.isEmpty() -> null
+        swapText == "-1" -> -1L
+        else -> {
+            val value = swapText.toLongOrNull()
+                ?: throw IllegalArgumentException("Swap must be -1 or a whole number of MB")
+            if (value < 0L) throw IllegalArgumentException("Swap must be -1 or a whole number of MB")
+            if (value > Long.MAX_VALUE / bytesPerMb) {
+                throw IllegalArgumentException("Swap is too large")
+            }
+            value * bytesPerMb
+        }
+    }
+    if (swapBytes != null && swapBytes > 0L) {
+        if (memoryBytes == 0L) {
+            throw IllegalArgumentException("Memory limit is required when setting memory swap")
+        }
+        if (swapBytes < memoryBytes) {
+            throw IllegalArgumentException("Memory swap must be at least the memory limit (or -1 for unlimited)")
+        }
+    }
+
+    val sharesText = cpuShares.trim()
+    val shares = if (sharesText.isEmpty()) {
+        0L
+    } else {
+        val value = sharesText.toLongOrNull()
+            ?: throw IllegalArgumentException("CPU shares must be a whole number")
+        if (value != 0L && value !in 2L..maxCpuShares) {
+            throw IllegalArgumentException("CPU shares must be 0 or between 2 and $maxCpuShares")
+        }
+        value
+    }
+
+    val cpuText = cpuCores.trim()
+    val nanoCpus = if (cpuText.isEmpty()) {
+        0L
+    } else {
+        val cores = cpuText.toDoubleOrNull()
+            ?: throw IllegalArgumentException("CPUs must be a number")
+        if (!cores.isFinite() || cores < 0.0) {
+            throw IllegalArgumentException("CPUs cannot be negative")
+        }
+        (cores * 1_000_000_000.0).toLong()
+    }
+
+    val pidsText = pidsLimit.trim()
+    val pids = if (pidsText.isEmpty()) {
+        0L
+    } else {
+        val value = pidsText.toLongOrNull()
+            ?: throw IllegalArgumentException("PIDs limit must be a whole number")
+        if (value <= 0L) throw IllegalArgumentException("PIDs limit must be positive or blank for unlimited")
+        value
+    }
+
+    return ContainerUpdateInputs(
+        restartPolicy = policy,
+        memoryBytes = memoryBytes,
+        memoryReservationBytes = reservationBytes,
+        memorySwapBytes = swapBytes,
+        cpuShares = shares,
+        nanoCpus = nanoCpus,
+        pidsLimit = pids,
+    )
+}
+
 private fun duplicateContainerName(name: String): String {
     val suffix = "-copy"
     val base = name.trim().removePrefix("/").ifBlank { "container" }.take(128 - suffix.length)
