@@ -74,22 +74,7 @@ enum class ResourceSection(val label: String, val filterHint: String, val iconRe
     Networks("Networks", "Filter networks", R.drawable.ic_resource_networks),
 }
 
-private fun ResourceSection.accentColor(): Color = when (this) {
-    ResourceSection.Images -> AccentBlue
-    ResourceSection.Containers -> OkGreen
-    ResourceSection.Compose -> Color(0xFFC9A0FF)
-    ResourceSection.Volumes -> WarnAmber
-    ResourceSection.Networks -> Color(0xFF7DE2D1)
-}
-
-private fun stateEmoji(state: String): String = when (state) {
-    "running" -> "▶"
-    "paused" -> "⏸"
-    "created" -> "✦"
-    "exited" -> "⏹"
-    "dead" -> "✕"
-    else -> "•"
-}
+private fun ResourceSection.accentColor(): Color = AccentBlue
 
 private data class OutputDialogData(
     val title: String,
@@ -641,7 +626,7 @@ fun ResourcesScreen(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ScreenHeader("📦 Resources") {
+        ScreenHeader("Resources") {
             if (api != null) {
                 SmallTag(countLabel, AccentBlue)
             }
@@ -835,60 +820,72 @@ fun ResourcesScreen(
             val restartable = filteredContainers.filter { it.isRunning }
             val pausable = filteredContainers.filter { it.isRunning }
             val unpausable = filteredContainers.filter { it.isPaused }
-            AdaptiveActions(
-                actions = listOf(
-                    ActionItem(
-                        label = "Start all (${startable.size})",
+            val hasBulkAction = startable.isNotEmpty() || stoppable.isNotEmpty() ||
+                restartable.isNotEmpty() || pausable.isNotEmpty() || unpausable.isNotEmpty()
+            CompactMenuButton(
+                label = "Bulk actions",
+                enabled = busyId == null && hasBulkAction,
+            ) { dismiss ->
+                if (startable.isNotEmpty()) {
+                    MenuActionItem(
+                        text = "Start all (${startable.size})",
                         color = OkGreen,
-                        enabled = busyId == null && startable.isNotEmpty(),
                         onClick = {
+                            dismiss()
                             runBulkContainerAction("Started", startable) { engine, c ->
                                 engine.startContainer(c.id)
                             }
                         },
-                    ),
-                    ActionItem(
-                        label = "Stop all (${stoppable.size})",
+                    )
+                }
+                if (stoppable.isNotEmpty()) {
+                    MenuActionItem(
+                        text = "Stop all (${stoppable.size})",
                         color = WarnAmber,
-                        enabled = busyId == null && stoppable.isNotEmpty(),
                         onClick = {
+                            dismiss()
                             runBulkContainerAction("Stopped", stoppable) { engine, c ->
                                 engine.stopContainer(c.id, 8)
                             }
                         },
-                    ),
-                    ActionItem(
-                        label = "Restart all (${restartable.size})",
-                        enabled = busyId == null && restartable.isNotEmpty(),
+                    )
+                }
+                if (restartable.isNotEmpty()) {
+                    MenuActionItem(
+                        text = "Restart all (${restartable.size})",
                         onClick = {
+                            dismiss()
                             runBulkContainerAction("Restarted", restartable) { engine, c ->
                                 engine.restartContainer(c.id, 8)
                             }
                         },
-                    ),
-                    ActionItem(
-                        label = "Pause all (${pausable.size})",
+                    )
+                }
+                if (pausable.isNotEmpty()) {
+                    MenuActionItem(
+                        text = "Pause all (${pausable.size})",
                         color = WarnAmber,
-                        enabled = busyId == null && pausable.isNotEmpty(),
                         onClick = {
+                            dismiss()
                             runBulkContainerAction("Paused", pausable) { engine, c ->
                                 engine.pauseContainer(c.id)
                             }
                         },
-                    ),
-                    ActionItem(
-                        label = "Unpause all (${unpausable.size})",
+                    )
+                }
+                if (unpausable.isNotEmpty()) {
+                    MenuActionItem(
+                        text = "Unpause all (${unpausable.size})",
                         color = OkGreen,
-                        enabled = busyId == null && unpausable.isNotEmpty(),
                         onClick = {
+                            dismiss()
                             runBulkContainerAction("Unpaused", unpausable) { engine, c ->
                                 engine.unpauseContainer(c.id)
                             }
                         },
-                    ),
-                ),
-                maxPerRow = 3,
-            )
+                    )
+                }
+            }
             if (busyId == "*") {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
@@ -904,67 +901,80 @@ fun ResourcesScreen(
             }
             val pausableProjects = filteredProjects.filter { it.running > 0 }
             val unpausableProjects = filteredProjects.filter { it.paused > 0 }
-            AdaptiveActions(
-                actions = listOf(
-                    ActionItem(
-                        label = "Start all (${startableProjects.size})",
+            val hasBulkAction = startableProjects.isNotEmpty() || stoppableProjects.isNotEmpty() ||
+                restartableProjects.isNotEmpty() || pausableProjects.isNotEmpty() ||
+                unpausableProjects.isNotEmpty()
+            CompactMenuButton(
+                label = "Bulk actions",
+                enabled = busyProject == null && hasBulkAction,
+            ) { dismiss ->
+                if (startableProjects.isNotEmpty()) {
+                    MenuActionItem(
+                        text = "Start all (${startableProjects.size})",
                         color = OkGreen,
-                        enabled = busyProject == null && startableProjects.isNotEmpty(),
                         onClick = {
+                            dismiss()
                             runBulkComposeAction("Started", startableProjects) { engine, project ->
                                 engine.composeUp(project.name)
                             }
                         },
-                    ),
-                    ActionItem(
-                        label = "Stop all (${stoppableProjects.size})",
+                    )
+                }
+                if (stoppableProjects.isNotEmpty()) {
+                    MenuActionItem(
+                        text = "Stop all (${stoppableProjects.size})",
                         color = WarnAmber,
-                        enabled = busyProject == null && stoppableProjects.isNotEmpty(),
                         onClick = {
+                            dismiss()
                             runBulkComposeAction("Stopped", stoppableProjects) { engine, project ->
                                 engine.composeStop(project.name)
                             }
                         },
-                    ),
-                    ActionItem(
-                        label = "Restart all (${restartableProjects.size})",
-                        enabled = busyProject == null && restartableProjects.isNotEmpty(),
+                    )
+                }
+                if (restartableProjects.isNotEmpty()) {
+                    MenuActionItem(
+                        text = "Restart all (${restartableProjects.size})",
                         onClick = {
+                            dismiss()
                             runBulkComposeAction("Restarted", restartableProjects) { engine, project ->
                                 engine.composeRestart(project.name)
                             }
                         },
-                    ),
-                    ActionItem(
-                        label = "Pause all (${pausableProjects.size})",
+                    )
+                }
+                if (pausableProjects.isNotEmpty()) {
+                    MenuActionItem(
+                        text = "Pause all (${pausableProjects.size})",
                         color = WarnAmber,
-                        enabled = busyProject == null && pausableProjects.isNotEmpty(),
                         onClick = {
+                            dismiss()
                             runBulkComposeAction("Paused", pausableProjects) { engine, project ->
                                 engine.composePause(project.name)
                             }
                         },
-                    ),
-                    ActionItem(
-                        label = "Unpause all (${unpausableProjects.size})",
+                    )
+                }
+                if (unpausableProjects.isNotEmpty()) {
+                    MenuActionItem(
+                        text = "Unpause all (${unpausableProjects.size})",
                         color = OkGreen,
-                        enabled = busyProject == null && unpausableProjects.isNotEmpty(),
                         onClick = {
+                            dismiss()
                             runBulkComposeAction("Unpaused", unpausableProjects) { engine, project ->
                                 engine.composeUnpause(project.name)
                             }
                         },
-                    ),
-                ),
-                maxPerRow = 3,
-            )
+                    )
+                }
+            }
             if (busyProject == "*") {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
 
         if (section == ResourceSection.Images) {
-            SectionCard("⬇️ Pull or load image") {
+            SectionCard("Pull or load image") {
                 OutlinedTextField(
                     value = pullRef,
                     onValueChange = { pullRef = it },
@@ -978,7 +988,7 @@ fun ResourcesScreen(
                     lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                AdaptiveActions(
+                ActionBar(
                     actions = listOf(
                         ActionItem(
                             label = if (pulling) "Pulling…" else "Pull",
@@ -992,6 +1002,8 @@ fun ResourcesScreen(
                             enabled = !pulling && !imageTransferBusy,
                             onClick = { showImageSearch = true },
                         ),
+                    ),
+                    overflow = listOf(
                         ActionItem(
                             label = if (assistantProvider == AssistantProvider.NONE) "OpenCode image"
                             else "${assistantProvider.label} image",
@@ -1019,7 +1031,6 @@ fun ResourcesScreen(
                             },
                         ),
                     ),
-                    maxPerRow = 3,
                 )
                 if (pulling || imageTransferBusy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -1065,7 +1076,7 @@ fun ResourcesScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Text(
-                                            text = "🖼 ${img.repoTags.firstOrNull() ?: "<none>"}",
+                                            text = img.repoTags.firstOrNull() ?: "<none>",
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 15.sp,
                                             lineHeight = 20.sp,
@@ -1090,26 +1101,24 @@ fun ResourcesScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    AdaptiveActions(
-                                        actions = buildList {
-                                            add(
-                                                ActionItem(
-                                                    label = "Run",
-                                                    color = OkGreen,
-                                                    onClick = {
-                                                        createSeed = img.repoTags.firstOrNull() ?: img.id
-                                                        createFrom = null
-                                                        showCreate = true
-                                                    },
-                                                )
-                                            )
-                                            add(
-                                                ActionItem(
-                                                    label = "Details",
-                                                    color = AccentBlue,
-                                                    onClick = { imageDetailsFor = img },
-                                                )
-                                            )
+                                    ActionBar(
+                                        actions = listOf(
+                                            ActionItem(
+                                                label = "Run",
+                                                color = OkGreen,
+                                                onClick = {
+                                                    createSeed = img.repoTags.firstOrNull() ?: img.id
+                                                    createFrom = null
+                                                    showCreate = true
+                                                },
+                                            ),
+                                            ActionItem(
+                                                label = "Details",
+                                                color = AccentBlue,
+                                                onClick = { imageDetailsFor = img },
+                                            ),
+                                        ),
+                                        overflow = buildList {
                                             add(
                                                 ActionItem(
                                                     label = "Tag",
@@ -1220,7 +1229,7 @@ fun ResourcesScreen(
                                             verticalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
                                             Text(
-                                                text = "📦 ${c.name}",
+                                                text = c.name,
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 15.sp,
                                                 lineHeight = 20.sp,
@@ -1236,7 +1245,7 @@ fun ResourcesScreen(
                                             )
                                         }
                                         SmallTag(
-                                            text = stateEmoji(c.state) + " " + c.state +
+                                            text = c.state +
                                                 if (c.state == "exited") " ${c.exitCode}" else "",
                                             color = tagColor,
                                         )
@@ -1282,7 +1291,7 @@ fun ResourcesScreen(
                                     if (busyId == c.id) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    AdaptiveActions(
+                                    ActionBar(
                                         actions = buildList {
                                             if (!c.isRunning && !c.isPaused) {
                                                 add(
@@ -1307,16 +1316,6 @@ fun ResourcesScreen(
                                                         },
                                                     )
                                                 )
-                                                add(
-                                                    ActionItem(
-                                                        label = "Pause",
-                                                        color = WarnAmber,
-                                                        enabled = busyId == null,
-                                                        onClick = {
-                                                            runContainerAction(c) { it.pauseContainer(c.id) }
-                                                        },
-                                                    )
-                                                )
                                             }
                                             if (c.isPaused) {
                                                 add(
@@ -1326,6 +1325,27 @@ fun ResourcesScreen(
                                                         enabled = busyId == null,
                                                         onClick = {
                                                             runContainerAction(c) { it.unpauseContainer(c.id) }
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            add(
+                                                ActionItem(
+                                                    label = "Logs",
+                                                    enabled = busyId == null,
+                                                    onClick = { openLogs(c) },
+                                                )
+                                            )
+                                        },
+                                        overflow = buildList {
+                                            if (c.isRunning) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Pause",
+                                                        color = WarnAmber,
+                                                        enabled = busyId == null,
+                                                        onClick = {
+                                                            runContainerAction(c) { it.pauseContainer(c.id) }
                                                         },
                                                     )
                                                 )
@@ -1341,13 +1361,6 @@ fun ResourcesScreen(
                                                     )
                                                 )
                                             }
-                                            add(
-                                                ActionItem(
-                                                    label = "Logs",
-                                                    enabled = busyId == null,
-                                                    onClick = { openLogs(c) },
-                                                )
-                                            )
                                             add(
                                                 ActionItem(
                                                     label = "Details",
@@ -1486,7 +1499,7 @@ fun ResourcesScreen(
                                             verticalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
                                             Text(
-                                                text = "🧩 ${project.name}",
+                                                text = project.name,
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 15.sp,
                                                 lineHeight = 20.sp,
@@ -1527,7 +1540,7 @@ fun ResourcesScreen(
                                     if (busyProject == project.name) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    AdaptiveActions(
+                                    ActionBar(
                                         actions = buildList {
                                             if (!project.isRunning && !project.isPaused) {
                                                 add(
@@ -1538,20 +1551,6 @@ fun ResourcesScreen(
                                                         onClick = {
                                                             runComposeAction(project, "Project ${project.name} started.") {
                                                                 it.composeUp(project.name)
-                                                            }
-                                                        },
-                                                    )
-                                                )
-                                            }
-                                            if (project.running > 0) {
-                                                add(
-                                                    ActionItem(
-                                                        label = "Pause",
-                                                        color = WarnAmber,
-                                                        enabled = busyProject == null,
-                                                        onClick = {
-                                                            runComposeAction(project, "Project ${project.name} paused.") {
-                                                                it.composePause(project.name)
                                                             }
                                                         },
                                                     )
@@ -1585,6 +1584,31 @@ fun ResourcesScreen(
                                                     )
                                                 )
                                             }
+                                            if (project.hasContainers) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Logs",
+                                                        enabled = busyProject == null,
+                                                        onClick = { openComposeLogs(project) },
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        overflow = buildList {
+                                            if (project.running > 0) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Pause",
+                                                        color = WarnAmber,
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            runComposeAction(project, "Project ${project.name} paused.") {
+                                                                it.composePause(project.name)
+                                                            }
+                                                        },
+                                                    )
+                                                )
+                                            }
                                             if (project.configFile.isNotBlank()) {
                                                 add(
                                                     ActionItem(
@@ -1612,13 +1636,6 @@ fun ResourcesScreen(
                                                 )
                                             }
                                             if (project.hasContainers) {
-                                                add(
-                                                    ActionItem(
-                                                        label = "Logs",
-                                                        enabled = busyProject == null,
-                                                        onClick = { openComposeLogs(project) },
-                                                    )
-                                                )
                                                 add(
                                                     ActionItem(
                                                         label = "Restart",
@@ -1752,7 +1769,7 @@ fun ResourcesScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Text(
-                                            text = "💽 ${volume.name}",
+                                            text = volume.name,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 15.sp,
                                             lineHeight = 20.sp,
@@ -1799,16 +1816,16 @@ fun ResourcesScreen(
                                     if (busyVolume == volume.name) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    AdaptiveActions(
-                                        actions = buildList {
-                                            add(
-                                                ActionItem(
-                                                    label = "Details",
-                                                    color = AccentBlue,
-                                                    enabled = busyVolume == null,
-                                                    onClick = { detailVolume = volume },
-                                                )
-                                            )
+                                    ActionBar(
+                                        actions = listOf(
+                                            ActionItem(
+                                                label = "Details",
+                                                color = AccentBlue,
+                                                enabled = busyVolume == null,
+                                                onClick = { detailVolume = volume },
+                                            ),
+                                        ),
+                                        overflow = buildList {
                                             add(
                                                 ActionItem(
                                                     label = "Open in Files",
@@ -1890,7 +1907,7 @@ fun ResourcesScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Text(
-                                            text = "🌐 ${network.name}",
+                                            text = network.name,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 15.sp,
                                             lineHeight = 20.sp,
@@ -1965,16 +1982,16 @@ fun ResourcesScreen(
                                     if (busyNetwork == network.name) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    AdaptiveActions(
-                                        actions = buildList {
-                                            add(
-                                                ActionItem(
-                                                    label = "Details",
-                                                    color = AccentBlue,
-                                                    enabled = busyNetwork == null,
-                                                    onClick = { detailNetwork = network },
-                                                )
-                                            )
+                                    ActionBar(
+                                        actions = listOf(
+                                            ActionItem(
+                                                label = "Details",
+                                                color = AccentBlue,
+                                                enabled = busyNetwork == null,
+                                                onClick = { detailNetwork = network },
+                                            ),
+                                        ),
+                                        overflow = buildList {
                                             add(
                                                 ActionItem(
                                                     label = "Manage",

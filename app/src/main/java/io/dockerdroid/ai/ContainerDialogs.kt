@@ -737,215 +737,222 @@ fun ContainerDetailDialog(
                 }
                 actionNotice?.let { NoticeBanner(it, OkGreen) }
                 actionError?.let { NoticeBanner(it, ErrRed) }
-                AdaptiveActions(
-                    actions = buildList {
-                    add(ActionItem(
-                        label = "Copy",
-                        onClick = {
-                            copyTextToClipboard(context, target.name, containerDetailText(target))
-                        },
-                    ))
-                    add(ActionItem(label = "Logs", onClick = onLogs))
-                    if (target.isRunning && openablePorts.isNotEmpty()) {
-                        add(ActionItem(
-                            label = "Open port",
-                            color = AccentBlue,
+                ActionBar(
+                    actions = listOf(
+                        ActionItem(
+                            label = "Copy",
                             onClick = {
-                                openPublishedPorts(context, openablePorts) { showPorts = true }
+                                copyTextToClipboard(context, target.name, containerDetailText(target))
                             },
-                        ))
-                    }
-                    if (onDuplicate != null) {
-                        add(ActionItem(
-                            label = "Duplicate",
-                            color = AccentBlue,
-                            onClick = { onDuplicate(target) },
-                        ))
-                    }
-                    if (onAssistant != null) {
-                        add(ActionItem(
-                            label = "Assistant",
-                            color = AccentBlue,
-                            onClick = onAssistant,
-                        ))
-                    }
-                    if (target.isRunning) {
-                        add(ActionItem(label = "Shell", color = AccentBlue, onClick = onShell))
-                        add(ActionItem(
-                            label = "Files",
-                            color = AccentBlue,
-                            onClick = onFiles,
-                        ))
-                        if (api != null) {
+                        ),
+                        ActionItem(label = "Logs", onClick = onLogs),
+                    ),
+                    overflow = buildList {
+                        if (target.isRunning && openablePorts.isNotEmpty()) {
                             add(ActionItem(
-                                label = if (showMonitor) "Hide monitor" else "Monitor",
+                                label = "Open port",
                                 color = AccentBlue,
-                                onClick = { showMonitor = !showMonitor },
+                                onClick = {
+                                    openPublishedPorts(context, openablePorts) { showPorts = true }
+                                },
                             ))
                         }
-                    }
-                    if (api != null && target.isRunning) {
-                        add(ActionItem(
-                            label = "Exec",
-                            color = AccentBlue,
-                            enabled = busyAction == null,
-                            onClick = { showExec = true },
-                        ))
-                    }
-                    if (api != null) {
-                        add(ActionItem(
-                            label = "Changes",
-                            color = AccentBlue,
-                            enabled = busyAction == null,
-                            onClick = { showChanges = true },
-                        ))
-                        add(ActionItem(
-                            label = "Copy out",
-                            color = AccentBlue,
-                            enabled = busyAction == null,
-                            onClick = {
-                                actionError = null
-                                showCopyOut = true
-                            },
-                        ))
-                        add(ActionItem(
-                            label = "Copy in",
-                            color = AccentBlue,
-                            enabled = busyAction == null,
-                            onClick = {
-                                actionError = null
-                                showCopyIn = true
-                            },
-                        ))
-                        add(ActionItem(
-                            label = "Export",
-                            enabled = busyAction == null,
-                            onClick = {
-                                actionError = null
-                                exportLauncher.launch(archiveFileName("container", target.name))
-                            },
-                        ))
-                    }
-                                    },
-                )
-                if (api != null) {
-                    AdaptiveActions(
-                        actions = buildList {
-                        if (!target.isRunning && !target.isPaused) {
+                        if (onDuplicate != null) {
                             add(ActionItem(
-                                label = "Start",
-                                color = OkGreen,
-                                enabled = busyAction == null,
-                                onClick = {
-                                    runAction("start", "Started ${target.name}") { engine ->
-                                        engine.startContainer(target.id)
-                                    }
-                                },
+                                label = "Duplicate",
+                                color = AccentBlue,
+                                onClick = { onDuplicate(target) },
+                            ))
+                        }
+                        if (onAssistant != null) {
+                            add(ActionItem(
+                                label = "Assistant",
+                                color = AccentBlue,
+                                onClick = onAssistant,
                             ))
                         }
                         if (target.isRunning) {
+                            add(ActionItem(label = "Shell", color = AccentBlue, onClick = onShell))
                             add(ActionItem(
-                                label = "Stop",
-                                color = WarnAmber,
+                                label = "Files",
+                                color = AccentBlue,
+                                onClick = onFiles,
+                            ))
+                            if (api != null) {
+                                add(ActionItem(
+                                    label = if (showMonitor) "Hide monitor" else "Monitor",
+                                    color = AccentBlue,
+                                    onClick = { showMonitor = !showMonitor },
+                                ))
+                            }
+                        }
+                        if (api != null && target.isRunning) {
+                            add(ActionItem(
+                                label = "Exec",
+                                color = AccentBlue,
+                                enabled = busyAction == null,
+                                onClick = { showExec = true },
+                            ))
+                        }
+                        if (api != null) {
+                            add(ActionItem(
+                                label = "Changes",
+                                color = AccentBlue,
+                                enabled = busyAction == null,
+                                onClick = { showChanges = true },
+                            ))
+                            add(ActionItem(
+                                label = "Copy out",
+                                color = AccentBlue,
                                 enabled = busyAction == null,
                                 onClick = {
-                                    runAction("stop", "Stopped ${target.name}") { engine ->
-                                        engine.stopContainer(target.id, 8)
-                                    }
+                                    actionError = null
+                                    showCopyOut = true
                                 },
                             ))
                             add(ActionItem(
-                                label = "Pause",
-                                color = WarnAmber,
+                                label = "Copy in",
+                                color = AccentBlue,
                                 enabled = busyAction == null,
                                 onClick = {
-                                    runAction("pause", "Paused ${target.name}") { engine ->
-                                        engine.pauseContainer(target.id)
-                                    }
+                                    actionError = null
+                                    showCopyIn = true
+                                },
+                            ))
+                            add(ActionItem(
+                                label = "Export",
+                                enabled = busyAction == null,
+                                onClick = {
+                                    actionError = null
+                                    exportLauncher.launch(archiveFileName("container", target.name))
                                 },
                             ))
                         }
-                        if (target.isPaused) {
+                    },
+                    overflowLabel = "Tools",
+                )
+                if (api != null) {
+                    ActionBar(
+                        actions = buildList {
+                            if (!target.isRunning && !target.isPaused) {
+                                add(ActionItem(
+                                    label = "Start",
+                                    color = OkGreen,
+                                    enabled = busyAction == null,
+                                    onClick = {
+                                        runAction("start", "Started ${target.name}") { engine ->
+                                            engine.startContainer(target.id)
+                                        }
+                                    },
+                                ))
+                            }
+                            if (target.isRunning) {
+                                add(ActionItem(
+                                    label = "Stop",
+                                    color = WarnAmber,
+                                    enabled = busyAction == null,
+                                    onClick = {
+                                        runAction("stop", "Stopped ${target.name}") { engine ->
+                                            engine.stopContainer(target.id, 8)
+                                        }
+                                    },
+                                ))
+                            }
+                            if (target.isPaused) {
+                                add(ActionItem(
+                                    label = "Unpause",
+                                    color = OkGreen,
+                                    enabled = busyAction == null,
+                                    onClick = {
+                                        runAction("unpause", "Unpaused ${target.name}") { engine ->
+                                            engine.unpauseContainer(target.id)
+                                        }
+                                    },
+                                ))
+                            }
+                        },
+                        overflow = buildList {
+                            if (target.isRunning) {
+                                add(ActionItem(
+                                    label = "Pause",
+                                    color = WarnAmber,
+                                    enabled = busyAction == null,
+                                    onClick = {
+                                        runAction("pause", "Paused ${target.name}") { engine ->
+                                            engine.pauseContainer(target.id)
+                                        }
+                                    },
+                                ))
+                            }
+                            if (!target.isPaused) {
+                                add(ActionItem(
+                                    label = "Restart",
+                                    enabled = busyAction == null,
+                                    onClick = {
+                                        runAction("restart", "Restarted ${target.name}") { engine ->
+                                            engine.restartContainer(target.id, 8)
+                                        }
+                                    },
+                                ))
+                            }
+                            if (target.isRunning || target.isPaused) {
+                                add(ActionItem(
+                                    label = "Kill",
+                                    color = ErrRed,
+                                    enabled = busyAction == null,
+                                    onClick = { confirmKill = true },
+                                ))
+                            }
                             add(ActionItem(
-                                label = "Unpause",
-                                color = OkGreen,
+                                label = "Rename",
                                 enabled = busyAction == null,
                                 onClick = {
-                                    runAction("unpause", "Unpaused ${target.name}") { engine ->
-                                        engine.unpauseContainer(target.id)
-                                    }
+                                    renameValue = target.name
+                                    actionError = null
+                                    showRename = true
                                 },
                             ))
-                        }
-                        if (!target.isPaused) {
                             add(ActionItem(
-                                label = "Restart",
+                                label = "Update",
                                 enabled = busyAction == null,
                                 onClick = {
-                                    runAction("restart", "Restarted ${target.name}") { engine ->
-                                        engine.restartContainer(target.id, 8)
+                                    actionError = null
+                                    updatePolicy = target.restartPolicy.substringBefore(":").ifBlank { "no" }
+                                    updateRetries = target.restartPolicy
+                                        .substringAfter(":", "")
+                                        .takeIf { ":" in target.restartPolicy }
+                                        .orEmpty()
+                                    updateMemory = if (target.memoryBytes > 0) {
+                                        (target.memoryBytes / (1024 * 1024)).toString()
+                                    } else {
+                                        ""
                                     }
+                                    updateCpu = if (target.nanoCpus > 0) {
+                                        String.format(Locale.US, "%.2f", target.cpuLimitCores)
+                                            .trimEnd('0')
+                                            .trimEnd('.')
+                                    } else {
+                                        ""
+                                    }
+                                    updatePids = if (target.pidsLimit > 0) target.pidsLimit.toString() else ""
+                                    showUpdate = true
                                 },
                             ))
-                        }
-                        if (target.isRunning || target.isPaused) {
                             add(ActionItem(
-                                label = "Kill",
-                                color = ErrRed,
+                                label = "Commit",
+                                color = AccentBlue,
                                 enabled = busyAction == null,
-                                onClick = { confirmKill = true },
+                                onClick = {
+                                    actionError = null
+                                    commitRepo = ""
+                                    commitTag = "latest"
+                                    commitMessage = ""
+                                    commitAuthor = ""
+                                    commitPause = true
+                                    showCommit = true
+                                },
                             ))
-                        }
-                        add(ActionItem(
-                            label = "Rename",
-                            enabled = busyAction == null,
-                            onClick = {
-                                renameValue = target.name
-                                actionError = null
-                                showRename = true
-                            },
-                        ))
-                        add(ActionItem(
-                            label = "Update",
-                            enabled = busyAction == null,
-                            onClick = {
-                                actionError = null
-                                updatePolicy = target.restartPolicy.substringBefore(":").ifBlank { "no" }
-                                updateRetries = target.restartPolicy
-                                    .substringAfter(":", "")
-                                    .takeIf { ":" in target.restartPolicy }
-                                    .orEmpty()
-                                updateMemory = if (target.memoryBytes > 0) {
-                                    (target.memoryBytes / (1024 * 1024)).toString()
-                                } else {
-                                    ""
-                                }
-                                updateCpu = if (target.nanoCpus > 0) {
-                                    String.format(Locale.US, "%.2f", target.cpuLimitCores)
-                                        .trimEnd('0')
-                                        .trimEnd('.')
-                                } else {
-                                    ""
-                                }
-                                updatePids = if (target.pidsLimit > 0) target.pidsLimit.toString() else ""
-                                showUpdate = true
-                            },
-                        ))
-                        add(ActionItem(
-                            label = "Commit",
-                            color = AccentBlue,
-                            enabled = busyAction == null,
-                            onClick = {
-                                actionError = null
-                                commitRepo = ""
-                                commitTag = "latest"
-                                commitMessage = ""
-                                commitAuthor = ""
-                                commitPause = true
-                                showCommit = true
-                            },
-                        ))
-                                            },
+                        },
                     )
                 }
                 DetailLine("ID", target.id, mono = true)
@@ -1548,160 +1555,160 @@ fun ComposeProjectDetailDialog(
                 }
                 error?.let { NoticeBanner(it, ErrRed) }
 
-                AdaptiveActions(
+                ActionBar(
                     actions = buildList {
-                    if (!project.isRunning && !project.isPaused && project.configFile.isNotBlank()) {
+                        if (!project.isRunning && !project.isPaused && project.configFile.isNotBlank()) {
+                            add(ActionItem(
+                                label = "Start",
+                                color = OkGreen,
+                                enabled = busy == null,
+                                onClick = {
+                                    runProjectAction("up", "Project ${project.name} started.") {
+                                        api.composeUp(project.name)
+                                    }
+                                },
+                            ))
+                        }
+                        if (project.paused > 0) {
+                            add(ActionItem(
+                                label = "Unpause",
+                                color = OkGreen,
+                                enabled = busy == null,
+                                onClick = {
+                                    runProjectAction("unpause", "Project ${project.name} unpaused.") {
+                                        api.composeUnpause(project.name)
+                                    }
+                                },
+                            ))
+                        }
+                        if (project.activeCount > 0) {
+                            add(ActionItem(
+                                label = "Stop",
+                                color = WarnAmber,
+                                enabled = busy == null,
+                                onClick = {
+                                    runProjectAction("stop", "Project ${project.name} stopped.") {
+                                        api.composeStop(project.name)
+                                    }
+                                },
+                            ))
+                        }
                         add(ActionItem(
-                            label = "Start",
-                            color = OkGreen,
-                            enabled = busy == null,
-                            onClick = {
-                                runProjectAction("up", "Project ${project.name} started.") {
-                                    api.composeUp(project.name)
-                                }
-                            },
+                            label = "Logs",
+                            enabled = busy == null && project.hasContainers,
+                            onClick = onOpenProjectLogs,
                         ))
-                    }
-                    if (project.running > 0) {
-                        add(ActionItem(
-                            label = "Pause",
-                            color = WarnAmber,
-                            enabled = busy == null,
-                            onClick = {
-                                runProjectAction("pause", "Project ${project.name} paused.") {
-                                    api.composePause(project.name)
-                                }
-                            },
-                        ))
-                    }
-                    if (project.paused > 0) {
-                        add(ActionItem(
-                            label = "Unpause",
-                            color = OkGreen,
-                            enabled = busy == null,
-                            onClick = {
-                                runProjectAction("unpause", "Project ${project.name} unpaused.") {
-                                    api.composeUnpause(project.name)
-                                }
-                            },
-                        ))
-                    }
-                    if (project.activeCount > 0) {
-                        add(ActionItem(
-                            label = "Stop",
-                            color = WarnAmber,
-                            enabled = busy == null,
-                            onClick = {
-                                runProjectAction("stop", "Project ${project.name} stopped.") {
-                                    api.composeStop(project.name)
-                                }
-                            },
-                        ))
-                    }
-                    if (project.hasContainers) {
-                        add(ActionItem(
-                            label = "Restart",
-                            enabled = busy == null && project.configFile.isNotBlank(),
-                            onClick = {
-                                runProjectAction("restart", "Project ${project.name} restarted.") {
-                                    api.composeRestart(project.name)
-                                }
-                            },
-                        ))
-                    }
-                    if (project.configFile.isNotBlank()) {
-                        add(ActionItem(
-                            label = "Pull",
-                            color = AccentBlue,
-                            enabled = busy == null,
-                            onClick = {
-                                runProjectAction("pull", "Project ${project.name} images pulled.") {
-                                    api.composePull(project.name)
-                                }
-                            },
-                        ))
-                        add(ActionItem(
-                            label = "Build",
-                            color = AccentBlue,
-                            enabled = busy == null,
-                            onClick = {
-                                buildNoCache = false
-                                buildPull = false
-                                showBuildOptions = true
-                            },
-                        ))
-                        add(ActionItem(
-                            label = "Create",
-                            color = AccentBlue,
-                            enabled = busy == null,
-                            onClick = {
-                                runProjectAction("create", "Project ${project.name} containers created.") {
-                                    api.composeCreate(project.name)
-                                }
-                            },
-                        ))
-                        add(ActionItem(
-                            label = "Update",
-                            color = AccentBlue,
-                            enabled = busy == null,
-                            onClick = {
-                                runProjectAction("update", "Project ${project.name} updated.") {
-                                    api.composeUp(project.name, pull = true)
-                                }
-                            },
-                        ))
-                        add(ActionItem(
-                            label = "Up options",
-                            color = AccentBlue,
-                            enabled = busy == null,
-                            onClick = { showUpOptions = true },
-                        ))
-                        add(ActionItem(
-                            label = "Scale",
-                            color = AccentBlue,
-                            enabled = busy == null,
-                            onClick = {
-                                scaleService = sortedContainers.firstOrNull { it.composeService.isNotBlank() }
-                                    ?.composeService
-                                    ?: project.services.firstOrNull().orEmpty()
-                                scaleReplicas = "1"
-                                showScale = true
-                            },
-                        ))
-                    }
-                    add(ActionItem(
-                        label = "Logs",
-                        enabled = busy == null && project.hasContainers,
-                        onClick = onOpenProjectLogs,
-                    ))
-                    if (project.hasContainers) {
-                        add(ActionItem(
-                            label = "Top",
-                            enabled = busy == null && project.configFile.isNotBlank(),
-                            onClick = {
-                                runProjectAction("top", "No running processes for this project.") {
-                                    api.composeTop(project.name)
-                                }
-                            },
-                        ))
-                    }
-                    if (project.hasContainers) {
-                        add(ActionItem(
-                            label = "Down",
-                            color = WarnAmber,
-                            enabled = busy == null,
-                            onClick = { confirmDown = true },
-                        ))
-                    }
-                    if (onAssistant != null) {
-                        add(ActionItem(
-                            label = "Assistant",
-                            color = AccentBlue,
-                            enabled = busy == null,
-                            onClick = onAssistant,
-                        ))
-                    }
-                                    },
+                    },
+                    overflow = buildList {
+                        if (project.running > 0) {
+                            add(ActionItem(
+                                label = "Pause",
+                                color = WarnAmber,
+                                enabled = busy == null,
+                                onClick = {
+                                    runProjectAction("pause", "Project ${project.name} paused.") {
+                                        api.composePause(project.name)
+                                    }
+                                },
+                            ))
+                        }
+                        if (project.hasContainers) {
+                            add(ActionItem(
+                                label = "Restart",
+                                enabled = busy == null && project.configFile.isNotBlank(),
+                                onClick = {
+                                    runProjectAction("restart", "Project ${project.name} restarted.") {
+                                        api.composeRestart(project.name)
+                                    }
+                                },
+                            ))
+                        }
+                        if (project.configFile.isNotBlank()) {
+                            add(ActionItem(
+                                label = "Pull",
+                                color = AccentBlue,
+                                enabled = busy == null,
+                                onClick = {
+                                    runProjectAction("pull", "Project ${project.name} images pulled.") {
+                                        api.composePull(project.name)
+                                    }
+                                },
+                            ))
+                            add(ActionItem(
+                                label = "Build",
+                                color = AccentBlue,
+                                enabled = busy == null,
+                                onClick = {
+                                    buildNoCache = false
+                                    buildPull = false
+                                    showBuildOptions = true
+                                },
+                            ))
+                            add(ActionItem(
+                                label = "Create",
+                                color = AccentBlue,
+                                enabled = busy == null,
+                                onClick = {
+                                    runProjectAction("create", "Project ${project.name} containers created.") {
+                                        api.composeCreate(project.name)
+                                    }
+                                },
+                            ))
+                            add(ActionItem(
+                                label = "Update",
+                                color = AccentBlue,
+                                enabled = busy == null,
+                                onClick = {
+                                    runProjectAction("update", "Project ${project.name} updated.") {
+                                        api.composeUp(project.name, pull = true)
+                                    }
+                                },
+                            ))
+                            add(ActionItem(
+                                label = "Up options",
+                                color = AccentBlue,
+                                enabled = busy == null,
+                                onClick = { showUpOptions = true },
+                            ))
+                            add(ActionItem(
+                                label = "Scale",
+                                color = AccentBlue,
+                                enabled = busy == null,
+                                onClick = {
+                                    scaleService = sortedContainers.firstOrNull { it.composeService.isNotBlank() }
+                                        ?.composeService
+                                        ?: project.services.firstOrNull().orEmpty()
+                                    scaleReplicas = "1"
+                                    showScale = true
+                                },
+                            ))
+                        }
+                        if (project.hasContainers) {
+                            add(ActionItem(
+                                label = "Top",
+                                enabled = busy == null && project.configFile.isNotBlank(),
+                                onClick = {
+                                    runProjectAction("top", "No running processes for this project.") {
+                                        api.composeTop(project.name)
+                                    }
+                                },
+                            ))
+                            add(ActionItem(
+                                label = "Down",
+                                color = WarnAmber,
+                                enabled = busy == null,
+                                onClick = { confirmDown = true },
+                            ))
+                        }
+                        if (onAssistant != null) {
+                            add(ActionItem(
+                                label = "Assistant",
+                                color = AccentBlue,
+                                enabled = busy == null,
+                                onClick = onAssistant,
+                            ))
+                        }
+                    },
                 )
 
                 Row(
@@ -1722,64 +1729,66 @@ fun ComposeProjectDetailDialog(
                         )
                     }
                 }
-                AdaptiveActions(
-                    actions = buildList {
-                    add(ActionItem(
-                        label = if (showConfig) "Hide" else "Preview",
-                        enabled = configText.isNotBlank(),
-                        onClick = { showConfig = !showConfig },
-                    ))
-                    add(ActionItem(
-                        label = "Copy",
-                        enabled = configText.isNotBlank(),
-                        onClick = {
-                            copyTextToClipboard(context, "${project.name}.yaml", configText)
-                        },
-                    ))
-                    add(ActionItem(
-                        label = "Share",
-                        enabled = configText.isNotBlank(),
-                        onClick = { shareText(context, "${project.name}.yaml", configText) },
-                    ))
-                    add(ActionItem(
-                        label = "Edit",
-                        enabled = configText.isNotBlank() && busy == null,
-                        onClick = { onOpenEditor(configText) },
-                    ))
-                    add(ActionItem(
-                        label = "Validate",
-                        color = AccentBlue,
-                        enabled = project.configFile.isNotBlank() && busy == null,
-                        onClick = {
-                            runProjectAction("validate", "Compose file is valid.") {
-                                api.composeValidate(project.name)
-                            }
-                        },
-                    ))
-                    add(ActionItem(
-                        label = "Resolved",
-                        color = AccentBlue,
-                        enabled = project.configFile.isNotBlank() && busy == null,
-                        onClick = {
-                            scope.launch {
-                                busy = "resolved"
-                                error = null
-                                try {
-                                    resolvedConfig = withContext(Dispatchers.IO) {
-                                        api.composeConfig(project.name)
-                                    }
-                                    showResolvedConfig = true
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    error = e.message ?: e.toString()
-                                } finally {
-                                    busy = null
+                ActionBar(
+                    actions = listOf(
+                        ActionItem(
+                            label = if (showConfig) "Hide" else "Preview",
+                            enabled = configText.isNotBlank(),
+                            onClick = { showConfig = !showConfig },
+                        ),
+                        ActionItem(
+                            label = "Copy",
+                            enabled = configText.isNotBlank(),
+                            onClick = {
+                                copyTextToClipboard(context, "${project.name}.yaml", configText)
+                            },
+                        ),
+                    ),
+                    overflow = listOf(
+                        ActionItem(
+                            label = "Share",
+                            enabled = configText.isNotBlank(),
+                            onClick = { shareText(context, "${project.name}.yaml", configText) },
+                        ),
+                        ActionItem(
+                            label = "Edit",
+                            enabled = configText.isNotBlank() && busy == null,
+                            onClick = { onOpenEditor(configText) },
+                        ),
+                        ActionItem(
+                            label = "Validate",
+                            color = AccentBlue,
+                            enabled = project.configFile.isNotBlank() && busy == null,
+                            onClick = {
+                                runProjectAction("validate", "Compose file is valid.") {
+                                    api.composeValidate(project.name)
                                 }
-                            }
-                        },
-                    ))
-                                    },
+                            },
+                        ),
+                        ActionItem(
+                            label = "Resolved",
+                            color = AccentBlue,
+                            enabled = project.configFile.isNotBlank() && busy == null,
+                            onClick = {
+                                scope.launch {
+                                    busy = "resolved"
+                                    error = null
+                                    try {
+                                        resolvedConfig = withContext(Dispatchers.IO) {
+                                            api.composeConfig(project.name)
+                                        }
+                                        showResolvedConfig = true
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        error = e.message ?: e.toString()
+                                    } finally {
+                                        busy = null
+                                    }
+                                }
+                            },
+                        ),
+                    ),
                 )
                 if (showResolvedConfig && !resolvedConfig.isNullOrBlank()) {
                     SelectionContainer {
@@ -1922,92 +1931,94 @@ fun ComposeProjectDetailDialog(
                             if (containerBusy) {
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
-                            AdaptiveActions(
+                            ActionBar(
                                 actions = buildList {
-                                if (!c.isRunning && !c.isPaused) {
+                                    if (!c.isRunning && !c.isPaused) {
+                                        add(ActionItem(
+                                            label = "Start",
+                                            color = OkGreen,
+                                            enabled = busy == null,
+                                            onClick = {
+                                                runContainerAction(c, "start") { api.startContainer(c.id) }
+                                            },
+                                        ))
+                                    }
+                                    if (c.isRunning) {
+                                        add(ActionItem(
+                                            label = "Stop",
+                                            color = WarnAmber,
+                                            enabled = busy == null,
+                                            onClick = {
+                                                runContainerAction(c, "stop") { api.stopContainer(c.id, 8) }
+                                            },
+                                        ))
+                                    }
+                                    if (c.isPaused) {
+                                        add(ActionItem(
+                                            label = "Unpause",
+                                            color = OkGreen,
+                                            enabled = busy == null,
+                                            onClick = {
+                                                runContainerAction(c, "unpause") { api.unpauseContainer(c.id) }
+                                            },
+                                        ))
+                                    }
                                     add(ActionItem(
-                                        label = "Start",
-                                        color = OkGreen,
+                                        label = "Logs",
                                         enabled = busy == null,
-                                        onClick = {
-                                            runContainerAction(c, "start") { api.startContainer(c.id) }
-                                        },
+                                        onClick = { onOpenLogs(c) },
                                     ))
-                                }
-                                if (c.isRunning) {
+                                },
+                                overflow = buildList {
+                                    if (c.isRunning) {
+                                        add(ActionItem(
+                                            label = "Pause",
+                                            color = WarnAmber,
+                                            enabled = busy == null,
+                                            onClick = {
+                                                runContainerAction(c, "pause") { api.pauseContainer(c.id) }
+                                            },
+                                        ))
+                                        if (openablePorts.isNotEmpty()) {
+                                            add(ActionItem(
+                                                label = "Open",
+                                                color = AccentBlue,
+                                                enabled = busy == null,
+                                                onClick = {
+                                                    openPublishedPorts(context, openablePorts) {
+                                                        portChooserFor = c
+                                                    }
+                                                },
+                                            ))
+                                        }
+                                        add(ActionItem(
+                                            label = "Shell",
+                                            color = AccentBlue,
+                                            enabled = busy == null,
+                                            onClick = { onOpenShell(c) },
+                                        ))
+                                        add(ActionItem(
+                                            label = "Exec",
+                                            color = AccentBlue,
+                                            enabled = busy == null,
+                                            onClick = { execFor = c },
+                                        ))
+                                    }
+                                    if (!c.isPaused) {
+                                        add(ActionItem(
+                                            label = "Restart",
+                                            enabled = busy == null,
+                                            onClick = {
+                                                runContainerAction(c, "restart") { api.restartContainer(c.id, 8) }
+                                            },
+                                        ))
+                                    }
                                     add(ActionItem(
-                                        label = "Stop",
-                                        color = WarnAmber,
+                                        label = "Details",
                                         enabled = busy == null,
-                                        onClick = {
-                                            runContainerAction(c, "stop") { api.stopContainer(c.id, 8) }
-                                        },
+                                        onClick = { onOpenContainerDetail(c) },
                                     ))
-                                    add(ActionItem(
-                                        label = "Pause",
-                                        color = WarnAmber,
-                                        enabled = busy == null,
-                                        onClick = {
-                                            runContainerAction(c, "pause") { api.pauseContainer(c.id) }
-                                        },
-                                    ))
-                                }
-                                if (c.isPaused) {
-                                    add(ActionItem(
-                                        label = "Unpause",
-                                        color = OkGreen,
-                                        enabled = busy == null,
-                                        onClick = {
-                                            runContainerAction(c, "unpause") { api.unpauseContainer(c.id) }
-                                        },
-                                    ))
-                                }
-                                if (!c.isPaused) {
-                                    add(ActionItem(
-                                        label = "Restart",
-                                        enabled = busy == null,
-                                        onClick = {
-                                            runContainerAction(c, "restart") { api.restartContainer(c.id, 8) }
-                                        },
-                                    ))
-                                }
-                                add(ActionItem(
-                                    label = "Logs",
-                                    enabled = busy == null,
-                                    onClick = { onOpenLogs(c) },
-                                ))
-                                if (c.isRunning && openablePorts.isNotEmpty()) {
-                                    add(ActionItem(
-                                        label = "Open",
-                                        color = AccentBlue,
-                                        enabled = busy == null,
-                                        onClick = {
-                                            openPublishedPorts(context, openablePorts) {
-                                                portChooserFor = c
-                                            }
-                                        },
-                                    ))
-                                }
-                                if (c.isRunning) {
-                                    add(ActionItem(
-                                        label = "Shell",
-                                        color = AccentBlue,
-                                        enabled = busy == null,
-                                        onClick = { onOpenShell(c) },
-                                    ))
-                                    add(ActionItem(
-                                        label = "Exec",
-                                        color = AccentBlue,
-                                        enabled = busy == null,
-                                        onClick = { execFor = c },
-                                    ))
-                                }
-                                add(ActionItem(
-                                    label = "Details",
-                                    enabled = busy == null,
-                                    onClick = { onOpenContainerDetail(c) },
-                                ))
-                                                            },
+                                },
                             )
                         }
                     }

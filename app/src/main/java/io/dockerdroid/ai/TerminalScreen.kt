@@ -335,102 +335,125 @@ fun TerminalScreen(active: Boolean = true) {
                         onClick = { TerminalController.setFullscreen(true) },
                     )
                 }
-                OverflowRow(
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                    spacing = 6.dp,
-                ) {
-                    CompactAction(
-                        text = "A-",
-                        enabled = fontSize > AppPrefs.MIN_TERMINAL_FONT_SIZE,
-                        onClick = { applyTerminalFontSize(fontSize - 1) },
-                    )
-                    CompactAction(
-                        text = "A+",
-                        enabled = fontSize < AppPrefs.MAX_TERMINAL_FONT_SIZE,
-                        onClick = { applyTerminalFontSize(fontSize + 1) },
-                    )
-                    when (activeTab?.kind) {
-                        TerminalTabKind.SHELL -> {
-                            CompactAction(
-                                text = "Keyboard",
-                                onClick = { showTerminalKeyboard(webViewRef) },
-                            )
-                            CompactAction(
-                                text = "Copy",
-                                enabled = hasSelection,
-                                onClick = { webViewRef?.evaluateJavascript("window.copySelection()", null) },
-                            )
-                            CompactAction(
-                                text = "Paste",
-                                onClick = { pasteFromClipboard() },
-                            )
-                            CompactAction(
-                                text = "Select all",
-                                onClick = { webViewRef?.evaluateJavascript("window.selectAllTerminal()", null) },
-                            )
-                            CompactAction(
-                                text = "Clear",
-                                onClick = { webViewRef?.evaluateJavascript("window.clearTerminal()", null) },
-                            )
-                            CompactAction(
-                                text = "Reconnect",
-                                onClick = { webViewRef?.evaluateJavascript("window.reconnectSession()", null) },
-                            )
-                        }
-                        TerminalTabKind.LOG -> activeTab?.let { tab ->
-                            CompactAction(
-                                text = "Copy",
-                                enabled = hasSelection,
-                                onClick = { webViewRef?.evaluateJavascript("window.copySelection()", null) },
-                            )
-                            CompactAction(
-                                text = "Copy all",
-                                enabled = activeLogSnapshot.isNotBlank(),
-                                onClick = {
-                                    copyTextToClipboard(context, tab.label, activeLogSnapshot)
-                                },
-                            )
-                            CompactAction(
-                                text = "Share",
-                                enabled = activeLogSnapshot.isNotBlank(),
-                                onClick = {
-                                    shareText(context, tab.label, activeLogSnapshot)
-                                },
-                            )
-                            CompactAction(
-                                text = "Select all",
-                                onClick = { webViewRef?.evaluateJavascript("window.selectAllTerminal()", null) },
-                            )
-                            CompactAction(
-                                text = "Clear",
-                                onClick = {
-                                    webViewRef?.evaluateJavascript(
-                                        "window.clearTerminalById(${JSONObject.quote(tab.id)})",
-                                        null,
-                                    )
-                                },
-                            )
-                            CompactAction(
-                                text = if (tab.tailing) "Pause tail" else "Resume tail",
-                                color = if (tab.tailing) OkGreen else AccentBlue,
-                                onClick = { TerminalController.setLogTailing(tab.id, !tab.tailing) },
-                            )
-                            if (tab.log?.kind != TerminalLogKind.ENGINE) {
+                activeTab?.let { active ->
+                    OverflowRow(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        spacing = 6.dp,
+                    ) {
+                        CompactAction(
+                            text = "A-",
+                            enabled = fontSize > AppPrefs.MIN_TERMINAL_FONT_SIZE,
+                            onClick = { applyTerminalFontSize(fontSize - 1) },
+                        )
+                        CompactAction(
+                            text = "A+",
+                            enabled = fontSize < AppPrefs.MAX_TERMINAL_FONT_SIZE,
+                            onClick = { applyTerminalFontSize(fontSize + 1) },
+                        )
+                        when (active.kind) {
+                            TerminalTabKind.SHELL -> {
                                 CompactAction(
-                                    text = if (tab.timestamps) "Timestamps on" else "Timestamps",
-                                    color = if (tab.timestamps) AccentBlue else MaterialTheme.colorScheme.onSurface,
+                                    text = "Keyboard",
+                                    onClick = { showTerminalKeyboard(webViewRef) },
+                                )
+                                CompactAction(
+                                    text = "Paste",
+                                    onClick = { pasteFromClipboard() },
+                                )
+                                CompactMenuButton(label = "More") { dismiss ->
+                                    MenuActionItem(
+                                        text = "Copy selection",
+                                        enabled = hasSelection,
+                                        onClick = {
+                                            dismiss()
+                                            webViewRef?.evaluateJavascript("window.copySelection()", null)
+                                        },
+                                    )
+                                    MenuActionItem(
+                                        text = "Select all",
+                                        onClick = {
+                                            dismiss()
+                                            webViewRef?.evaluateJavascript("window.selectAllTerminal()", null)
+                                        },
+                                    )
+                                    MenuActionItem(
+                                        text = "Clear",
+                                        onClick = {
+                                            dismiss()
+                                            webViewRef?.evaluateJavascript("window.clearTerminal()", null)
+                                        },
+                                    )
+                                    MenuActionItem(
+                                        text = "Reconnect",
+                                        onClick = {
+                                            dismiss()
+                                            webViewRef?.evaluateJavascript("window.reconnectSession()", null)
+                                        },
+                                    )
+                                }
+                            }
+                            TerminalTabKind.LOG -> {
+                                CompactAction(
+                                    text = "Copy all",
+                                    enabled = activeLogSnapshot.isNotBlank(),
                                     onClick = {
-                                        webViewRef?.evaluateJavascript(
-                                            "window.clearTerminalById(${JSONObject.quote(tab.id)})",
-                                            null,
-                                        )
-                                        TerminalController.resetLogSnapshot(tab.id)
-                                        TerminalController.setLogTimestamps(tab.id, !tab.timestamps)
+                                        copyTextToClipboard(context, active.label, activeLogSnapshot)
                                     },
                                 )
+                                CompactAction(
+                                    text = "Share",
+                                    enabled = activeLogSnapshot.isNotBlank(),
+                                    onClick = {
+                                        shareText(context, active.label, activeLogSnapshot)
+                                    },
+                                )
+                                CompactAction(
+                                    text = if (active.tailing) "Pause tail" else "Resume tail",
+                                    onClick = { TerminalController.setLogTailing(active.id, !active.tailing) },
+                                )
+                                CompactMenuButton(label = "More") { dismiss ->
+                                    MenuActionItem(
+                                        text = "Copy selection",
+                                        enabled = hasSelection,
+                                        onClick = {
+                                            dismiss()
+                                            webViewRef?.evaluateJavascript("window.copySelection()", null)
+                                        },
+                                    )
+                                    MenuActionItem(
+                                        text = "Select all",
+                                        onClick = {
+                                            dismiss()
+                                            webViewRef?.evaluateJavascript("window.selectAllTerminal()", null)
+                                        },
+                                    )
+                                    MenuActionItem(
+                                        text = "Clear",
+                                        onClick = {
+                                            dismiss()
+                                            webViewRef?.evaluateJavascript(
+                                                "window.clearTerminalById(${JSONObject.quote(active.id)})",
+                                                null,
+                                            )
+                                        },
+                                    )
+                                    if (active.log?.kind != TerminalLogKind.ENGINE) {
+                                        MenuActionItem(
+                                            text = if (active.timestamps) "Timestamps on" else "Timestamps",
+                                            onClick = {
+                                                dismiss()
+                                                webViewRef?.evaluateJavascript(
+                                                    "window.clearTerminalById(${JSONObject.quote(active.id)})",
+                                                    null,
+                                                )
+                                                TerminalController.resetLogSnapshot(active.id)
+                                                TerminalController.setLogTimestamps(active.id, !active.timestamps)
+                                            },
+                                        )
+                                    }
+                                }
                             }
                         }
-                        null -> {}
                     }
                 }
             }

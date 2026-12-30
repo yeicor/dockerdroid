@@ -82,9 +82,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmReprovision by remember { mutableStateOf(false) }
-    var updateInfo by remember { mutableStateOf<AssistantUpdateInfo?>(null) }
-    var confirmUpdate by remember { mutableStateOf<AssistantUpdateInfo?>(null) }
-    var savedRevision by remember { mutableStateOf(0) }
+    var confirmUpdate by remember { mutableStateOf(false) }
     var showOpenCodeCleanup by remember { mutableStateOf(false) }
 
     val preset = AssistantPresets.forProvider(provider)
@@ -117,61 +115,6 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         else -> container.state.replaceFirstChar { it.uppercase() } to stateColor(container.state)
     }
 
-    LaunchedEffect(status, provider, image.trim(), container?.id, savedRevision) {
-        val img = image.trim()
-        updateInfo = null
-        val currentPreset = preset
-        if (currentPreset == null || running == null || img.isEmpty() || container == null) {
-            return@LaunchedEffect
-        }
-        if (AppPrefs.assistantImage(context, provider) != img) return@LaunchedEffect
-        val api = EngineApi(running.handshake)
-        val repoDigests = try {
-            withContext(Dispatchers.IO) { api.inspectImage(img).repoDigests }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return@LaunchedEffect
-        }
-        val localKey = assistantLocalDigestKey(repoDigests)
-        val cached = AppPrefs.assistantUpdateCache(context, provider)
-        if (cached != null && cached.imageRef == img && cached.localKey == localKey) {
-            val age = System.currentTimeMillis() - cached.checkedAt
-            val ttl = if (cached.targetImage.isBlank()) {
-                ASSISTANT_UPDATE_ERROR_TTL_MS
-            } else {
-                ASSISTANT_UPDATE_TTL_MS
-            }
-            if (age in 0..ttl) {
-                updateInfo = cached.toUpdateInfo()
-                return@LaunchedEffect
-            }
-        }
-        val result = try {
-            withContext(Dispatchers.IO) {
-                checkAssistantUpdate(img, assistantLocalDigests(repoDigests))
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-        AppPrefs.setAssistantUpdateCache(
-            context,
-            provider,
-            AssistantUpdateCache(
-                imageRef = img,
-                localKey = localKey,
-                targetImage = result?.targetImage.orEmpty(),
-                targetTag = result?.targetTag.orEmpty(),
-                newTag = result?.newTag ?: false,
-                remoteDigest = result?.remoteDigest.orEmpty(),
-                checkedAt = System.currentTimeMillis(),
-            ),
-        )
-        updateInfo = result
-    }
-
     fun loadProviderFields(selected: AssistantProvider) {
         provider = selected
         if (selected == AssistantProvider.NONE) {
@@ -192,8 +135,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         loadProviderFields(selected)
         message = null
         error = null
-        updateInfo = null
-        confirmUpdate = null
+        confirmUpdate = false
     }
 
     fun persist() {
@@ -201,7 +143,6 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         AppPrefs.setAssistantImage(context, current.provider, image)
         AppPrefs.setAssistantName(context, current.provider, name)
         AppPrefs.setAssistantWorkspace(context, current.provider, workspace)
-        savedRevision++
     }
 
     fun launchTask(block: suspend (EngineApi) -> Unit) {
@@ -310,11 +251,13 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         }
     }
 
-    fun updateAssistant(target: AssistantUpdateInfo) {
+    fun updateAssistant() {
         val current = preset ?: return
         persist()
         launchTask { api ->
+            val img = image.trim()
             val cname = name.trim()
+            if (img.isEmpty()) throw IllegalArgumentException("Image is required")
             if (cname.isEmpty()) throw IllegalArgumentException("Container name is required")
             val ws = validateAssistantPath("Workspace", workspace)
             val root = AppPrefs.workspaceRoot(context)
@@ -324,37 +267,12 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 if (!dir.isDirectory) throw IOException("Workspace path is not a directory: $ws")
                 writeAssistantContext(current, ws, root, "")
             }
-            message = "Pulling ${target.targetImage}…"
-            val newDigests = withContext(Dispatchers.IO) {
-                api.pullImage(target.targetImage)
-                provisionAssistant(api, current, target.targetImage, cname, root, ws, ws, ctxFile)
-                try {
-                    api.inspectImage(target.targetImage).repoDigests
-                } catch (_: Exception) {
-                    emptyList()
-                }
+            message = "Pulling $img…"
+            withContext(Dispatchers.IO) {
+                api.pullImage(img)
+                provisionAssistant(api, current, img, cname, root, ws, ws, ctxFile)
             }
-            AppPrefs.setAssistantImage(context, current.provider, target.targetImage)
-            image = target.targetImage
-            AssistantState.notifyChanged()
-            val localKey = assistantLocalDigestKey(newDigests)
-            if (localKey.isNotEmpty()) {
-                AppPrefs.setAssistantUpdateCache(
-                    context,
-                    current.provider,
-                    AssistantUpdateCache(
-                        imageRef = target.targetImage,
-                        localKey = localKey,
-                        targetImage = "",
-                        targetTag = "",
-                        newTag = false,
-                        remoteDigest = "",
-                        checkedAt = System.currentTimeMillis(),
-                    ),
-                )
-            }
-            updateInfo = null
-            message = if (target.newTag) "Updated to ${target.targetTag}." else "Image updated."
+            message = "Image updated."
         }
     }
 
@@ -365,7 +283,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ScreenHeader("🤖 Assistant") {
+        ScreenHeader("Assistant") {
             SmallTag(headerTag.first, headerTag.second)
         }
 
@@ -376,7 +294,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             )
         }
 
-        SectionCard("🤖 Provider") {
+        SectionCard("Provider") {
             AdaptiveActions(
                 actions = AssistantPresets.selectable.map { item ->
                     ActionItem(
@@ -400,7 +318,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
 
         if (preset != null) {
             val basePreset = preset
-            SectionCard("🚀 Session") {
+            SectionCard("Session") {
                 if (container?.isRunning == true) {
                     ActionButton(
                         text = "Open ${basePreset.provider.label}",
@@ -426,15 +344,6 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                updateInfo?.let { update ->
-                    ActionButton(
-                        text = update.buttonLabel,
-                        color = AccentBlue,
-                        onClick = { confirmUpdate = update },
-                        enabled = !busy && running != null,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
                 ActionStrip(
                     actions = listOf(
                         ActionItem(
@@ -455,25 +364,9 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     ),
                 )
                 if (container != null) {
-                    val containerActions = buildList {
-                        add(
-                            ActionItem(
-                                label = "Re-provision",
-                                enabled = !busy && running != null,
-                                onClick = { confirmReprovision = true },
-                            )
-                        )
-                        if (basePreset.provider == AssistantProvider.OPENCODE) {
-                            add(
-                                ActionItem(
-                                    label = "Cleanup sessions",
-                                    enabled = !busy && running != null,
-                                    onClick = { showOpenCodeCleanup = true },
-                                )
-                            )
-                        }
-                        if (container.isRunning) {
-                            add(
+                    ActionBar(
+                        actions = if (container.isRunning) {
+                            listOf(
                                 ActionItem(
                                     label = "Stop",
                                     color = WarnAmber,
@@ -481,19 +374,42 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                                     onClick = { stopContainer() },
                                 )
                             )
-                        }
-                        add(
-                            ActionItem(
-                                label = "Remove",
-                                color = ErrRed,
-                                enabled = !busy && running != null,
-                                onClick = { confirmRemove = true },
+                        } else {
+                            emptyList()
+                        },
+                        overflow = buildList {
+                            add(
+                                ActionItem(
+                                    label = "Update image",
+                                    enabled = !busy && running != null && image.trim().isNotEmpty(),
+                                    onClick = { confirmUpdate = true },
+                                )
                             )
-                        )
-                    }
-                    AdaptiveActions(
-                        actions = containerActions,
-                        maxPerRow = if (containerActions.size <= 3) 3 else 2,
+                            add(
+                                ActionItem(
+                                    label = "Re-provision",
+                                    enabled = !busy && running != null,
+                                    onClick = { confirmReprovision = true },
+                                )
+                            )
+                            if (basePreset.provider == AssistantProvider.OPENCODE) {
+                                add(
+                                    ActionItem(
+                                        label = "Cleanup sessions",
+                                        enabled = !busy && running != null,
+                                        onClick = { showOpenCodeCleanup = true },
+                                    )
+                                )
+                            }
+                            add(
+                                ActionItem(
+                                    label = "Remove",
+                                    color = ErrRed,
+                                    enabled = !busy && running != null,
+                                    onClick = { confirmRemove = true },
+                                )
+                            )
+                        },
                     )
                 } else {
                     Text(
@@ -515,7 +431,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 }
             }
 
-            SectionCard(title = "⚙️ ${basePreset.provider.label} settings") {
+            SectionCard(title = "${basePreset.provider.label} settings") {
                 OutlinedTextField(
                     value = image,
                     onValueChange = { image = it },
@@ -556,7 +472,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
 
             if (container != null) {
                 CollapsibleCard(
-                    title = "📦 Container details",
+                    title = "Container details",
                     trailing = {
                         SmallTag(
                             text = container.state + if (container.state == "exited") " ${container.exitCode}" else "",
@@ -572,7 +488,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 }
             }
 
-            CollapsibleCard("💡 How it works") {
+            CollapsibleCard("How it works") {
                 Text(
                     "Long-lived container with a sleep entrypoint; the session attaches through Docker exec. " +
                         "/root is stored in volume ${basePreset.volumeName}, and the workspace root is bind-mounted at the same host path. " +
@@ -624,22 +540,16 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             },
         )
     }
-    val updateDialog = confirmUpdate
-    if (updateDialog != null && preset != null) {
+    if (confirmUpdate && preset != null) {
         ConfirmActionDialog(
-            title = "Update assistant?",
-            message = if (updateDialog.newTag) {
-                "Pull ${updateDialog.targetImage} and recreate '${container?.name ?: name.trim()}'. " +
-                    "Workspace and volume ${preset.volumeName} are kept."
-            } else {
-                "Pull the latest ${updateDialog.targetImage} image and recreate '${container?.name ?: name.trim()}'. " +
-                    "Workspace and volume ${preset.volumeName} are kept."
-            },
+            title = "Update assistant image?",
+            message = "Pull ${image.trim()} and recreate '${container?.name ?: name.trim()}'. " +
+                "Workspace and volume ${preset.volumeName} are kept.",
             confirmLabel = "Update",
-            onDismiss = { confirmUpdate = null },
+            onDismiss = { confirmUpdate = false },
             onConfirm = {
-                confirmUpdate = null
-                updateAssistant(updateDialog)
+                confirmUpdate = false
+                updateAssistant()
             },
         )
     }
@@ -1074,7 +984,7 @@ private fun OpenCodeDevSession(status: EngineStatus) {
     }
 
     CollapsibleCard(
-        title = "🛠 Dev session",
+        title = "Dev session",
         initiallyExpanded = false,
         trailing = { SmallTag(secureTag.first, secureTag.second) },
     ) {

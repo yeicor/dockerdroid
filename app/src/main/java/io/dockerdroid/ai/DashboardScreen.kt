@@ -153,7 +153,7 @@ private fun EngineHeroCard(
                     }
                 }
                 Text(
-                    text = "🐳 Docker engine",
+                    text = "Docker Engine",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -394,7 +394,7 @@ fun DashboardScreen(
         if (status is EngineStatus.Running) {
             usage?.let { u ->
                 SectionCard(
-                    title = "💾 Disk usage",
+                    title = "Disk usage",
                     trailing = {
                         SmallTag("${formatBytes(u.totalBytes)} used", AccentBlue)
                     },
@@ -404,12 +404,12 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatTile(
-                            label = "🖼 Images (${u.images})",
+                            label = "Images (${u.images})",
                             value = formatBytes(u.imageBytes),
                             modifier = Modifier.weight(1f),
                         )
                         StatTile(
-                            label = "📦 Containers (${u.containers})",
+                            label = "Containers (${u.containers})",
                             value = formatBytes(u.containerBytes),
                             modifier = Modifier.weight(1f),
                         )
@@ -419,12 +419,12 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatTile(
-                            label = "💽 Volumes (${u.volumes})",
+                            label = "Volumes (${u.volumes})",
                             value = formatBytes(u.volumeBytes),
                             modifier = Modifier.weight(1f),
                         )
                         StatTile(
-                            label = "🧱 Build cache (${u.buildCache})",
+                            label = "Build cache (${u.buildCache})",
                             value = formatBytes(u.buildCacheBytes),
                             modifier = Modifier.weight(1f),
                         )
@@ -432,12 +432,19 @@ fun DashboardScreen(
                     if (u.layersSize > 0) {
                         KV("Image layers", formatBytes(u.layersSize))
                     }
-                    AdaptiveActions(
+                    ActionBar(
                         actions = listOf(
                             ActionItem(
                                 label = "Refresh",
                                 onClick = { usageRefresh++ },
                             ),
+                            ActionItem(
+                                label = "Browse files",
+                                color = AccentBlue,
+                                onClick = { openDockerFiles(context) },
+                            ),
+                        ),
+                        overflow = listOf(
                             ActionItem(
                                 label = "Prune unused",
                                 color = WarnAmber,
@@ -461,11 +468,6 @@ fun DashboardScreen(
                                 },
                             ),
                             ActionItem(
-                                label = "📂 Browse files",
-                                color = AccentBlue,
-                                onClick = { openDockerFiles(context) },
-                            ),
-                            ActionItem(
                                 label = "Share usage",
                                 onClick = {
                                     shareText(
@@ -486,7 +488,7 @@ fun DashboardScreen(
                 }
             }
             CollapsibleCard(
-                title = "🕒 Recent activity",
+                title = "Recent activity",
                 trailing = {
                     when {
                         eventsError != null -> SmallTag("error", ErrRed)
@@ -544,7 +546,7 @@ fun DashboardScreen(
             }
 
             info?.let { i ->
-                SectionCard("📊 Overview") {
+                SectionCard("Overview") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -556,7 +558,7 @@ fun DashboardScreen(
                             onClick = { onOpenContainers(ResourceSection.Containers) },
                         )
                         StatTile(
-                            label = "🖼 Images",
+                            label = "Images",
                             value = i.images.toString(),
                             modifier = Modifier.weight(1f),
                             onClick = onOpenImages,
@@ -567,13 +569,13 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatTile(
-                            label = "💽 Volumes",
+                            label = "Volumes",
                             value = i.volumes.toString(),
                             modifier = Modifier.weight(1f),
                             onClick = { onOpenContainers(ResourceSection.Volumes) },
                         )
                         StatTile(
-                            label = "💾 Free storage",
+                            label = "Free storage",
                             value = formatBytes(i.storageFreeBytes),
                             modifier = Modifier.weight(1f),
                         )
@@ -583,7 +585,7 @@ fun DashboardScreen(
                 val failures = i.checks.filter { it.isFailure }
                 val warnings = i.checks.filter { it.isWarning }
                 CollapsibleCard(
-                    title = "🩺 Diagnostics",
+                    title = "Diagnostics",
                     initiallyExpanded = failures.isNotEmpty(),
                     trailing = {
                         if (i.checks.isNotEmpty()) {
@@ -674,14 +676,14 @@ fun DashboardScreen(
                 }
 
                 val h = status.handshake
-                CollapsibleCard("⚙️ Engine details") {
+                CollapsibleCard("Engine details") {
                     KV("Version", h.version)
                     KV("API version", h.apiVersion)
                     KV("Unix socket", h.unixSocket)
                     KV("Data dir", h.dataDir)
                     KV("PID", h.pid.toString())
                 }
-            } ?: SectionCard("📊 Overview") {
+            } ?: SectionCard("Overview") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),

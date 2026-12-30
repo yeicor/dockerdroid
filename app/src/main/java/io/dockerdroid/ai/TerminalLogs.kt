@@ -31,6 +31,10 @@ fun computeLogNewLines(previous: String, current: String): List<String> {
 }
 
 private val ansiEscape = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
+private val engineLevelToken = Regex(
+    """(?i)(?<![A-Za-z0-9_])["']?level["']?\s*[:=]\s*["']?(trace|debug|info|notice|warning|warn|error|fatal|panic|critical)["']?""",
+)
+private val rootdPrefix = Regex("""\[rootd\]""")
 private val engineErrorToken = Regex(
     """(?i)(^|[^\w])(error|fatal|panic|critical|fail(?:ed|ure)?|exception|denied)([^\w]|$)""",
 )
@@ -41,21 +45,43 @@ private val engineReadyToken = Regex(
     """(?i)(^|[^\w])(ready|listening|started|completed initialization|live)([^\w]|$)""",
 )
 
+private fun highlightRange(line: String, range: IntRange, code: String): String {
+    val start = range.first
+    val end = range.last + 1
+    return line.substring(0, start) + "\u001B[${code}m" + line.substring(start, end) +
+        "\u001B[0m" + line.substring(end)
+}
+
 /**
- * Adds ANSI color cues to plain engine/rootd log lines so the terminal viewer
- * highlights failures, warnings and readiness messages. Lines that already
- * carry ANSI styling are left untouched.
+ * Adds restrained ANSI color cues to plain engine/rootd log lines. Structured
+ * Docker levels highlight only the level token so long warning/error floods do
+ * not turn the whole terminal red or yellow. Lines that already carry ANSI
+ * styling are left untouched.
  */
 fun colorizeEngineLogLine(line: String): String {
     if (line.isEmpty() || ansiEscape.containsMatchIn(line)) return line
-    val code = when {
-        engineErrorToken.containsMatchIn(line) -> "1;31"
-        engineWarnToken.containsMatchIn(line) -> "1;33"
-        engineReadyToken.containsMatchIn(line) -> "1;32"
-        line.contains("[rootd]") -> "36"
-        else -> return line
+    val levelMatch = engineLevelToken.find(line)
+    if (levelMatch != null) {
+        return when (levelMatch.groupValues[1].lowercase()) {
+            "error", "fatal", "panic", "critical" ->
+                highlightRange(line, levelMatch.range, "1;31")
+            "warn", "warning" ->
+                highlightRange(line, levelMatch.range, "1;33")
+            else -> if (engineReadyToken.containsMatchIn(line)) {
+                "\u001B[1;32m$line\u001B[0m"
+            } else {
+                line
+            }
+        }
     }
-    return "\u001B[${code}m$line\u001B[0m"
+    return when {
+        engineErrorToken.containsMatchIn(line) -> "\u001B[1;31m$line\u001B[0m"
+        engineWarnToken.containsMatchIn(line) -> "\u001B[1;33m$line\u001B[0m"
+        engineReadyToken.containsMatchIn(line) -> "\u001B[1;32m$line\u001B[0m"
+        else -> rootdPrefix.find(line)?.let { match ->
+            highlightRange(line, match.range, if (engineReadyToken.containsMatchIn(line)) "1;32" else "36")
+        } ?: line
+    }
 }
 
 /** Formats only newly polled lines for terminal output, adding color to engine logs. */

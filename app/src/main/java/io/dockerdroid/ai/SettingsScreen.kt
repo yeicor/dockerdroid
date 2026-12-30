@@ -127,7 +127,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ScreenHeader("⚙️ Settings")
+        ScreenHeader("Settings")
 
         message?.let { NoticeBanner(it, OkGreen) }
         error?.let { NoticeBanner(it, ErrRed) }
@@ -136,7 +136,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "🐳 Engine",
+            title = "Engine",
             initiallyExpanded = true,
             trailing = { StatusPill(status) },
         ) {
@@ -188,7 +188,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "📁 Workspace",
+            title = "Workspace",
             trailing = {
                 SmallTag(
                     text = if (workspaceRoot.isBlank()) "Unset" else "Configured",
@@ -249,7 +249,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "📱 System",
+            title = "System",
             trailing = {
                 SmallTag(
                     text = if (notificationsOn && batteryOk) "OK" else "Check",
@@ -257,12 +257,14 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 )
             },
         ) {
-            AdaptiveActions(
+            ActionBar(
                 actions = listOf(
                     ActionItem(
-                        label = "📂 Browse files",
+                        label = "Browse files",
                         onClick = { openDockerFiles(context) },
                     ),
+                ),
+                overflow = listOf(
                     ActionItem(
                         label = "Pin widget",
                         onClick = { activity.pinEngineWidget() },
@@ -280,7 +282,6 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                         onClick = { activity.openAppInfo() },
                     ),
                 ),
-                maxPerRow = 3,
             )
             Text(
                 "${if (notificationsOn) "Notifications on" else "Notifications off"} · " +
@@ -291,7 +292,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "🔌 Native integrations",
+            title = "Native integrations",
             trailing = { SmallTag("Built-in", DimText) },
         ) {
             Text(
@@ -327,7 +328,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "🌐 DNS",
+            title = "DNS",
             trailing = {
                 SmallTag(
                     text = if (dns.isBlank()) "System" else "Custom",
@@ -382,7 +383,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "🔐 Registry auth",
+            title = "Registry auth",
             trailing = {
                 val tag = when {
                     running == null -> "Engine off"
@@ -532,7 +533,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "📜 Engine log",
+            title = "Engine log",
             trailing = {
                 SmallTag(
                     text = if (logText.isBlank()) "Empty" else "${logText.lines().size} lines",
@@ -581,7 +582,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "ℹ️ About",
+            title = "About",
             trailing = {
                 SmallTag("v${versionName.ifBlank { "?" }}", DimText)
             },

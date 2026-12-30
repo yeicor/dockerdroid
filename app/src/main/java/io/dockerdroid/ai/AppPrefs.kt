@@ -1,13 +1,11 @@
 package io.dockerdroid.ai
 
 import android.content.Context
-import org.json.JSONObject
 import java.io.File
 
 object AppPrefs {
-    // renovate: datasource=docker depName=ghcr.io/anomalyco/opencode
-    const val DEFAULT_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:2.6.7"
-    const val LEGACY_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:latest"
+    const val DEFAULT_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:latest"
+    const val LEGACY_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:2.6.7"
     const val DEFAULT_OPENCODE_NAME = "opencode"
 
     // renovate: datasource=docker depName=node
@@ -73,9 +71,8 @@ object AppPrefs {
         val p = prefs(ctx)
         val stored = p.getString("opencode_image", null)?.trim()
         if (stored.isNullOrEmpty() || stored == LEGACY_OPENCODE_IMAGE) {
-            // The GHCR "latest" tag is still stuck on OpenCode 1.19.6, which
-            // no longer works with current OpenCode clients/providers. Migrate
-            // old defaults to the pinned v2 image while preserving custom tags.
+            // Migrate the old pinned default back to the rolling "latest" tag so
+            // explicit pulls update OpenCode without custom registry queries.
             if (stored == LEGACY_OPENCODE_IMAGE) {
                 p.edit().putString("opencode_image", DEFAULT_OPENCODE_IMAGE).apply()
             }
@@ -154,50 +151,21 @@ object AppPrefs {
         }
     }
 
-    fun assistantUpdateCache(ctx: Context, provider: AssistantProvider): AssistantUpdateCache? {
-        val raw = prefs(ctx).getString(assistantKey(provider, "update_cache"), null) ?: return null
-        return try {
-            val o = JSONObject(raw)
-            AssistantUpdateCache(
-                imageRef = o.optString("imageRef"),
-                localKey = o.optString("localKey"),
-                targetImage = o.optString("targetImage"),
-                targetTag = o.optString("targetTag"),
-                newTag = o.optBoolean("newTag", false),
-                remoteDigest = o.optString("remoteDigest"),
-                checkedAt = o.optLong("checkedAt", 0L),
-            )
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    fun setAssistantUpdateCache(
-        ctx: Context,
-        provider: AssistantProvider,
-        value: AssistantUpdateCache,
-    ) {
-        val o = JSONObject()
-            .put("imageRef", value.imageRef)
-            .put("localKey", value.localKey)
-            .put("targetImage", value.targetImage)
-            .put("targetTag", value.targetTag)
-            .put("newTag", value.newTag)
-            .put("remoteDigest", value.remoteDigest)
-            .put("checkedAt", value.checkedAt)
-        prefs(ctx).edit().putString(assistantKey(provider, "update_cache"), o.toString()).apply()
-    }
-
     /**
      * Older app versions stored raw provider API keys in SharedPreferences and
-     * injected them into the container. OpenCode now owns provider auth via
-     * its normal connect/login flow, so wipe any legacy environment secrets.
+     * injected them into the container, plus cached registry update checks.
+     * OpenCode now owns provider auth via its normal connect/login flow and
+     * updates come from pulling the configured image, so wipe legacy state.
      */
     fun clearLegacyOpenCodeEnv(ctx: Context) {
         val p = prefs(ctx)
-        if (p.contains("opencode_env")) {
-            p.edit().remove("opencode_env").apply()
+        val editor = p.edit()
+        if (p.contains("opencode_env")) editor.remove("opencode_env")
+        for (provider in AssistantProvider.entries) {
+            val key = assistantKey(provider, "update_cache")
+            if (p.contains(key)) editor.remove(key)
         }
+        editor.apply()
     }
 
     const val MIN_TERMINAL_FONT_SIZE = 8

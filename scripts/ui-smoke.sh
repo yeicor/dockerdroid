@@ -229,17 +229,28 @@ else
   echo "==> resource sections unavailable (engine not running); skipping"
 fi
 
-echo "==> terminal toolbar and font controls"
+echo "==> terminal empty state and session toolbar"
 tap_text "Terminal"
 assert_text "Terminal" 10
+assert_text "No terminal session" 10
+if wait_for_text "A-" 2; then
+  echo "error: font size controls should be hidden until a terminal session is active" >&2
+  exit 1
+fi
+shot 04_terminal
+tap_text "Engine"
+assert_text "Engine logs" 10
+tap_text "Engine logs"
+assert_text "logs · Engine" 30
 assert_text "A-" 10
 assert_text "A+" 10
-shot 04_terminal
 tap_text "A+"
 sleep 1
 tap_text "A-"
 sleep 1
 shot 05_terminal_after_font_toggle
+tap_text "×"
+assert_text "No terminal session" 10
 
 echo "==> assistant"
 tap_text "Assistant"
@@ -296,7 +307,11 @@ if [[ "$ROOTED" == "1" ]]; then
   sleep 1
 
   # Container details expose archive copy in/out, monitor and lifecycle controls.
+  tap_text "More" 15 contains
   tap_text "Details"
+  assert_text "Tools" 10 contains
+  assert_text "Logs" 10
+  tap_text "Tools" 15 contains
   assert_text "Copy out" 10
   assert_text "Copy in" 10
   shot 11d_rooted_container_detail
@@ -305,14 +320,17 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Save tar" 10
   shot 11e_rooted_container_copy_out
   tap_text "Cancel"
-  assert_text "Copy out" 10
+  assert_text "Tools" 10 contains
+  tap_text "Tools" 15 contains
+  assert_text "Copy in" 10
   tap_text "Copy in"
   assert_text "Copy to container" 10
   assert_text "Choose tar" 10
   shot 11f_rooted_container_copy_in
   tap_text "Cancel"
-  assert_text "Copy out" 10
+  assert_text "Tools" 10 contains
   # Published TCP ports expose a browser action when the container is running.
+  tap_text "Tools" 15 contains
   if wait_for_text "Open port" 2; then
     assert_text "Open port" 5
   fi

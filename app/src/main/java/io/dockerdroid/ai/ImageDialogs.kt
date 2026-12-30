@@ -357,82 +357,84 @@ fun ImageDetailsDialog(
                 if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 error?.let { NoticeBanner(it, ErrRed) }
                 detail?.let { d ->
-                    AdaptiveActions(
+                    ActionBar(
                         actions = buildList {
-                        add(ActionItem(
-                            label = "Copy",
-                            onClick = {
-                                copyTextToClipboard(context, "Image inspect", imageDetailText(d))
-                            },
-                        ))
-                        if (onRun != null) {
+                            if (onRun != null) {
+                                add(ActionItem(
+                                    label = "Run",
+                                    color = OkGreen,
+                                    onClick = onRun,
+                                ))
+                            }
                             add(ActionItem(
-                                label = "Run",
-                                color = OkGreen,
-                                onClick = onRun,
+                                label = "Copy",
+                                onClick = {
+                                    copyTextToClipboard(context, "Image inspect", imageDetailText(d))
+                                },
                             ))
-                        }
-                        if (onTag != null) {
+                        },
+                        overflow = buildList {
+                            if (onTag != null) {
+                                add(ActionItem(
+                                    label = "Tag",
+                                    color = AccentBlue,
+                                    onClick = onTag,
+                                ))
+                            }
                             add(ActionItem(
-                                label = "Tag",
-                                color = AccentBlue,
-                                onClick = onTag,
-                            ))
-                        }
-                        add(ActionItem(
-                            label = if (showHistory) "Hide history" else "History",
-                            enabled = !historyBusy,
-                            onClick = {
-                                if (showHistory) {
-                                    showHistory = false
-                                } else {
-                                    showHistory = true
-                                    if (history == null) {
-                                        historyBusy = true
-                                        historyError = null
-                                        scope.launch {
-                                            try {
-                                                history = withContext(Dispatchers.IO) { api.imageHistory(ref) }
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (e: Exception) {
-                                                historyError = e.message ?: e.toString()
-                                            } finally {
-                                                historyBusy = false
+                                label = if (showHistory) "Hide history" else "History",
+                                enabled = !historyBusy,
+                                onClick = {
+                                    if (showHistory) {
+                                        showHistory = false
+                                    } else {
+                                        showHistory = true
+                                        if (history == null) {
+                                            historyBusy = true
+                                            historyError = null
+                                            scope.launch {
+                                                try {
+                                                    history = withContext(Dispatchers.IO) { api.imageHistory(ref) }
+                                                } catch (e: CancellationException) {
+                                                    throw e
+                                                } catch (e: Exception) {
+                                                    historyError = e.message ?: e.toString()
+                                                } finally {
+                                                    historyBusy = false
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            },
-                        ))
-                        if (image.repoTags.isNotEmpty()) {
-                            add(ActionItem(
-                                label = "Push",
-                                color = WarnAmber,
-                                onClick = { showPush = true },
+                                },
                             ))
-                        }
-                        add(ActionItem(
-                            label = if (saveBusy) "Saving…" else "Save tar",
-                            color = AccentBlue,
-                            enabled = !saveBusy,
-                            onClick = { saveLauncher.launch(archiveFileName("image", ref)) },
-                        ))
-                        if (onAssistant != null) {
+                            if (image.repoTags.isNotEmpty()) {
+                                add(ActionItem(
+                                    label = "Push",
+                                    color = WarnAmber,
+                                    onClick = { showPush = true },
+                                ))
+                            }
                             add(ActionItem(
-                                label = "Assistant",
+                                label = if (saveBusy) "Saving…" else "Save tar",
                                 color = AccentBlue,
-                                onClick = onAssistant,
+                                enabled = !saveBusy,
+                                onClick = { saveLauncher.launch(archiveFileName("image", ref)) },
                             ))
-                        }
-                        if (onRemove != null) {
-                            add(ActionItem(
-                                label = "Remove",
-                                color = ErrRed,
-                                onClick = onRemove,
-                            ))
-                        }
-                                            },
+                            if (onAssistant != null) {
+                                add(ActionItem(
+                                    label = "Assistant",
+                                    color = AccentBlue,
+                                    onClick = onAssistant,
+                                ))
+                            }
+                            if (onRemove != null) {
+                                add(ActionItem(
+                                    label = "Remove",
+                                    color = ErrRed,
+                                    onClick = onRemove,
+                                ))
+                            }
+                        },
                     )
                     if (saveBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     saveError?.let { NoticeBanner(it, ErrRed) }

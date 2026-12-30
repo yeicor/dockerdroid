@@ -60,7 +60,7 @@ class TerminalLogsTest {
     @Test
     fun colorizesEngineLogSeverityAndRootdLines() {
         assertEquals(
-            "\u001B[1;31mlevel=error msg=boom\u001B[0m",
+            "\u001B[1;31mlevel=error\u001B[0m msg=boom",
             colorizeEngineLogLine("level=error msg=boom"),
         )
         assertEquals(
@@ -72,7 +72,7 @@ class TerminalLogsTest {
             colorizeEngineLogLine("dockerd is ready on /var/run/docker.sock"),
         )
         assertEquals(
-            "\u001B[36m2026/12/30 [rootd] starting\u001B[0m",
+            "2026/12/30 \u001B[36m[rootd]\u001B[0m starting",
             colorizeEngineLogLine("2026/12/30 [rootd] starting"),
         )
         assertEquals("plain info line", colorizeEngineLogLine("plain info line"))
@@ -81,10 +81,31 @@ class TerminalLogsTest {
     }
 
     @Test
+    fun engineLogLevelTakesPrecedenceOverMessageTokens() {
+        val warning = "time=2026 level=warning msg=\"Could not get os-release\" error=\"open /usr/lib/os-release: no such file\""
+        assertEquals(
+            "time=2026 \u001B[1;33mlevel=warning\u001B[0m msg=\"Could not get os-release\" error=\"open /usr/lib/os-release: no such file\"",
+            colorizeEngineLogLine(warning),
+        )
+        val jsonWarning = """{"level":"warning","msg":"disk almost full","error":"no space"}"""
+        assertEquals(
+            "{\u001B[1;33m\"level\":\"warning\"\u001B[0m,\"msg\":\"disk almost full\",\"error\":\"no space\"}",
+            colorizeEngineLogLine(jsonWarning),
+        )
+        val info = "time=2026 level=info msg=\"Daemon has completed initialization\""
+        assertEquals(
+            "\u001B[1;32m$info\u001B[0m",
+            colorizeEngineLogLine(info),
+        )
+        val infoWithErrorField = "time=2026 level=info msg=\"ignored optional probe\" error=\"not found\""
+        assertEquals(infoWithErrorField, colorizeEngineLogLine(infoWithErrorField))
+    }
+
+    @Test
     fun formatsTerminalLinesOnlyForEngineLogs() {
         val lines = listOf("level=error boom", "plain")
         assertEquals(
-            listOf("\u001B[1;31mlevel=error boom\u001B[0m", "plain"),
+            listOf("\u001B[1;31mlevel=error\u001B[0m boom", "plain"),
             formatLogLinesForTerminal(TerminalLogKind.ENGINE, lines),
         )
         assertEquals(lines, formatLogLinesForTerminal(TerminalLogKind.CONTAINER, lines))

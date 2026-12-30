@@ -60,14 +60,6 @@ private fun eventTypeBucket(type: String): String = when (type.lowercase(Locale.
     else -> "other"
 }
 
-private fun eventTypeEmoji(type: String): String = when (type.lowercase(Locale.ROOT)) {
-    "container" -> "📦"
-    "image" -> "🖼"
-    "volume" -> "💽"
-    "network" -> "🌐"
-    else -> "⚙"
-}
-
 @Composable
 fun DockerEventRow(
     event: DockerEvent,
@@ -108,7 +100,7 @@ fun DockerEventRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${eventTypeEmoji(event.type)} ${event.typeLabel}",
+                    text = event.typeLabel,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -187,7 +179,7 @@ fun DockerActivityDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "🕒 Activity",
+                    text = "Activity",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )

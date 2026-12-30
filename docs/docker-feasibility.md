@@ -108,7 +108,7 @@ Tested on a physical rooted ARM64 Android device running LineageOS 24 (Android 1
 - published port via `docker-proxy`, container DNS and bridge HTTPS, `docker build` and run;
 - host `docker compose` up/logs/down;
 - nested `docker run` and nested `docker compose` inside a container;
-- OpenCode 2.6.7 container provisioned through the app API with copied host auth, injected CLI/Compose/socket, workspace bind, nested Docker and same-path workspace bind writes;
+- OpenCode container provisioned through the app API with copied host auth, injected CLI/Compose/socket, workspace bind, nested Docker and same-path workspace bind writes;
 - clean shutdown removing containers, daemons and network rules;
 - app-private runtime operation, legacy `/data/local/tmp/dockerdroid` migration/removal, and `pm clear io.dockerdroid.ai` cleanup with zero remaining engine/container processes or mounts, empty docker cgroups, and removal of app runtime storage, legacy runtime and `/data/resolv.cfg`;
 - SAF `DockerFilesProvider` roots/listing and file read/write round-trip through Android `content` commands.

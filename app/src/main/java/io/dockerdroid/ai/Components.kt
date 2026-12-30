@@ -33,6 +33,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -318,6 +320,95 @@ fun CompactAction(
 }
 
 @Composable
+fun CompactMenuButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable (dismiss: () -> Unit) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        CompactAction(
+            text = "$label ▾",
+            enabled = enabled,
+            onClick = { expanded = true },
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            content { expanded = false }
+        }
+    }
+}
+
+@Composable
+private fun actionContentColor(color: Color?): Color = when (color) {
+    OkGreen, WarnAmber, ErrRed -> color
+    else -> MaterialTheme.colorScheme.onSurface
+}
+
+@Composable
+private fun ActionOutlinedButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(40.dp),
+        shape = MaterialTheme.shapes.small,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        border = BorderStroke(
+            1.dp,
+            if (enabled) {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            },
+        ),
+        colors = ButtonDefaults.outlinedButtonColors(
+            contentColor = contentColor,
+            disabledContentColor = contentColor.copy(alpha = 0.38f),
+        ),
+    ) {
+        Text(
+            text = text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+fun MenuActionItem(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    val contentColor = actionContentColor(color)
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = text,
+                fontSize = 13.sp,
+                color = if (enabled) contentColor else contentColor.copy(alpha = 0.38f),
+            )
+        },
+        enabled = enabled,
+        onClick = onClick,
+    )
+}
+
+@Composable
 fun CompactIconAction(
     iconRes: Int,
     contentDescription: String,
@@ -373,7 +464,9 @@ fun ActionButton(
     color: Color? = null,
     primary: Boolean = false,
 ) {
-    val contentColor = color ?: MaterialTheme.colorScheme.onSurface
+    // Secondary actions stay neutral so colored labels are reserved for
+    // meaningful positive, warning and destructive actions.
+    val contentColor = actionContentColor(color)
     if (primary) {
         Button(
             onClick = onClick,
@@ -392,32 +485,79 @@ fun ActionButton(
             )
         }
     } else {
-        OutlinedButton(
+        ActionOutlinedButton(
+            text = text,
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.height(40.dp),
-            shape = MaterialTheme.shapes.small,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-            border = BorderStroke(
-                1.dp,
-                if (enabled) {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                },
-            ),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = contentColor,
-                disabledContentColor = contentColor.copy(alpha = 0.38f),
-            ),
+            contentColor = contentColor,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+fun ActionMenuButton(
+    label: String,
+    actions: List<ActionItem>,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        ActionOutlinedButton(
+            text = "$label ▾",
+            onClick = { expanded = true },
+            enabled = actions.any { it.enabled },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
-            Text(
-                text = text,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-                overflow = TextOverflow.Ellipsis,
+            actions.forEach { action ->
+                MenuActionItem(
+                    text = action.label,
+                    enabled = action.enabled,
+                    color = action.color ?: MaterialTheme.colorScheme.onSurface,
+                    onClick = {
+                        expanded = false
+                        action.onClick()
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Compact row of primary actions plus an overflow menu for secondary ones. */
+@Composable
+fun ActionBar(
+    actions: List<ActionItem>,
+    overflow: List<ActionItem> = emptyList(),
+    overflowLabel: String = "More",
+    modifier: Modifier = Modifier,
+) {
+    if (actions.isEmpty() && overflow.isEmpty()) return
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        actions.forEach { action ->
+            ActionButton(
+                text = action.label,
+                onClick = action.onClick,
+                enabled = action.enabled,
+                color = action.color,
+                primary = action.primary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (overflow.isNotEmpty()) {
+            ActionMenuButton(
+                label = overflowLabel,
+                actions = overflow,
+                modifier = Modifier.weight(1f),
             )
         }
     }
