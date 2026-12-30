@@ -218,6 +218,20 @@ tap_action() {
             tap_text "$target" "$timeout_s"
             return 0
           fi
+          # Long dropdown menus are scrollable; reveal items below the fold.
+          local swipe
+          for swipe in 1 2 3; do
+            adb_cmd shell input swipe 880 1650 880 900 250
+            sleep 1
+            if dump_ui && [[ -n "$(find_node "$target")" ]]; then
+              tap_text "$target" "$timeout_s"
+              return 0
+            fi
+          done
+          # Close this menu before trying another overflow bar.
+          adb_cmd shell input keyevent 4
+          sleep 1
+          dump_ui || true
         fi
       done
     fi
@@ -389,6 +403,15 @@ if [[ "$ROOTED" == "1" ]]; then
   shot 11f_rooted_container_copy_in
   tap_text "Cancel"
   assert_text "Tools" 10 contains
+  # Update exposes memory reservation, swap and CPU shares alongside other limits.
+  tap_action "Update" 30
+  assert_text "Update container limits" 10
+  assert_text "Reservation MB" 5
+  assert_text "Swap MB (-1 unlimited)" 5
+  assert_text "CPU shares" 5
+  shot 11f2_rooted_container_update
+  tap_text "Cancel"
+  assert_text "Tools" 10 contains
   # Published TCP ports expose a browser action when the container is running.
   if ! dump_ui || [[ -z "$(find_node "Open port")" ]]; then
     tap_text "Tools" 15 contains
@@ -409,6 +432,29 @@ if [[ "$ROOTED" == "1" ]]; then
   shot 11g_rooted_duplicate_container
   tap_text "Cancel"
   assert_text "Resources" 10
+
+  # Volume details expose backup/restore, copy info and removal.
+  tap_text "Volumes"
+  assert_text "Volumes" 10
+  sleep 1
+  tap_action "Details" 30
+  assert_text "Volume ·" 10 contains
+  assert_text "Copy info" 5
+  tap_action "Back up" 10
+  assert_text "Back up volume" 10
+  assert_text "Save tar" 5
+  shot 11h_rooted_volume_backup
+  tap_text "Cancel"
+  assert_text "Volumes" 10
+  tap_action "Details" 30
+  assert_text "Volume ·" 10 contains
+  tap_action "Restore" 10
+  assert_text "Restore volume" 10
+  assert_text "Choose tar" 5
+  tap_text "Cancel"
+  assert_text "Volumes" 10
+  tap_text "Containers"
+  assert_text "Containers" 10
 
   # Open the first available container log tab, if any.
   if dump_ui && coords="$(find_node "Logs")" && [[ -n "$coords" ]]; then
