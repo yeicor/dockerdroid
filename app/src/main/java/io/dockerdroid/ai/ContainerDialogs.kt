@@ -510,9 +510,12 @@ fun ContainerDetailDialog(
     onFiles: () -> Unit,
     onAssistant: (() -> Unit)? = null,
     onChanged: () -> Unit = {},
+    onDuplicate: ((ContainerInfo) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val openablePorts = remember(target.id, target.ports) { openablePublishedPorts(target.ports) }
+    var showPorts by remember(target.id) { mutableStateOf(false) }
     var showMonitor by remember(target.id) { mutableStateOf(false) }
     var stats by remember(target.id) { mutableStateOf<ContainerStats?>(null) }
     var processes by remember(target.id) { mutableStateOf<ContainerProcesses?>(null) }
@@ -707,6 +710,22 @@ fun ContainerDetailDialog(
                         },
                     )
                     CompactAction(text = "Logs", onClick = onLogs)
+                    if (target.isRunning && openablePorts.isNotEmpty()) {
+                        CompactAction(
+                            text = "Open port",
+                            color = AccentBlue,
+                            onClick = {
+                                openPublishedPorts(context, openablePorts) { showPorts = true }
+                            },
+                        )
+                    }
+                    if (onDuplicate != null) {
+                        CompactAction(
+                            text = "Duplicate",
+                            color = AccentBlue,
+                            onClick = { onDuplicate(target) },
+                        )
+                    }
                     if (onAssistant != null) {
                         CompactAction(
                             text = "Assistant",
@@ -1063,6 +1082,14 @@ fun ContainerDetailDialog(
         )
     }
 
+    if (showPorts && openablePorts.isNotEmpty()) {
+        PublishedPortsDialog(
+            containerName = target.name,
+            ports = openablePorts,
+            onDismiss = { showPorts = false },
+        )
+    }
+
     if (showCopyIn && api != null) {
         ContainerCopyInDialog(
             api = api,
@@ -1351,6 +1378,7 @@ fun ComposeProjectDetailDialog(
     var showScale by remember(project.name) { mutableStateOf(false) }
     var scaleService by remember(project.name) { mutableStateOf("") }
     var scaleReplicas by remember(project.name) { mutableStateOf("1") }
+    var portChooserFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
 
     LaunchedEffect(project.name) {
         try {
@@ -1680,6 +1708,7 @@ fun ComposeProjectDetailDialog(
                     val service = c.composeService.ifBlank { c.name }
                     val stateTint = stateColor(c.state)
                     val containerBusy = busy?.startsWith("container:${c.id}:") == true
+                    val openablePorts = openablePublishedPorts(c.ports)
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.medium,
@@ -1806,6 +1835,18 @@ fun ComposeProjectDetailDialog(
                                     enabled = busy == null,
                                     onClick = { onOpenLogs(c) },
                                 )
+                                if (c.isRunning && openablePorts.isNotEmpty()) {
+                                    CompactAction(
+                                        text = "Open",
+                                        color = AccentBlue,
+                                        enabled = busy == null,
+                                        onClick = {
+                                            openPublishedPorts(context, openablePorts) {
+                                                portChooserFor = c
+                                            }
+                                        },
+                                    )
+                                }
                                 if (c.isRunning) {
                                     CompactAction(
                                         text = "Shell",
@@ -1829,6 +1870,14 @@ fun ComposeProjectDetailDialog(
             TextButton(onClick = onDismiss, enabled = busy == null) { Text("Close") }
         },
     )
+
+    portChooserFor?.let { chooser ->
+        PublishedPortsDialog(
+            containerName = chooser.name,
+            ports = openablePublishedPorts(chooser.ports),
+            onDismiss = { portChooserFor = null },
+        )
+    }
 
     if (confirmDown) {
         CompactDialog(

@@ -1,5 +1,7 @@
 package io.dockerdroid.ai
 
+import java.util.Locale
+
 /** Parses newline-separated KEY=VALUE entries; blank lines are ignored. */
 fun parseKeyValueLines(text: String, fieldName: String = "field"): Map<String, String> {
     val out = LinkedHashMap<String, String>()
@@ -138,4 +140,207 @@ fun archiveFileName(prefix: String, ref: String): String {
         }
     }.trim('.', '_', '-').ifBlank { "archive" }
     return "$prefix-$base.tar"
+}
+
+/** Serializes argv tokens so splitCommandTokens can round-trip them losslessly. */
+fun joinCommandTokens(tokens: List<String>): String = tokens.joinToString(" ") { token ->
+    val needsQuoting = token.isEmpty() || token.any {
+        it.isWhitespace() || it == '\'' || it == '"' || it == '\\'
+    }
+    if (!needsQuoting) {
+        token
+    } else {
+        "\"" + token.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    }
+}
+
+/** A published container port formatted by rootd as `[hostIp:]hostPort->containerPort/proto`. */
+data class PublishedPort(
+    val hostIp: String,
+    val hostPort: Int,
+    val containerPort: Int,
+    val proto: String,
+) {
+    val hostAddress: String
+        get() = when {
+            hostIp.isBlank() || hostIp == "0.0.0.0" || hostIp == "::" || hostIp == "[::]" -> "127.0.0.1"
+            hostIp.contains(':') && !hostIp.startsWith("[") -> "[$hostIp]"
+            else -> hostIp
+        }
+
+    val url: String get() = "http://$hostAddress:$hostPort"
+
+    /** Docker create port spec (host:container[/proto]) that recreates this mapping. */
+    val spec: String
+        get() {
+            val host = when {
+                hostIp.isBlank() || hostIp == "0.0.0.0" || hostIp == "::" -> ""
+                hostIp.contains(':') && !hostIp.startsWith("[") -> "[$hostIp]:"
+                else -> "$hostIp:"
+            }
+            return "$host$hostPort:$containerPort/$proto"
+        }
+}
+
+fun parsePublishedPort(raw: String): PublishedPort? {
+    val text = raw.trim()
+    val arrow = text.indexOf("->")
+    if (arrow <= 0) return null
+    val left = text.substring(0, arrow).trim()
+    val right = text.substring(arrow + 2).trim()
+    val rightParts = right.split("/", limit = 2)
+    val containerPort = rightParts.firstOrNull()?.toIntOrNull() ?: return null
+    if (containerPort !in 1..65535) return null
+    val proto = rightParts.getOrNull(1)?.trim()?.lowercase().orEmpty().ifBlank { "tcp" }
+    val colon = left.lastIndexOf(':')
+    val hostIp: String
+    val hostPort: Int
+    if (colon >= 0) {
+        hostPort = left.substring(colon + 1).toIntOrNull() ?: return null
+        hostIp = left.substring(0, colon).trim().removeSurrounding("[", "]")
+    } else {
+        hostPort = left.toIntOrNull() ?: return null
+        hostIp = ""
+    }
+    if (hostPort !in 1..65535) return null
+    return PublishedPort(hostIp = hostIp, hostPort = hostPort, containerPort = containerPort, proto = proto)
+}
+
+fun publishedPorts(raw: List<String>): List<PublishedPort> = raw.mapNotNull(::parsePublishedPort)
+
+fun openablePublishedPorts(raw: List<String>): List<PublishedPort> =
+    publishedPorts(raw).filter { it.proto == "tcp" }
+
+private val injectedDockerDroidBinds = setOf(
+    "/usr/local/bin/docker",
+    "/usr/local/libexec/docker/cli-plugins/docker-compose",
+    "/usr/local/libexec/docker/cli-plugins/docker-buildx",
+    "/var/run/docker.sock",
+    "/etc/hosts",
+    "/etc/hostname",
+    "/etc/resolv.conf",
+)
+
+private const val injectedDockerHostEnv = "DOCKER_HOST=unix:///var/run/docker.sock"
+
+private fun duplicateContainerName(name: String): String {
+    val suffix = "-copy"
+    val base = name.trim().removePrefix("/").ifBlank { "container" }.take(128 - suffix.length)
+    return base + suffix
+}
+
+private fun cpuCoresText(nanoCpus: Long): String =
+    String.format(Locale.US, "%.2f", nanoCpus / 1_000_000_000.0)
+        .trimEnd('0')
+        .trimEnd('.')
+
+/** Editable values used to prefill the create-container form when duplicating a container. */
+data class ContainerCreatePrefill(
+    val image: String,
+    val name: String,
+    val entrypoint: String,
+    val command: String,
+    val binds: String,
+    val ports: String,
+    val env: String,
+    val labels: String,
+    val workdir: String,
+    val hostname: String,
+    val user: String,
+    val memoryMb: String,
+    val cpuCores: String,
+    val capAdd: String,
+    val capDrop: String,
+    val pidsLimit: String,
+    val extraHosts: String,
+    val dns: String,
+    val sysctls: String,
+    val readOnly: Boolean,
+    val autoRemove: Boolean,
+    val privileged: Boolean,
+    val initProcess: Boolean,
+    val networkMode: String,
+    val restartPolicy: String,
+    val restartRetries: String,
+) {
+    val hasAdvancedOptions: Boolean
+        get() = hostname.isNotBlank() || user.isNotBlank() || labels.isNotBlank() ||
+            memoryMb.isNotBlank() || cpuCores.isNotBlank() || capAdd.isNotBlank() ||
+            capDrop.isNotBlank() || pidsLimit.isNotBlank() || extraHosts.isNotBlank() ||
+            dns.isNotBlank() || sysctls.isNotBlank() || readOnly || autoRemove ||
+            privileged || initProcess
+}
+
+/**
+ * Builds a create-container prefill from an inspected container. DockerDroid's
+ * injected CLI/socket mounts and DOCKER_HOST env are omitted because rootd
+ * injects them again on create, and Compose labels are dropped so a duplicate is
+ * a standalone container instead of joining the source project.
+ */
+fun containerCreatePrefill(c: ContainerInfo): ContainerCreatePrefill {
+    val binds = c.mounts.mapNotNull { mount ->
+        val dest = mount.destination.trim()
+        if (dest.isEmpty() || dest in injectedDockerDroidBinds) return@mapNotNull null
+        val origin = when {
+            mount.type == "volume" && mount.name.isNotBlank() -> mount.name
+            mount.source.isNotBlank() -> mount.source
+            else -> return@mapNotNull null
+        }
+        origin + ":" + dest + if (mount.rw) "" else ":ro"
+    }.distinct().joinToString("\n")
+
+    val ports = publishedPorts(c.ports).joinToString("\n") { it.spec }
+    val env = c.env.filter { it != injectedDockerHostEnv }.joinToString("\n")
+    val labels = c.labels.toSortedMap().entries
+        .filterNot { it.key.startsWith("com.docker.compose.") }
+        .joinToString("\n") { "${it.key}=${it.value}" }
+    val sysctls = c.sysctls.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" }
+
+    val policyRaw = c.restartPolicy.substringBefore(":").trim()
+    val restartPolicy = when (policyRaw) {
+        "on-failure", "always", "unless-stopped" -> policyRaw
+        else -> ""
+    }
+    val restartRetries = if (restartPolicy == "on-failure") {
+        c.restartPolicy.substringAfter(":", "").trim().takeIf { it.isNotEmpty() }.orEmpty()
+    } else {
+        ""
+    }
+    val networkMode = when (val mode = c.networkMode.trim()) {
+        "", "default", "bridge" -> ""
+        else -> mode
+    }
+
+    return ContainerCreatePrefill(
+        image = c.image,
+        name = duplicateContainerName(c.name),
+        entrypoint = joinCommandTokens(c.entrypoint),
+        command = joinCommandTokens(c.cmd),
+        binds = binds,
+        ports = ports,
+        env = env,
+        labels = labels,
+        workdir = c.workingDir,
+        hostname = c.hostname,
+        user = c.user,
+        memoryMb = if (c.memoryBytes > 0) {
+            ((c.memoryBytes + 1024 * 1024 - 1) / (1024 * 1024)).toString()
+        } else {
+            ""
+        },
+        cpuCores = if (c.nanoCpus > 0) cpuCoresText(c.nanoCpus) else "",
+        capAdd = c.capAdd.joinToString(", "),
+        capDrop = c.capDrop.joinToString(", "),
+        pidsLimit = if (c.pidsLimit > 0) c.pidsLimit.toString() else "",
+        extraHosts = c.extraHosts.joinToString("\n"),
+        dns = c.dns.joinToString(", "),
+        sysctls = sysctls,
+        readOnly = c.readOnlyRootfs,
+        autoRemove = c.autoRemove,
+        privileged = c.privileged,
+        initProcess = c.init,
+        networkMode = networkMode,
+        restartPolicy = restartPolicy,
+        restartRetries = restartRetries,
+    )
 }

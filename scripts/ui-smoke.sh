@@ -312,7 +312,17 @@ if [[ "$ROOTED" == "1" ]]; then
   shot 11f_rooted_container_copy_in
   tap_text "Cancel"
   assert_text "Copy out" 10
-  tap_text "Close"
+  # Published TCP ports expose a browser action when the container is running.
+  if wait_for_text "Open port" 2; then
+    assert_text "Open port" 5
+  fi
+  # Duplicating opens the create form pre-filled from container inspect.
+  assert_text "Duplicate" 10
+  tap_text "Duplicate"
+  assert_text "Duplicate container" 10
+  assert_text "Prefilled from" 10 contains
+  shot 11g_rooted_duplicate_container
+  tap_text "Cancel"
   assert_text "Resources" 10
 
   # Open the first available container log tab, if any.

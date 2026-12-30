@@ -53,6 +53,130 @@ class DockerInputsTest {
     }
 
     @Test
+    fun parsesPublishedPortsAndUrls() {
+        val web = parsePublishedPort("8080->80/tcp")!!
+        assertEquals("", web.hostIp)
+        assertEquals(8080, web.hostPort)
+        assertEquals(80, web.containerPort)
+        assertEquals("tcp", web.proto)
+        assertEquals("127.0.0.1", web.hostAddress)
+        assertEquals("http://127.0.0.1:8080", web.url)
+        assertEquals("8080:80/tcp", web.spec)
+
+        val local = parsePublishedPort("127.0.0.1:5353->53/udp")!!
+        assertEquals("127.0.0.1", local.hostIp)
+        assertEquals("udp", local.proto)
+        assertEquals("http://127.0.0.1:5353", local.url)
+        assertEquals("127.0.0.1:5353:53/udp", local.spec)
+
+        val ipv6 = parsePublishedPort("::1:8443->443/tcp")!!
+        assertEquals("::1", ipv6.hostIp)
+        assertEquals("http://[::1]:8443", ipv6.url)
+        assertEquals("[::1]:8443:443/tcp", ipv6.spec)
+
+        assertEquals(null, parsePublishedPort("5432/tcp"))
+        assertEquals(null, parsePublishedPort("bad->80/tcp"))
+        assertEquals(listOf(web, local), publishedPorts(listOf("8080->80/tcp", "5432/tcp", "127.0.0.1:5353->53/udp")))
+        assertEquals(listOf(web), openablePublishedPorts(listOf("8080->80/tcp", "127.0.0.1:5353->53/udp")))
+    }
+
+    @Test
+    fun serializesCommandTokensForRoundTrip() {
+        val tokens = listOf("/bin/sh", "-c", "echo \"hi\" 'there'", "back\\slash", "", "plain")
+        val joined = joinCommandTokens(tokens)
+        assertEquals(tokens, splitCommandTokens(joined))
+        assertEquals("nginx -g \"daemon off;\"", joinCommandTokens(listOf("nginx", "-g", "daemon off;")))
+    }
+
+    @Test
+    fun prefillsDuplicateContainerConfig() {
+        val source = ContainerInfo(
+            id = "abc",
+            name = "web",
+            image = "ghcr.io/example/web:2.4",
+            command = "/docker-entrypoint.sh nginx -g daemon off;",
+            state = "running",
+            status = "Up",
+            exitCode = 0,
+            createdAt = "",
+            restartPolicy = "on-failure:3",
+            ports = listOf("127.0.0.1:8080->80/tcp", "5432/tcp", "5353->53/udp"),
+            mounts = listOf(
+                ContainerMount("volume", "uploads", "/var/lib/docker/volumes/uploads/_data", "/var/www/uploads", "z", true),
+                ContainerMount("bind", "", "/srv/config", "/etc/app", "ro", false),
+                ContainerMount("bind", "", "/usr/local/bin/docker", "/usr/local/bin/docker", "ro", false),
+                ContainerMount("bind", "", "/var/run/docker.sock", "/var/run/docker.sock", "rw", true),
+            ),
+            env = listOf("APP_ENV=prod", "DOCKER_HOST=unix:///var/run/docker.sock"),
+            labels = mapOf(
+                "com.docker.compose.project" to "demo",
+                "com.example.role" to "web",
+            ),
+            workingDir = "/app",
+            hostname = "web-host",
+            user = "1000:1000",
+            memoryBytes = 256L * 1024 * 1024,
+            nanoCpus = 500_000_000,
+            readOnlyRootfs = true,
+            autoRemove = false,
+            privileged = false,
+            init = true,
+            networkMode = "demo_default",
+            capAdd = listOf("NET_ADMIN"),
+            capDrop = listOf("ALL"),
+            pidsLimit = 128,
+            extraHosts = listOf("api.local:10.0.0.5"),
+            dns = listOf("1.1.1.1", "8.8.8.8"),
+            sysctls = mapOf("net.ipv4.ip_forward" to "1"),
+            entrypoint = listOf("/docker-entrypoint.sh"),
+            cmd = listOf("nginx", "-g", "daemon off;"),
+        )
+        val p = containerCreatePrefill(source)
+        assertEquals("ghcr.io/example/web:2.4", p.image)
+        assertEquals("web-copy", p.name)
+        assertEquals("/docker-entrypoint.sh", p.entrypoint)
+        assertEquals("nginx -g \"daemon off;\"", p.command)
+        assertEquals("uploads:/var/www/uploads\n/srv/config:/etc/app:ro", p.binds)
+        assertEquals("127.0.0.1:8080:80/tcp\n5353:53/udp", p.ports)
+        assertEquals("APP_ENV=prod", p.env)
+        assertEquals("com.example.role=web", p.labels)
+        assertEquals("/app", p.workdir)
+        assertEquals("web-host", p.hostname)
+        assertEquals("1000:1000", p.user)
+        assertEquals("256", p.memoryMb)
+        assertEquals("0.5", p.cpuCores)
+        assertEquals("NET_ADMIN", p.capAdd)
+        assertEquals("ALL", p.capDrop)
+        assertEquals("128", p.pidsLimit)
+        assertEquals("api.local:10.0.0.5", p.extraHosts)
+        assertEquals("1.1.1.1, 8.8.8.8", p.dns)
+        assertEquals("net.ipv4.ip_forward=1", p.sysctls)
+        assertEquals(true, p.readOnly)
+        assertEquals(true, p.initProcess)
+        assertEquals("demo_default", p.networkMode)
+        assertEquals("on-failure", p.restartPolicy)
+        assertEquals("3", p.restartRetries)
+        assertEquals(true, p.hasAdvancedOptions)
+    }
+
+    @Test
+    fun trimsDuplicateNamesSafely() {
+        val long = ContainerInfo(
+            id = "id",
+            name = "a".repeat(130),
+            image = "alpine",
+            command = "",
+            state = "exited",
+            status = "Exited",
+            exitCode = 0,
+            createdAt = "",
+        )
+        val p = containerCreatePrefill(long)
+        assertEquals(128, p.name.length)
+        assertEquals(true, p.name.endsWith("-copy"))
+    }
+
+    @Test
     fun resolvesDockerFileBrowserPaths() {
         assertEquals("/volumes/app/data.txt", joinDockerFilePath("/volumes/app", "data.txt"))
         assertEquals("/data.txt", joinDockerFilePath("/", "data.txt"))

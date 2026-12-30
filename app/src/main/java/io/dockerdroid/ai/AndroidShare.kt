@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 
 /** Clipboard and Android sharesheet bridges for logs and diagnostics. */
@@ -30,6 +31,18 @@ fun shareText(context: Context, subject: String, text: String) {
         )
     } catch (_: Throwable) {
         Toast.makeText(context, "No share target available", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Opens an http(s) URL in the device browser (used for published container ports). */
+fun openUrlInBrowser(context: Context, url: String) {
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Throwable) {
+        Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
     }
 }
 

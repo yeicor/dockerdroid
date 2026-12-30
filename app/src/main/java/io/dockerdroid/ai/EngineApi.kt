@@ -112,6 +112,8 @@ data class ContainerInfo(
     val extraHosts: List<String> = emptyList(),
     val dns: List<String> = emptyList(),
     val sysctls: Map<String, String> = emptyMap(),
+    val entrypoint: List<String> = emptyList(),
+    val cmd: List<String> = emptyList(),
 ) {
     val shortId: String get() = id.take(12)
     val isRunning: Boolean get() = state == "running"
@@ -498,6 +500,8 @@ private fun parseContainer(o: JSONObject): ContainerInfo {
         extraHosts = o.arrayVal("extraHosts").strings(),
         dns = o.arrayVal("dns").strings(),
         sysctls = parseStringMap(o.optJSONObject("sysctls")),
+        entrypoint = entry?.strings().orEmpty(),
+        cmd = cmd?.strings().orEmpty(),
     )
 }
 

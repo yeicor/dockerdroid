@@ -133,6 +133,9 @@ fun ResourcesScreen(
     var assistantResource by remember { mutableStateOf<AssistantResource?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var createSeed by remember { mutableStateOf("") }
+    var createFrom by remember { mutableStateOf<ContainerInfo?>(null) }
+    var portChooserFor by remember { mutableStateOf<ContainerInfo?>(null) }
+    var detailInspect by remember { mutableStateOf<ContainerInfo?>(null) }
     var showCreateVolume by remember { mutableStateOf(false) }
     var showCreateNetwork by remember { mutableStateOf(false) }
     var connectionsFor by remember { mutableStateOf<NetworkInfo?>(null) }
@@ -225,6 +228,19 @@ fun ResourcesScreen(
                 loadError = e.message ?: e.toString()
             }
             delay(3000)
+        }
+    }
+
+    LaunchedEffect(detailFor?.id, refreshTick, api) {
+        val active = api ?: return@LaunchedEffect
+        val ref = detailFor?.id ?: return@LaunchedEffect
+        try {
+            val inspected = withContext(Dispatchers.IO) { active.inspectContainer(ref) }
+            if (detailFor?.id == ref) detailInspect = inspected
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keep the list summary visible if inspect fails transiently.
         }
     }
 
@@ -653,6 +669,7 @@ fun ResourcesScreen(
                             primary = true,
                             onClick = {
                                 createSeed = ""
+                                createFrom = null
                                 showCreate = true
                             },
                             enabled = api != null,
@@ -1047,6 +1064,7 @@ fun ResourcesScreen(
                                             color = OkGreen,
                                             onClick = {
                                                 createSeed = img.repoTags.firstOrNull() ?: img.id
+                                                createFrom = null
                                                 showCreate = true
                                             },
                                         )
@@ -1124,6 +1142,7 @@ fun ResourcesScreen(
                     ) {
                         items(filteredContainers, key = { it.id }) { c ->
                             val tagColor = stateColor(c.state)
+                            val openablePorts = openablePublishedPorts(c.ports)
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.large,
@@ -1269,8 +1288,23 @@ fun ResourcesScreen(
                                         CompactAction(
                                             text = "Details",
                                             enabled = busyId == null,
-                                            onClick = { detailFor = c },
+                                            onClick = {
+                                                detailInspect = null
+                                                detailFor = c
+                                            },
                                         )
+                                        if (c.isRunning && openablePorts.isNotEmpty()) {
+                                            CompactAction(
+                                                text = "Open port",
+                                                color = AccentBlue,
+                                                enabled = busyId == null,
+                                                onClick = {
+                                                    openPublishedPorts(context, openablePorts) {
+                                                        portChooserFor = c
+                                                    }
+                                                },
+                                            )
+                                        }
                                         if (c.isRunning) {
                                             CompactAction(
                                                 text = "Shell",
@@ -2007,13 +2041,16 @@ fun ResourcesScreen(
             api = api,
             networks = networks,
             initialImage = createSeed,
+            initialContainer = createFrom,
             onDismiss = {
                 showCreate = false
                 createSeed = ""
+                createFrom = null
             },
             onCreated = {
                 showCreate = false
                 createSeed = ""
+                createFrom = null
                 refresh()
             },
         )
@@ -2062,22 +2099,30 @@ fun ResourcesScreen(
     }
 
     detailFor?.let { target ->
-        val latestTarget = containers.firstOrNull { it.id == target.id } ?: target
+        val latestTarget = detailInspect?.takeIf { it.id == target.id }
+            ?: containers.firstOrNull { it.id == target.id }
+            ?: target
         ContainerDetailDialog(
             target = latestTarget,
             api = api,
-            onDismiss = { detailFor = null },
+            onDismiss = {
+                detailFor = null
+                detailInspect = null
+            },
             onChanged = { refresh() },
             onLogs = {
                 detailFor = null
+                detailInspect = null
                 openLogs(latestTarget)
             },
             onShell = {
                 detailFor = null
+                detailInspect = null
                 openShell(latestTarget)
             },
             onFiles = {
                 detailFor = null
+                detailInspect = null
                 openDockerFiles(
                     context = context,
                     rootId = "containers",
@@ -2087,11 +2132,44 @@ fun ResourcesScreen(
             onAssistant = if (assistantReady) {
                 {
                     detailFor = null
+                    detailInspect = null
                     assistantResource = AssistantResource.Container(latestTarget)
                 }
             } else {
                 null
             },
+            onDuplicate = {
+                val source = latestTarget
+                val inspectedSource = detailInspect?.takeIf { it.id == source.id }
+                detailFor = null
+                detailInspect = null
+                createSeed = ""
+                val active = api
+                if (inspectedSource != null || active == null) {
+                    createFrom = inspectedSource ?: source
+                    showCreate = true
+                } else {
+                    scope.launch {
+                        val inspected = try {
+                            withContext(Dispatchers.IO) { active.inspectContainer(source.id) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            source
+                        }
+                        createFrom = inspected
+                        showCreate = true
+                    }
+                }
+            },
+        )
+    }
+
+    portChooserFor?.let { chooser ->
+        PublishedPortsDialog(
+            containerName = chooser.name,
+            ports = openablePublishedPorts(chooser.ports),
+            onDismiss = { portChooserFor = null },
         )
     }
 
@@ -2371,6 +2449,7 @@ fun ResourcesScreen(
             },
             onOpenContainerDetail = { target ->
                 detailProjectName = null
+                detailInspect = null
                 detailFor = target
             },
             onOpenEditor = { content ->
@@ -2810,39 +2889,43 @@ private fun CreateContainerDialog(
     api: EngineApi,
     networks: List<NetworkInfo>,
     initialImage: String = "",
+    initialContainer: ContainerInfo? = null,
     onDismiss: () -> Unit,
     onCreated: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var image by remember(initialImage) { mutableStateOf(initialImage) }
-    var name by remember { mutableStateOf("") }
-    var entrypoint by remember { mutableStateOf("") }
-    var command by remember { mutableStateOf("") }
-    var commandShell by remember { mutableStateOf(true) }
-    var binds by remember { mutableStateOf("") }
-    var ports by remember { mutableStateOf("") }
-    var env by remember { mutableStateOf("") }
-    var labels by remember { mutableStateOf("") }
-    var workdir by remember { mutableStateOf("") }
-    var hostname by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
-    var memoryMb by remember { mutableStateOf("") }
-    var cpuCores by remember { mutableStateOf("") }
-    var capAdd by remember { mutableStateOf("") }
-    var capDrop by remember { mutableStateOf("") }
-    var pidsLimit by remember { mutableStateOf("") }
-    var extraHosts by remember { mutableStateOf("") }
-    var dns by remember { mutableStateOf("") }
-    var sysctls by remember { mutableStateOf("") }
-    var readOnly by remember { mutableStateOf(false) }
-    var autoRemove by remember { mutableStateOf(false) }
-    var privileged by remember { mutableStateOf(false) }
-    var initProcess by remember { mutableStateOf(false) }
+    val prefill = remember(initialContainer?.id, initialContainer?.name, initialImage) {
+        initialContainer?.let { containerCreatePrefill(it) }
+    }
+    var image by remember(initialImage, prefill) { mutableStateOf(prefill?.image ?: initialImage) }
+    var name by remember(prefill) { mutableStateOf(prefill?.name.orEmpty()) }
+    var entrypoint by remember(prefill) { mutableStateOf(prefill?.entrypoint.orEmpty()) }
+    var command by remember(prefill) { mutableStateOf(prefill?.command.orEmpty()) }
+    var commandShell by remember(prefill) { mutableStateOf(prefill == null) }
+    var binds by remember(prefill) { mutableStateOf(prefill?.binds.orEmpty()) }
+    var ports by remember(prefill) { mutableStateOf(prefill?.ports.orEmpty()) }
+    var env by remember(prefill) { mutableStateOf(prefill?.env.orEmpty()) }
+    var labels by remember(prefill) { mutableStateOf(prefill?.labels.orEmpty()) }
+    var workdir by remember(prefill) { mutableStateOf(prefill?.workdir.orEmpty()) }
+    var hostname by remember(prefill) { mutableStateOf(prefill?.hostname.orEmpty()) }
+    var user by remember(prefill) { mutableStateOf(prefill?.user.orEmpty()) }
+    var memoryMb by remember(prefill) { mutableStateOf(prefill?.memoryMb.orEmpty()) }
+    var cpuCores by remember(prefill) { mutableStateOf(prefill?.cpuCores.orEmpty()) }
+    var capAdd by remember(prefill) { mutableStateOf(prefill?.capAdd.orEmpty()) }
+    var capDrop by remember(prefill) { mutableStateOf(prefill?.capDrop.orEmpty()) }
+    var pidsLimit by remember(prefill) { mutableStateOf(prefill?.pidsLimit.orEmpty()) }
+    var extraHosts by remember(prefill) { mutableStateOf(prefill?.extraHosts.orEmpty()) }
+    var dns by remember(prefill) { mutableStateOf(prefill?.dns.orEmpty()) }
+    var sysctls by remember(prefill) { mutableStateOf(prefill?.sysctls.orEmpty()) }
+    var readOnly by remember(prefill) { mutableStateOf(prefill?.readOnly ?: false) }
+    var autoRemove by remember(prefill) { mutableStateOf(prefill?.autoRemove ?: false) }
+    var privileged by remember(prefill) { mutableStateOf(prefill?.privileged ?: false) }
+    var initProcess by remember(prefill) { mutableStateOf(prefill?.initProcess ?: false) }
     var pullIfMissing by remember { mutableStateOf(true) }
-    var showAdvanced by remember { mutableStateOf(false) }
-    var networkMode by remember { mutableStateOf("") }
-    var restartPolicy by remember { mutableStateOf("") }
-    var restartRetries by remember { mutableStateOf("") }
+    var showAdvanced by remember(prefill) { mutableStateOf(prefill?.hasAdvancedOptions ?: false) }
+    var networkMode by remember(prefill) { mutableStateOf(prefill?.networkMode.orEmpty()) }
+    var restartPolicy by remember(prefill) { mutableStateOf(prefill?.restartPolicy.orEmpty()) }
+    var restartRetries by remember(prefill) { mutableStateOf(prefill?.restartRetries.orEmpty()) }
     var tty by remember { mutableStateOf(false) }
     var startNow by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
@@ -2850,7 +2933,23 @@ private fun CreateContainerDialog(
 
     CompactDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("New container", style = MaterialTheme.typography.titleMedium) },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (initialContainer != null) "Duplicate container" else "New container",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (initialContainer != null) {
+                    Text(
+                        text = "Prefilled from ${initialContainer.name}. Review before creating; " +
+                            "DockerDroid-injected mounts and DOCKER_HOST are omitted.",
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -2946,11 +3045,15 @@ private fun CreateContainerDialog(
                         onClick = { networkMode = "" },
                         label = { Text("default", fontSize = 12.sp) },
                     )
-                    networks.filter { it.name != "bridge" }.forEach { net ->
+                    val networkNames = (
+                        networks.filter { it.name != "bridge" }.map { it.name } +
+                            listOfNotNull(networkMode.takeIf { it.isNotBlank() })
+                        ).distinct()
+                    networkNames.forEach { netName ->
                         FilterChip(
-                            selected = networkMode == net.name,
-                            onClick = { networkMode = net.name },
-                            label = { Text(net.name, fontSize = 12.sp) },
+                            selected = networkMode == netName,
+                            onClick = { networkMode = netName },
+                            label = { Text(netName, fontSize = 12.sp) },
                         )
                     }
                 }
