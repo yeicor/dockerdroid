@@ -4,8 +4,10 @@ import android.content.Context
 import java.io.File
 
 object AppPrefs {
-    const val DEFAULT_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:latest"
+    // renovate: datasource=docker depName=ghcr.io/anomalyco/opencode
+    const val DEFAULT_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:2.7.0"
     const val LEGACY_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:2.6.7"
+    const val LEGACY_OPENCODE_LATEST_IMAGE = "ghcr.io/anomalyco/opencode:latest"
     const val DEFAULT_OPENCODE_NAME = "opencode"
 
     // renovate: datasource=docker depName=node
@@ -70,10 +72,12 @@ object AppPrefs {
     fun openCodeImage(ctx: Context): String {
         val p = prefs(ctx)
         val stored = p.getString("opencode_image", null)?.trim()
-        if (stored.isNullOrEmpty() || stored == LEGACY_OPENCODE_IMAGE) {
-            // Migrate the old pinned default back to the rolling "latest" tag so
-            // explicit pulls update OpenCode without custom registry queries.
-            if (stored == LEGACY_OPENCODE_IMAGE) {
+        val legacy = stored == LEGACY_OPENCODE_IMAGE || stored == LEGACY_OPENCODE_LATEST_IMAGE
+        if (stored.isNullOrEmpty() || legacy) {
+            // Upstream publishes 2.x under versioned tags while its stale
+            // "latest" tag still points at 1.x, so migrate old defaults to the
+            // current official versioned image. Custom tags are preserved.
+            if (legacy) {
                 p.edit().putString("opencode_image", DEFAULT_OPENCODE_IMAGE).apply()
             }
             return DEFAULT_OPENCODE_IMAGE

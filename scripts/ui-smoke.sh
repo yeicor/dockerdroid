@@ -160,6 +160,21 @@ assert_text() {
   fi
 }
 
+reveal_text() {
+  local target="$1" mode="${2:-exact}"
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if dump_ui; then
+      if [[ -n "$(find_node "$target" "$mode")" ]]; then
+        return 0
+      fi
+    fi
+    adb_cmd shell input swipe 540 1900 540 500 250
+    sleep 1
+  done
+  return 1
+}
+
 tap_text() {
   local target="$1" timeout_s="${2:-15}" mode="${3:-exact}"
   local deadline=$((SECONDS + timeout_s))
@@ -177,6 +192,39 @@ tap_text() {
   done
   echo "error: could not find UI element to tap: $target" >&2
   shot "failure_tap_${target//[^A-Za-z0-9_-]/_}" || true
+  exit 1
+}
+
+# Taps an action whether it is shown inline or collapsed in the More/Tools
+# overflow menu. ActionBar keeps as many actions inline as fit, so smoke tests
+# must not assume a fixed split.
+tap_action() {
+  local target="$1" timeout_s="${2:-15}"
+  local deadline=$((SECONDS + timeout_s))
+  while ((SECONDS < deadline)); do
+    if dump_ui; then
+      if [[ -n "$(find_node "$target")" ]]; then
+        tap_text "$target" "$timeout_s"
+        return 0
+      fi
+      local menu coords
+      for menu in Tools More; do
+        coords="$(find_node "$menu" contains)"
+        if [[ -n "$coords" ]]; then
+          # shellcheck disable=SC2086
+          adb_cmd shell input tap $coords
+          sleep 1
+          if dump_ui && [[ -n "$(find_node "$target")" ]]; then
+            tap_text "$target" "$timeout_s"
+            return 0
+          fi
+        fi
+      done
+    fi
+    sleep 1
+  done
+  echo "error: action not found inline or in overflow: $target" >&2
+  shot "failure_action_${target//[^A-Za-z0-9_-]/_}" || true
   exit 1
 }
 
@@ -206,8 +254,12 @@ echo "==> app launch"
 assert_text "Engine" 30
 assert_text "Resources" 10
 shot 01_engine
-assert_text "Engine logs" 10
-tap_text "Engine logs"
+tap_text "Settings"
+assert_text "Settings" 10
+reveal_text "Engine log" contains
+tap_text "Engine log" 10 contains
+assert_text "Live log" 10
+tap_text "Live log"
 assert_text "logs · Engine" 30
 assert_text "Copy all" 10
 assert_text "Share" 10
@@ -224,6 +276,18 @@ if wait_for_text "Images" 3; then
     tap_text "$section"
     sleep 1
     shot "03_resources_${section,,}"
+    if [[ "$section" == "Images" ]] && wait_for_text "Pull or load image" 2; then
+      tap_text "Pull or load image"
+      assert_text "Load tar" 10
+      assert_text "ubuntu:latest" 5 contains
+      if wait_for_text "Search Hub" 1 || wait_for_text "OpenCode image" 1; then
+        echo "error: removed image actions should not be present" >&2
+        exit 1
+      fi
+      shot 03b_resources_images_pull
+      tap_text "Close"
+      assert_text "Images" 10
+    fi
   done
 else
   echo "==> resource sections unavailable (engine not running); skipping"
@@ -238,9 +302,11 @@ if wait_for_text "A-" 2; then
   exit 1
 fi
 shot 04_terminal
-tap_text "Engine"
-assert_text "Engine logs" 10
-tap_text "Engine logs"
+tap_text "Settings"
+assert_text "Settings" 10
+reveal_text "Engine log" contains
+tap_text "Engine log" 10 contains
+tap_text "Live log"
 assert_text "logs · Engine" 30
 assert_text "A-" 10
 assert_text "A+" 10
@@ -307,36 +373,37 @@ if [[ "$ROOTED" == "1" ]]; then
   sleep 1
 
   # Container details expose archive copy in/out, monitor and lifecycle controls.
-  tap_text "More" 15 contains
-  tap_text "Details"
+  tap_action "Details"
   assert_text "Tools" 10 contains
   assert_text "Logs" 10
-  tap_text "Tools" 15 contains
-  assert_text "Copy out" 10
-  assert_text "Copy in" 10
   shot 11d_rooted_container_detail
-  tap_text "Copy out"
+  tap_action "Copy out" 30
   assert_text "Copy from container" 10
   assert_text "Save tar" 10
   shot 11e_rooted_container_copy_out
   tap_text "Cancel"
   assert_text "Tools" 10 contains
-  tap_text "Tools" 15 contains
-  assert_text "Copy in" 10
-  tap_text "Copy in"
+  tap_action "Copy in" 30
   assert_text "Copy to container" 10
   assert_text "Choose tar" 10
   shot 11f_rooted_container_copy_in
   tap_text "Cancel"
   assert_text "Tools" 10 contains
   # Published TCP ports expose a browser action when the container is running.
-  tap_text "Tools" 15 contains
-  if wait_for_text "Open port" 2; then
-    assert_text "Open port" 5
+  if ! dump_ui || [[ -z "$(find_node "Open port")" ]]; then
+    tap_text "Tools" 15 contains
+    sleep 1
+    if wait_for_text "Open port" 2; then
+      assert_text "Open port" 5
+    fi
+    adb_cmd shell input keyevent 4
+    sleep 1
+    assert_text "Tools" 10 contains
+  else
+    assert_text "Open port" 10
   fi
   # Duplicating opens the create form pre-filled from container inspect.
-  assert_text "Duplicate" 10
-  tap_text "Duplicate"
+  tap_action "Duplicate"
   assert_text "Duplicate container" 10
   assert_text "Prefilled from" 10 contains
   shot 11g_rooted_duplicate_container

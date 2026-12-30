@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -45,8 +44,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
 
 @Composable
 fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
@@ -177,22 +174,16 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             if (cname.isEmpty()) throw IllegalArgumentException("Container name is required")
             val ws = validateAssistantPath("Workspace", workspace)
             val root = AppPrefs.workspaceRoot(context)
-            val ctxFile = withContext(Dispatchers.IO) {
-                val dir = File(ws)
-                if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create workspace directory $ws")
-                if (!dir.isDirectory) throw IOException("Workspace path is not a directory: $ws")
-                writeAssistantContext(current, ws, root, "")
-            }
+            withContext(Dispatchers.IO) { writeAssistantGuidance(ws, root) }
             message = "Pulling $img if needed and creating container '$cname'…"
             withContext(Dispatchers.IO) {
-                provisionAssistant(api, current, img, cname, root, ws, ws, ctxFile)
+                provisionAssistant(api, current, img, cname, root, ws, ws)
             }
             message = "Container '$cname' is running."
         }
     }
 
     fun openProviderSession(
-        task: String = "",
         useAuthCmd: Boolean = false,
         customCmd: List<String>? = null,
         customLabel: String? = null,
@@ -206,17 +197,12 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             if (cname.isEmpty()) throw IllegalArgumentException("Container name is required")
             val ws = validateAssistantPath("Workspace", workspace)
             val root = AppPrefs.workspaceRoot(context)
-            val ctxFile = withContext(Dispatchers.IO) {
-                val dir = File(ws)
-                if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create workspace directory $ws")
-                if (!dir.isDirectory) throw IOException("Workspace path is not a directory: $ws")
-                writeAssistantContext(current, ws, root, task)
-            }
-            val info = ensureAssistantRunning(api, current, img, cname, root, ws, ws, ctxFile)
+            withContext(Dispatchers.IO) { writeAssistantGuidance(ws, root) }
+            val info = ensureAssistantRunning(api, current, img, cname, root, ws, ws)
             val cmd = customCmd ?: if (useAuthCmd) {
                 current.authCmd
             } else {
-                assistantTuiCommand(current, buildAssistantTuiPrompt(task, ctxFile))
+                current.tuiCmd
             }
             val label = customLabel ?: if (useAuthCmd) {
                 "${current.provider.label} ${current.authLabel.lowercase()}"
@@ -261,16 +247,11 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             if (cname.isEmpty()) throw IllegalArgumentException("Container name is required")
             val ws = validateAssistantPath("Workspace", workspace)
             val root = AppPrefs.workspaceRoot(context)
-            val ctxFile = withContext(Dispatchers.IO) {
-                val dir = File(ws)
-                if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create workspace directory $ws")
-                if (!dir.isDirectory) throw IOException("Workspace path is not a directory: $ws")
-                writeAssistantContext(current, ws, root, "")
-            }
+            withContext(Dispatchers.IO) { writeAssistantGuidance(ws, root) }
             message = "Pulling $img…"
             withContext(Dispatchers.IO) {
                 api.pullImage(img)
-                provisionAssistant(api, current, img, cname, root, ws, ws, ctxFile)
+                provisionAssistant(api, current, img, cname, root, ws, ws)
             }
             message = "Image updated."
         }
@@ -493,6 +474,13 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     "Long-lived container with a sleep entrypoint; the session attaches through Docker exec. " +
                         "/root is stored in volume ${basePreset.volumeName}, and the workspace root is bind-mounted at the same host path. " +
                         "Docker CLI, Compose, Buildx and the host Docker socket are available inside the container.",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "General Android/DockerDroid guidance is kept in workspace AGENTS.md (imported by CLAUDE.md) so providers load it automatically. " +
+                        "Resource Assistant actions prefill the resource context into the editable TUI prompt without sending it.",
                     fontSize = 12.sp,
                     lineHeight = 17.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -801,131 +789,6 @@ private fun OpenCodeCleanupDialog(
             },
         )
     }
-}
-
-@Composable
-fun AssistantQuickDialog(
-    api: EngineApi,
-    onDismiss: () -> Unit,
-    onOpenTerminal: () -> Unit,
-    onOpenAssistant: () -> Unit,
-    resource: AssistantResource? = null,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val provider = remember { AppPrefs.assistantProvider(context) }
-    val preset = AssistantPresets.forProvider(provider)
-    if (preset == null) return
-
-    val workspaceRoot = remember { AppPrefs.workspaceRoot(context) }
-    val defaultWorkspace = remember { AppPrefs.assistantWorkspace(context, provider) }
-    var task by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    CompactDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = {
-            Text(
-                if (resource == null) "${provider.label} assistant" else "Assistant · ${resource.title}",
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (resource != null) {
-                    Text(
-                        resource.summary,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                OutlinedTextField(
-                    value = task,
-                    onValueChange = { task = it },
-                    label = { Text(if (resource == null) "Task (optional)" else "Ask / request (optional)") },
-                    singleLine = false,
-                    maxLines = 4,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    if (resource == null) {
-                        "Default workspace · Task opens in the TUI · Context saved to .dockerdroid/assistant-context.md"
-                    } else {
-                        "Default workspace · Request and resource context open in the TUI · Docker, Compose and Buildx available."
-                    },
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    color = DimText,
-                )
-                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                error?.let { NoticeBanner(it, ErrRed) }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = !busy,
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        error = null
-                        try {
-                            val ws = validateAssistantPath("Default workspace", defaultWorkspace)
-                            val img = AppPrefs.assistantImage(context, provider).trim()
-                            val cname = AppPrefs.assistantName(context, provider).trim()
-                            if (img.isEmpty()) throw IllegalArgumentException("Image is required")
-                            if (cname.isEmpty()) throw IllegalArgumentException("Container name is required")
-                            val resourceContext = resource?.buildContext(api).orEmpty()
-                            val ctx = withContext(Dispatchers.IO) {
-                                val dir = File(ws)
-                                if (!dir.exists() && !dir.mkdirs()) {
-                                    throw IOException("Could not create workdir $ws")
-                                }
-                                if (!dir.isDirectory) throw IOException("Workdir is not a directory: $ws")
-                                writeAssistantContext(preset, ws, workspaceRoot, task, resourceContext)
-                            }
-                            val info = withContext(Dispatchers.IO) {
-                                ensureAssistantRunning(
-                                    api, preset, img, cname, workspaceRoot, defaultWorkspace, ws, ctx,
-                                )
-                            }
-                            val prompt = buildAssistantTuiPrompt(task, ctx, resourceContext)
-                            val launchCmd = assistantTuiCommand(preset, prompt)
-                            openAssistantSession(api, info, ws, launchCmd, "${provider.label} · $cname")
-                            onOpenTerminal()
-                            onDismiss()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            error = e.message ?: e.toString()
-                        } finally {
-                            busy = false
-                        }
-                    }
-                },
-            ) { Text(if (busy) "Working…" else "Open") }
-        },
-        dismissButton = {
-            Row {
-                TextButton(
-                    onClick = {
-                        onDismiss()
-                        onOpenAssistant()
-                    },
-                    enabled = !busy,
-                ) { Text("Configure") }
-                TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
-            }
-        },
-    )
 }
 
 @Composable

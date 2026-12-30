@@ -175,17 +175,17 @@ fun AppRoot(activity: MainActivity) {
                             status = status,
                             onOpenImages = { AppNavigation.requestResourceSection(ResourceSection.Images) },
                             onOpenContainers = { section -> AppNavigation.requestResourceSection(section) },
-                            onOpenTerminal = { tabName = AppTab.Terminal.name },
                         )
                         AppTab.Resources -> ResourcesScreen(
                             status = status,
                             onOpenTerminal = { tabName = AppTab.Terminal.name },
-                            onOpenAssistant = { tabName = AppTab.Assistant.name },
                         )
                         AppTab.Assistant -> AssistantScreen(status) {
                             tabName = AppTab.Terminal.name
                         }
-                        AppTab.Settings -> SettingsScreen(status, activity)
+                        AppTab.Settings -> SettingsScreen(status, activity) {
+                            tabName = AppTab.Terminal.name
+                        }
                         AppTab.Terminal -> Unit
                     }
                 }

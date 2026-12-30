@@ -54,7 +54,11 @@ private fun isBatteryUnrestricted(context: Context): Boolean =
         ?.isIgnoringBatteryOptimizations(context.packageName) ?: true
 
 @Composable
-fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
+fun SettingsScreen(
+    status: EngineStatus,
+    activity: MainActivity,
+    onOpenTerminal: () -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -541,8 +545,23 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 )
             },
         ) {
-            AdaptiveActions(
+            ActionBar(
                 actions = listOf(
+                    ActionItem(
+                        label = "Live log",
+                        color = AccentBlue,
+                        onClick = {
+                            TerminalController.openLogs(
+                                TerminalLogSource(
+                                    kind = TerminalLogKind.ENGINE,
+                                    ref = "engine",
+                                    title = "Engine",
+                                    running = running != null,
+                                )
+                            )
+                            onOpenTerminal()
+                        },
+                    ),
                     ActionItem(
                         label = "Reload",
                         onClick = { logText = EngineController.lastLog },
@@ -556,7 +575,6 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                         onClick = { shareText(context, "DockerDroid engine log", logText) },
                     ),
                 ),
-                maxPerRow = 3,
             )
             Surface(
                 shape = MaterialTheme.shapes.medium,

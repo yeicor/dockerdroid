@@ -512,6 +512,11 @@ fun TerminalScreen(active: Boolean = true) {
                                 }
 
                                 @JavascriptInterface
+                                fun reportPrefillComplete(id: String) {
+                                    TerminalController.clearPrefill(id)
+                                }
+
+                                @JavascriptInterface
                                 fun reportSelection(id: String, has: Boolean) {
                                     mainHandler.post {
                                         if (TerminalController.activeTabId.value == id) {
@@ -699,7 +704,8 @@ fun TerminalScreen(active: Boolean = true) {
                     "${JSONObject.quote(tab.id)}, " +
                     "${JSONObject.quote(mode)}, " +
                     "${JSONObject.quote(tab.wsUrl)}, " +
-                    "${JSONObject.quote(tab.label)})",
+                    "${JSONObject.quote(tab.label)}, " +
+                    "${JSONObject.quote(tab.prefill.orEmpty())})",
                 null,
             )
         }

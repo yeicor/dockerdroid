@@ -118,47 +118,15 @@ fun validateAssistantPath(label: String, value: String): String {
     return path
 }
 
-fun buildAssistantTuiPrompt(
-    task: String,
-    contextFile: String?,
-    resourceContext: String? = null,
-): String? {
-    val trimmedTask = task.trim()
-    val context = resourceContext?.trim().orEmpty()
-    if (trimmedTask.isEmpty() && context.isEmpty()) return null
-    val file = contextFile?.trim().orEmpty()
+fun buildResourceAssistantPrompt(resourceContext: String): String? {
+    val context = resourceContext.trim()
+    if (context.isEmpty()) return null
     return buildString {
-        if (trimmedTask.isNotEmpty()) {
-            append(trimmedTask)
-            if (context.isNotEmpty()) {
-                appendLine()
-                appendLine()
-                if (file.isNotEmpty()) {
-                    append("DockerDroid resource context is saved in `$file`. Read it before acting on this request.")
-                } else {
-                    appendLine("DockerDroid resource context:")
-                    append(context)
-                }
-            }
-        } else if (file.isNotEmpty()) {
-            append("Read the DockerDroid context file `$file` and inspect the selected resource. ")
-            append("Summarize its current state, point out issues, and suggest next steps.")
-        } else {
-            appendLine("Inspect the selected DockerDroid resource. Summarize its current state, point out issues, and suggest next steps.")
-            appendLine()
-            appendLine("DockerDroid resource context:")
-            append(context)
-        }
-    }
-}
-
-fun assistantTuiCommand(preset: AssistantPreset, prompt: String?): List<String> {
-    val text = prompt?.trim().orEmpty()
-    if (text.isEmpty()) return preset.tuiCmd
-    return when (preset.provider) {
-        AssistantProvider.OPENCODE -> preset.tuiCmd + listOf("--prompt=$text")
-        AssistantProvider.CODEX, AssistantProvider.CLAUDE -> preset.tuiCmd + listOf("--", text)
-        AssistantProvider.NONE -> preset.tuiCmd
+        appendLine("DockerDroid resource context:")
+        appendLine()
+        appendLine(context)
+        appendLine()
+        append("Task: Inspect this resource, summarize its current state, point out issues, and suggest next steps.")
     }
 }
 
@@ -167,81 +135,97 @@ private fun pathWithin(path: String, root: String): Boolean {
     return path == r || path.startsWith("$r/")
 }
 
+private const val ASSISTANT_GUIDANCE_START = "<!-- dockerdroid:assistant-guidance:start -->"
+private const val ASSISTANT_GUIDANCE_END = "<!-- dockerdroid:assistant-guidance:end -->"
 private const val ASSISTANT_CONTEXT_DIR = ".dockerdroid"
 private const val ASSISTANT_CONTEXT_FILE = "assistant-context.md"
+private val CLAUDE_AGENTS_IMPORT_LINE = Regex("""^\s*@(?:\./)?AGENTS\.md\s*$""", RegexOption.MULTILINE)
 
-fun assistantContextPath(workdir: String): String =
-    "${workdir.trimEnd('/')}/$ASSISTANT_CONTEXT_DIR/$ASSISTANT_CONTEXT_FILE"
+fun buildAssistantAgentsGuidance(workspaceRoot: String): String {
+    val root = workspaceRoot.trimEnd('/').ifEmpty { "/" }
+    return buildString {
+        appendLine("# DockerDroid assistant environment")
+        appendLine()
+        appendLine("## Environment")
+        appendLine("- A real Docker Engine is reachable at `/var/run/docker.sock` with `DOCKER_HOST=unix:///var/run/docker.sock`.")
+        appendLine("- `docker`, `docker compose` (or `docker-compose`) and `docker buildx` are installed and share this local engine.")
+        appendLine("- Buildx BuildKit is available through the host engine; use `docker buildx build --platform linux/arm64 --load ...`.")
+        appendLine("- The device is arm64 only. Build and run linux/arm64 images; amd64 manifests are rejected (no emulation).")
+        appendLine("- Use the same absolute workspace paths inside the container; projects under `$root` are bind-mounted there.")
+        appendLine("- Use named volumes for persistent data; avoid host system directories, privileged mode and host PID/IPC namespaces.")
+        appendLine()
+        appendLine("## Resource guidance")
+        appendLine("- CPU, RAM and storage are limited on the Android device: build one image at a time, prefer small arm64 base images, avoid parallel heavy builds.")
+        appendLine("- Remove test containers/images and unused build cache you create when finished.")
+        appendLine("- Ask before destructive actions (pruning shared images/volumes, removing user containers or uncommitted files).")
+        appendLine()
+        appendLine("## Working style")
+        appendLine("- Work inside the current workspace unless the user asks for another path.")
+        appendLine("- Inspect existing Compose files, Dockerfiles and containers before changing them; verify changes with `docker`/`docker compose`/`docker buildx` commands.")
+    }.trimEnd()
+}
 
-fun buildAssistantContext(
-    preset: AssistantPreset,
-    workdir: String,
-    workspaceRoot: String,
-    task: String,
-    resourceContext: String? = null,
-): String = buildString {
-    appendLine("# DockerDroid assistant context")
-    appendLine()
-    appendLine("Provider: ${preset.provider.label}")
-    appendLine("Selected workdir: $workdir")
-    appendLine("Workspace root: $workspaceRoot")
-    appendLine()
-    appendLine("## Environment")
-    appendLine("- A real Docker Engine is reachable at `/var/run/docker.sock` with `DOCKER_HOST=unix:///var/run/docker.sock`.")
-    appendLine("- `docker`, `docker compose` (or `docker-compose`) and `docker buildx` are installed and share this local engine.")
-    appendLine("- Buildx BuildKit is available through the host engine; use `docker buildx build --platform linux/arm64 --load ...`.")
-    appendLine("- The device is arm64 only. Build and run linux/arm64 images; amd64 manifests are rejected (no emulation).")
-    appendLine("- Use the same absolute workspace paths inside the container; projects under $workspaceRoot are bind-mounted there.")
-    appendLine("- Use named volumes for persistent data; avoid host system directories, privileged mode and host PID/IPC namespaces.")
-    appendLine()
-    appendLine("## Resource guidance")
-    appendLine("- CPU, RAM and storage are limited on the Android device: build one image at a time, prefer small arm64 base images, avoid parallel heavy builds.")
-    appendLine("- Remove test containers/images and unused build cache you create when finished.")
-    appendLine("- Ask before destructive actions (pruning shared images/volumes, removing user containers or uncommitted files).")
-    appendLine()
-    appendLine("## Working style")
-    appendLine("- Work inside the selected workdir unless the user asks for another path.")
-    appendLine("- Inspect existing Compose files, Dockerfiles and containers before changing them; verify changes with `docker`/`docker compose`/`docker buildx` commands.")
-    if (!resourceContext.isNullOrBlank()) {
-        appendLine()
-        appendLine("## Selected resource")
-        appendLine("- The user opened this assistant session from a DockerDroid resource.")
-        appendLine("- Full Docker access is available: use `docker`, `docker compose` and `docker buildx` or the Docker socket to inspect, fix, update or remove it as requested.")
-        appendLine()
-        appendLine(resourceContext.trim())
+fun mergeAssistantAgentsGuidance(existing: String?, guidance: String): String {
+    val block = "$ASSISTANT_GUIDANCE_START\n${guidance.trim()}\n$ASSISTANT_GUIDANCE_END"
+    if (existing.isNullOrBlank()) return "$block\n"
+    val start = existing.indexOf(ASSISTANT_GUIDANCE_START)
+    val end = if (start >= 0) existing.indexOf(ASSISTANT_GUIDANCE_END, start) else -1
+    if (start >= 0 && end > start) {
+        return existing.substring(0, start) +
+            block +
+            existing.substring(end + ASSISTANT_GUIDANCE_END.length)
     }
-    if (task.isNotBlank()) {
-        appendLine()
-        appendLine("## User task")
-        appendLine(task.trim())
+    return existing.trimEnd() + "\n\n" + block + "\n"
+}
+
+fun ensureClaudeAgentsImport(existing: String?): String {
+    if (existing != null && CLAUDE_AGENTS_IMPORT_LINE.containsMatchIn(existing)) return existing
+    if (existing.isNullOrBlank()) return "@AGENTS.md\n"
+    return "@AGENTS.md\n\n$existing"
+}
+
+private fun removeLegacyAssistantContext(dir: File) {
+    try {
+        val legacyDir = File(dir, ASSISTANT_CONTEXT_DIR)
+        val legacyFile = File(legacyDir, ASSISTANT_CONTEXT_FILE)
+        if (legacyFile.isFile) legacyFile.delete()
+        if (legacyDir.isDirectory && legacyDir.list()?.isEmpty() == true) legacyDir.delete()
+    } catch (_: Exception) {
     }
 }
 
-fun writeAssistantContext(
-    preset: AssistantPreset,
-    workdir: String,
-    workspaceRoot: String,
-    task: String,
-    resourceContext: String? = null,
-): String? {
-    val content = buildAssistantContext(preset, workdir, workspaceRoot, task, resourceContext)
-    val candidates = listOf(workdir, presetDefaultWorkspace(preset, workspaceRoot)).distinct()
-    for (dir in candidates) {
-        try {
-            val file = File(assistantContextPath(dir))
-            val parent = file.parentFile ?: continue
-            if (!parent.exists() && !parent.mkdirs()) continue
-            file.writeText(content)
-            return file.absolutePath
-        } catch (_: Exception) {
-            // Fall back to the provider workspace when the selected workdir is not writable by the app.
+/**
+ * Ensures the workspace has reusable DockerDroid environment guidance that
+ * providers load automatically, without touching user-written instructions
+ * outside the managed AGENTS.md block.
+ */
+fun writeAssistantGuidance(workdir: String, workspaceRoot: String): File {
+    val dir = File(workdir)
+    if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create workspace directory $workdir")
+    if (!dir.isDirectory) throw IOException("Workspace path is not a directory: $workdir")
+    val agents = File(dir, "AGENTS.md")
+    val currentAgents = if (agents.isFile) agents.readText() else null
+    val mergedAgents = mergeAssistantAgentsGuidance(currentAgents, buildAssistantAgentsGuidance(workspaceRoot))
+    if (mergedAgents != currentAgents) agents.writeText(mergedAgents)
+
+    val claude = File(dir, "CLAUDE.md")
+    val sameFile = try {
+        claude.exists() && claude.canonicalFile == agents.canonicalFile
+    } catch (_: Exception) {
+        false
+    }
+    if (!sameFile) {
+        if (claude.isFile) {
+            val existing = claude.readText()
+            val updated = ensureClaudeAgentsImport(existing)
+            if (updated != existing) claude.writeText(updated)
+        } else if (!claude.exists()) {
+            claude.writeText("@AGENTS.md\n")
         }
     }
-    return null
+    removeLegacyAssistantContext(dir)
+    return agents
 }
-
-private fun presetDefaultWorkspace(preset: AssistantPreset, workspaceRoot: String): String =
-    File(workspaceRoot, preset.defaultWorkspaceName).absolutePath
 
 private fun assistantRequest(
     preset: AssistantPreset,
@@ -250,14 +234,12 @@ private fun assistantRequest(
     workspaceRoot: String,
     defaultWorkspace: String,
     workdir: String,
-    contextFile: String?,
 ): JSONObject {
     val env = mutableListOf(
         "HOME=/root",
         "TERM=xterm-256color",
         "COLORTERM=truecolor",
     )
-    if (!contextFile.isNullOrBlank()) env.add("DOCKERDROID_CONTEXT=$contextFile")
     env.addAll(preset.extraEnv)
 
     val binds = LinkedHashSet<String>()
@@ -297,12 +279,11 @@ suspend fun provisionAssistant(
     workspaceRoot: String,
     defaultWorkspace: String,
     workdir: String,
-    contextFile: String?,
 ): ContainerInfo = withContext(Dispatchers.IO) {
     ensureDirectory(workspaceRoot, "workspace root")
     ensureDirectory(defaultWorkspace, "assistant workspace")
     ensureDirectory(workdir, "workdir")
-    val req = assistantRequest(preset, image, name, workspaceRoot, defaultWorkspace, workdir, contextFile)
+    val req = assistantRequest(preset, image, name, workspaceRoot, defaultWorkspace, workdir)
     try {
         api.removeContainer(name, force = true, volumes = false)
     } catch (e: EngineApiException) {
@@ -326,11 +307,10 @@ suspend fun ensureAssistantRunning(
     workspaceRoot: String,
     defaultWorkspace: String,
     workdir: String,
-    contextFile: String?,
 ): ContainerInfo = withContext(Dispatchers.IO) {
     val existing = api.listContainers(true).firstOrNull { it.name == name }
         ?: return@withContext provisionAssistant(
-            api, preset, image, name, workspaceRoot, defaultWorkspace, workdir, contextFile,
+            api, preset, image, name, workspaceRoot, defaultWorkspace, workdir,
         )
     if (existing.isPaused) {
         api.unpauseContainer(existing.id)
@@ -350,6 +330,7 @@ suspend fun openAssistantSession(
     workdir: String,
     cmd: List<String>,
     label: String,
+    prefill: String? = null,
 ) {
     val session = withContext(Dispatchers.IO) {
         val stale = api.listSessions().filter { it.containerId == container.id && !it.running }
@@ -371,5 +352,40 @@ suspend fun openAssistantSession(
         wsUrl = api.buildSessionWebSocketUrl(session.id),
         label = label,
         sessionId = session.id,
+        prefill = prefill,
     )
+}
+
+/**
+ * Opens the configured assistant TUI directly for a Resources item. General
+ * guidance lives in the workspace AGENTS.md (auto-loaded by providers); the
+ * selected resource context is prefilled into the editable TUI prompt without
+ * sending it so the user can adjust or add a task first.
+ */
+suspend fun openResourceAssistant(
+    api: EngineApi,
+    context: Context,
+    resource: AssistantResource,
+) {
+    val provider = AppPrefs.assistantProvider(context)
+    val preset = AssistantPresets.forProvider(provider)
+        ?: throw IllegalStateException("Assistant is not configured")
+    val workspaceRoot = AppPrefs.workspaceRoot(context)
+    val ws = validateAssistantPath(
+        "Default workspace",
+        AppPrefs.assistantWorkspace(context, provider),
+    )
+    val image = AppPrefs.assistantImage(context, provider).trim()
+    val name = AppPrefs.assistantName(context, provider).trim()
+    if (image.isEmpty()) throw IllegalArgumentException("Image is required")
+    if (name.isEmpty()) throw IllegalArgumentException("Container name is required")
+    val resourceContext = resource.buildContext(api)
+    val prompt = buildResourceAssistantPrompt(resourceContext)
+    withContext(Dispatchers.IO) {
+        writeAssistantGuidance(ws, workspaceRoot)
+    }
+    val info = withContext(Dispatchers.IO) {
+        ensureAssistantRunning(api, preset, image, name, workspaceRoot, ws, ws)
+    }
+    openAssistantSession(api, info, ws, preset.tuiCmd, "${provider.label} · $name", prefill = prompt)
 }

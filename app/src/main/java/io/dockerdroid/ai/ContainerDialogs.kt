@@ -51,81 +51,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private fun containerDetailText(c: ContainerInfo): String = buildString {
-    appendLine("Name: ${c.name}")
-    appendLine("ID: ${c.id}")
-    appendLine("Image: ${c.image}")
-    appendLine("State: ${c.state} (${c.status})")
-    if (c.command.isNotBlank()) appendLine("Command: ${c.command}")
-    if (c.composeProject.isNotBlank()) {
-        appendLine(
-            "Compose: ${c.composeProject}" +
-                if (c.composeService.isNotBlank()) "/${c.composeService}" else ""
-        )
-    }
-    if (c.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(c.createdAt)}")
-    if (c.startedAt.isNotBlank()) appendLine("Started: ${formatTimestamp(c.startedAt)}")
-    if (c.finishedAt.isNotBlank()) appendLine("Finished: ${formatTimestamp(c.finishedAt)}")
-    if (c.restartCount > 0) appendLine("Restarts: ${c.restartCount}")
-    if (c.health.isNotBlank()) appendLine("Health: ${c.health}")
-    if (c.pid > 0) appendLine("PID: ${c.pid}")
-    if (c.oomKilled) appendLine("OOM killed: yes")
-    if (c.error.isNotBlank()) appendLine("Last error: ${c.error}")
-    if (c.imageId.isNotBlank()) appendLine("Image ID: ${c.imageId}")
-    if (c.healthcheckTest.isNotEmpty()) {
-        appendLine("Healthcheck: ${c.healthcheckTest.joinToString(" ")}")
-        val timing = buildList {
-            if (c.healthcheckIntervalSeconds > 0) add("interval ${c.healthcheckIntervalSeconds}s")
-            if (c.healthcheckTimeoutSeconds > 0) add("timeout ${c.healthcheckTimeoutSeconds}s")
-            if (c.healthcheckStartPeriodSeconds > 0) add("start period ${c.healthcheckStartPeriodSeconds}s")
-            if (c.healthcheckRetries > 0) add("retries ${c.healthcheckRetries}")
-        }
-        if (timing.isNotEmpty()) appendLine("  " + timing.joinToString(" · "))
-    }
-    if (c.healthLog.isNotEmpty()) {
-        appendLine("Health log (${c.healthLog.size}):")
-        c.healthLog.takeLast(10).forEach { entry ->
-            val whenText = formatTimestamp(entry.start).let { if (it.isBlank()) entry.start else it }
-            appendLine("  [$whenText] exit ${entry.exitCode}" + if (entry.output.isNotBlank()) " · ${entry.output.trim()}" else "")
-        }
-    }
-    if (c.memoryBytes > 0) appendLine("Memory limit: ${c.memoryBytes}")
-    if (c.memoryReservationBytes > 0) appendLine("Memory reservation: ${c.memoryReservationBytes}")
-    if (c.memorySwapBytes != 0L) appendLine("Memory swap: ${if (c.memorySwapBytes == -1L) "unlimited" else c.memorySwapBytes.toString()}")
-    if (c.cpuShares > 0) appendLine("CPU shares: ${c.cpuShares}")
-    if (c.nanoCpus > 0) appendLine("CPU limit: ${c.nanoCpus / 1_000_000_000.0}")
-    if (c.pidsLimit > 0) appendLine("PIDs limit: ${c.pidsLimit}")
-    if (c.groupAdd.isNotEmpty()) appendLine("Supplementary groups: ${c.groupAdd.joinToString(", ")}")
-    if (c.logDriver.isNotBlank()) {
-        appendLine("Log driver: ${c.logDriver}")
-        if (c.logOptions.isNotEmpty()) {
-            appendLine("Log options:\n" + c.logOptions.toSortedMap().entries.joinToString("\n") { "  ${it.key}=${it.value}" })
-        }
-    }
-    if (c.networkMode.isNotBlank()) appendLine("Network mode: ${c.networkMode}")
-    if (c.networks.isNotEmpty()) {
-        appendLine("Networks:")
-        c.networks.forEach { (net, address) ->
-            val aliases = c.networkAliases[net].orEmpty()
-            appendLine("  $net: $address" + if (aliases.isNotEmpty()) " · aliases ${aliases.joinToString(", ")}" else "")
-        }
-    }
-    if (c.extraHosts.isNotEmpty()) appendLine("Extra hosts: ${c.extraHosts.joinToString(", ")}")
-    if (c.dns.isNotEmpty()) appendLine("DNS: ${c.dns.joinToString(", ")}")
-    if (c.sysctls.isNotEmpty()) {
-        appendLine("Sysctls:\n" + c.sysctls.toSortedMap().entries.joinToString("\n") { "  ${it.key}=${it.value}" })
-    }
-    if (c.tmpfs.isNotEmpty()) {
-        appendLine("Tmpfs:\n" + c.tmpfs.toSortedMap().entries.joinToString("\n") { "  ${it.key}${if (it.value.isNotBlank()) "=" + it.value else ""}" })
-    }
-    if (c.devices.isNotEmpty()) appendLine("Devices: ${c.devices.joinToString(", ")}")
-    if (c.capAdd.isNotEmpty()) appendLine("Capabilities added: ${c.capAdd.joinToString(", ")}")
-    if (c.capDrop.isNotEmpty()) appendLine("Capabilities dropped: ${c.capDrop.joinToString(", ")}")
-    if (c.securityOpt.isNotEmpty()) appendLine("Security options: ${c.securityOpt.joinToString(", ")}")
-    if (c.ports.isNotEmpty()) appendLine("Ports:\n" + c.ports.joinToString("\n") { "  $it" })
-    if (c.mounts.isNotEmpty()) appendLine("Mounts:\n" + c.mounts.joinToString("\n") { "  ${it.summary}" })
-}
-
 private fun formatProcessTable(p: ContainerProcesses): String {
     if (p.titles.isEmpty() || p.processes.isEmpty()) return "No processes."
     val rows = p.processes.take(60)
@@ -438,7 +363,6 @@ fun ContainerChangesDialog(
     container: ContainerInfo,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
     var changes by remember(container.id) { mutableStateOf<List<ContainerChange>?>(null) }
     var busy by remember(container.id) { mutableStateOf(false) }
     var error by remember(container.id) { mutableStateOf<String?>(null) }
@@ -492,24 +416,13 @@ fun ContainerChangesDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         AdaptiveActions(
-                            actions = buildList {
-                            add(ActionItem(
-                                label = "Refresh",
-                                enabled = !busy,
-                                onClick = { refreshTick++ },
-                            ))
-                            add(ActionItem(
-                                label = "Copy",
-                                enabled = !busy,
-                                onClick = {
-                                    copyTextToClipboard(
-                                        context,
-                                        "Container changes",
-                                        list.joinToString("\n") { "${it.kind.padEnd(8)} ${it.path}" },
-                                    )
-                                },
-                            ))
-                                                    },
+                            actions = listOf(
+                                ActionItem(
+                                    label = "Refresh",
+                                    enabled = !busy,
+                                    onClick = { refreshTick++ },
+                                ),
+                            ),
                         )
                         list.forEach { change ->
                             Row(
@@ -739,12 +652,6 @@ fun ContainerDetailDialog(
                 actionError?.let { NoticeBanner(it, ErrRed) }
                 ActionBar(
                     actions = listOf(
-                        ActionItem(
-                            label = "Copy",
-                            onClick = {
-                                copyTextToClipboard(context, target.name, containerDetailText(target))
-                            },
-                        ),
                         ActionItem(label = "Logs", onClick = onLogs),
                     ),
                     overflow = buildList {

@@ -8,9 +8,9 @@ No QEMU, emulation, or binary translation is involved.
 
 | Engine | Images | Containers |
 | --- | --- | --- |
-| <img src="docs/screenshots/engine.webp" width="240" alt="Docker Engine tab with a running engine"> | <img src="docs/screenshots/images.webp" width="240" alt="Images resource cards with pull and save actions"> | <img src="docs/screenshots/containers.webp" width="240" alt="Running container cards with lifecycle actions"> |
+| <img src="docs/screenshots/engine.webp" width="240" alt="Docker Engine tab with a running engine"> | <img src="docs/screenshots/images.webp" width="240" alt="Images list with pull/load, build and prune toolbar actions"> | <img src="docs/screenshots/containers.webp" width="240" alt="Running container cards with lifecycle actions"> |
 | **Compose** | **Container details** | **Container copy out** |
-| <img src="docs/screenshots/compose.webp" width="240" alt="Compose project cards with actions"> | <img src="docs/screenshots/container-detail.webp" width="240" alt="Container details with lifecycle and copy actions"> | <img src="docs/screenshots/archive-copy-out.webp" width="240" alt="Copy a container path out as a tar archive"> |
+| <img src="docs/screenshots/compose.webp" width="240" alt="Compose project cards with actions"> | <img src="docs/screenshots/container-detail.webp" width="240" alt="Container details with lifecycle, logs and shell actions"> | <img src="docs/screenshots/archive-copy-out.webp" width="240" alt="Copy a container path out as a tar archive"> |
 | **Terminal shell** | **Assistant** | **Settings** |
 | <img src="docs/screenshots/shell.webp" width="240" alt="Embedded terminal shell connected to a container"> | <img src="docs/screenshots/assistant.webp" width="240" alt="Assistant configuration screen"> | <img src="docs/screenshots/settings.webp" width="240" alt="Settings screen"> |
 

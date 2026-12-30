@@ -3,7 +3,6 @@ package io.dockerdroid.ai
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,7 +17,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -366,12 +364,6 @@ fun ImageDetailsDialog(
                                     onClick = onRun,
                                 ))
                             }
-                            add(ActionItem(
-                                label = "Copy",
-                                onClick = {
-                                    copyTextToClipboard(context, "Image inspect", imageDetailText(d))
-                                },
-                            ))
                         },
                         overflow = buildList {
                             if (onTag != null) {
@@ -487,205 +479,6 @@ fun ImageDetailsDialog(
             onDismiss = { showPush = false },
         )
     }
-}
-
-@Composable
-fun ImageSearchDialog(
-    api: EngineApi,
-    initialQuery: String = "",
-    onDismiss: () -> Unit,
-    onPulled: (String) -> Unit,
-    onRun: ((String) -> Unit)? = null,
-) {
-    val scope = rememberCoroutineScope()
-    var term by remember(initialQuery) { mutableStateOf(initialQuery.trim()) }
-    var searching by remember { mutableStateOf(false) }
-    var pullingName by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var results by remember { mutableStateOf<List<ImageSearchResult>>(emptyList()) }
-    var hasSearched by remember { mutableStateOf(false) }
-
-    fun runSearch() {
-        val query = term.trim()
-        if (query.isEmpty()) {
-            error = "Enter a Docker Hub search term"
-            return
-        }
-        scope.launch {
-            searching = true
-            error = null
-            notice = null
-            try {
-                results = withContext(Dispatchers.IO) { api.searchImages(query) }
-                hasSearched = true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = e.message ?: e.toString()
-            } finally {
-                searching = false
-            }
-        }
-    }
-
-    fun pullResult(result: ImageSearchResult, runAfter: Boolean) {
-        scope.launch {
-            pullingName = result.name
-            error = null
-            notice = null
-            try {
-                withContext(Dispatchers.IO) { api.pullImage(result.name) }
-                val ref = result.name
-                onPulled(ref)
-                if (runAfter && onRun != null) {
-                    onDismiss()
-                    onRun(ref)
-                } else {
-                    notice = "Pulled $ref:latest"
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = e.message ?: e.toString()
-            } finally {
-                pullingName = null
-            }
-        }
-    }
-
-    CompactDialog(
-        onDismissRequest = { if (!searching && pullingName == null) onDismiss() },
-        title = { Text("Search Docker Hub", style = MaterialTheme.typography.titleMedium) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(
-                    value = term,
-                    onValueChange = { term = it },
-                    label = { Text("Search term") },
-                    placeholder = { Text("alpine, postgres, nginx") },
-                    singleLine = true,
-                    enabled = !searching && pullingName == null,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                AdaptiveActions(
-                    actions = listOf(
-                        ActionItem(
-                            label = if (searching) "Searching…" else "Search",
-                            primary = true,
-                            enabled = !searching && pullingName == null && term.isNotBlank(),
-                            onClick = { runSearch() },
-                        ),
-                    ),
-                )
-                if (searching || pullingName != null) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-                error?.let { NoticeBanner(it, ErrRed) }
-                notice?.let { NoticeBanner(it, OkGreen) }
-                Text(
-                    "Results are official Docker Hub images and community repositories. Pulls stay native linux/arm64.",
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (hasSearched && results.isEmpty() && !searching) {
-                    Text(
-                        "No repositories found.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (results.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .heightIn(max = 360.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        results.forEach { result ->
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = result.name,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (result.isOfficial) {
-                                            SmallTag("Official", AccentBlue)
-                                        } else if (result.isAutomated) {
-                                            SmallTag("Automated", OkGreen)
-                                        }
-                                    }
-                                    if (result.description.isNotBlank()) {
-                                        Text(
-                                            text = result.description,
-                                            fontSize = 11.sp,
-                                            lineHeight = 15.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = if (result.starCount > 0) "★ ${result.starCount}" else "",
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        CompactAction(
-                                            text = if (pullingName == result.name) "Pulling…" else "Pull",
-                                            color = OkGreen,
-                                            enabled = pullingName == null && !searching,
-                                            onClick = { pullResult(result, runAfter = false) },
-                                        )
-                                        if (onRun != null) {
-                                            CompactAction(
-                                                text = "Pull & run",
-                                                color = AccentBlue,
-                                                enabled = pullingName == null && !searching,
-                                                onClick = { pullResult(result, runAfter = true) },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !searching && pullingName == null,
-            ) { Text("Close") }
-        },
-    )
 }
 
 @Composable

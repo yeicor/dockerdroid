@@ -103,7 +103,6 @@ private val networkNameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 fun ResourcesScreen(
     status: EngineStatus,
     onOpenTerminal: () -> Unit,
-    onOpenAssistant: () -> Unit,
 ) {
     val context = LocalContext.current
     val running = status as? EngineStatus.Running
@@ -111,9 +110,8 @@ fun ResourcesScreen(
     val scope = rememberCoroutineScope()
 
     val assistantRevision by AssistantState.revision.collectAsState()
-    val assistantProvider = remember(assistantRevision) { AppPrefs.assistantProvider(context) }
     val assistantReady = remember(assistantRevision) { assistantConfigured(context) }
-    val quickImage = AppPrefs.assistantImage(context, assistantProvider)
+    var assistantBusy by remember { mutableStateOf(false) }
 
     var section by remember { mutableStateOf(ResourceSection.Containers) }
     var containers by remember { mutableStateOf<List<ContainerInfo>>(emptyList()) }
@@ -121,12 +119,12 @@ fun ResourcesScreen(
     var volumes by remember { mutableStateOf<List<VolumeInfo>>(emptyList()) }
     var networks by remember { mutableStateOf<List<NetworkInfo>>(emptyList()) }
     var images by remember { mutableStateOf<List<ImageInfo>>(emptyList()) }
-    var pullRef by remember { mutableStateOf(quickImage) }
+    var pullRef by remember { mutableStateOf("") }
     var pulling by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var showBuild by remember { mutableStateOf(false) }
     var showPrune by remember { mutableStateOf(false) }
-    var showImageSearch by remember { mutableStateOf(false) }
+    var showImagePull by remember { mutableStateOf(false) }
     var pendingImageImportUri by remember { mutableStateOf<Uri?>(null) }
     var pendingImageImportName by remember { mutableStateOf("rootfs.tar") }
     var imageTransferBusy by remember { mutableStateOf(false) }
@@ -134,7 +132,6 @@ fun ResourcesScreen(
     var imageDetailsFor by remember { mutableStateOf<ImageInfo?>(null) }
     var tagForImage by remember { mutableStateOf<ImageInfo?>(null) }
     var pendingImageRemove by remember { mutableStateOf<ImageInfo?>(null) }
-    var assistantResource by remember { mutableStateOf<AssistantResource?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var createSeed by remember { mutableStateOf("") }
     var createFrom by remember { mutableStateOf<ContainerInfo?>(null) }
@@ -174,10 +171,6 @@ fun ResourcesScreen(
     var detailNetwork by remember { mutableStateOf<NetworkInfo?>(null) }
     var detailProjectName by remember { mutableStateOf<String?>(null) }
     var shellFor by remember { mutableStateOf<ContainerInfo?>(null) }
-
-    LaunchedEffect(assistantProvider) {
-        pullRef = AppPrefs.assistantImage(context, assistantProvider)
-    }
 
     val sectionRequest by AppNavigation.resourceSectionRequest.collectAsState()
     LaunchedEffect(sectionRequest) {
@@ -285,6 +278,32 @@ fun ResourcesScreen(
     }
 
     fun doPull() = pullImageRef(pullRef)
+
+    fun launchResourceAssistant(resource: AssistantResource) {
+        if (assistantBusy) return
+        val active = api
+        if (active == null) {
+            error = "Start the engine first"
+            return
+        }
+        scope.launch {
+            assistantBusy = true
+            error = null
+            message = "Opening assistant…"
+            try {
+                openResourceAssistant(active, context, resource)
+                message = null
+                onOpenTerminal()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+                message = null
+            } finally {
+                assistantBusy = false
+            }
+        }
+    }
 
     val loadImageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -731,6 +750,17 @@ fun ResourcesScreen(
             when (section) {
                 ResourceSection.Images -> {
                     CompactIconAction(
+                        iconRes = R.drawable.ic_action_pull,
+                        contentDescription = "Pull or load image",
+                        color = AccentBlue,
+                        onClick = {
+                            pullRef = ""
+                            error = null
+                            message = null
+                            showImagePull = true
+                        },
+                    )
+                    CompactIconAction(
                         iconRes = R.drawable.ic_action_build,
                         contentDescription = "Build image",
                         color = AccentBlue,
@@ -973,71 +1003,6 @@ fun ResourcesScreen(
             }
         }
 
-        if (section == ResourceSection.Images) {
-            SectionCard("Pull or load image") {
-                OutlinedTextField(
-                    value = pullRef,
-                    onValueChange = { pullRef = it },
-                    placeholder = { Text("Image reference") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = "DockerDroid runs native linux/arm64 images only; other platforms are rejected (no emulation). Load accepts docker save tar archives.",
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ActionBar(
-                    actions = listOf(
-                        ActionItem(
-                            label = if (pulling) "Pulling…" else "Pull",
-                            primary = true,
-                            enabled = !pulling && !imageTransferBusy,
-                            onClick = { doPull() },
-                        ),
-                        ActionItem(
-                            label = "Search Hub",
-                            color = AccentBlue,
-                            enabled = !pulling && !imageTransferBusy,
-                            onClick = { showImageSearch = true },
-                        ),
-                    ),
-                    overflow = listOf(
-                        ActionItem(
-                            label = if (assistantProvider == AssistantProvider.NONE) "OpenCode image"
-                            else "${assistantProvider.label} image",
-                            enabled = !pulling && !imageTransferBusy,
-                            onClick = { pullRef = AppPrefs.assistantImage(context, assistantProvider) },
-                        ),
-                        ActionItem(
-                            label = "Load tar",
-                            color = AccentBlue,
-                            enabled = !pulling && !imageTransferBusy,
-                            onClick = {
-                                loadImageLauncher.launch(
-                                    arrayOf("application/x-tar", "application/octet-stream", "*/*")
-                                )
-                            },
-                        ),
-                        ActionItem(
-                            label = "Import rootfs",
-                            color = AccentBlue,
-                            enabled = !pulling && !imageTransferBusy,
-                            onClick = {
-                                importImageLauncher.launch(
-                                    arrayOf("application/x-tar", "application/octet-stream", "*/*")
-                                )
-                            },
-                        ),
-                    ),
-                )
-                if (pulling || imageTransferBusy) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-            }
-        }
-
         when (section) {
             ResourceSection.Images -> {
                 if (filteredImages.isEmpty()) {
@@ -1153,7 +1118,8 @@ fun ResourcesScreen(
                                                     ActionItem(
                                                         label = "Assistant",
                                                         color = AccentBlue,
-                                                        onClick = { assistantResource = AssistantResource.Image(img) },
+                                                        enabled = !assistantBusy,
+                                                        onClick = { launchResourceAssistant(AssistantResource.Image(img)) },
                                                     )
                                                 )
                                             }
@@ -1424,8 +1390,8 @@ fun ResourcesScreen(
                                                     ActionItem(
                                                         label = "Assistant",
                                                         color = AccentBlue,
-                                                        enabled = busyId == null,
-                                                        onClick = { assistantResource = AssistantResource.Container(c) },
+                                                        enabled = busyId == null && !assistantBusy,
+                                                        onClick = { launchResourceAssistant(AssistantResource.Container(c)) },
                                                     )
                                                 )
                                             }
@@ -1673,13 +1639,15 @@ fun ResourcesScreen(
                                                     ActionItem(
                                                         label = "Assistant",
                                                         color = AccentBlue,
-                                                        enabled = busyProject == null,
+                                                        enabled = busyProject == null && !assistantBusy,
                                                         onClick = {
-                                                            assistantResource = AssistantResource.Compose(
-                                                                project = project,
-                                                                containers = containers.filter {
-                                                                    it.composeProject == project.name
-                                                                },
+                                                            launchResourceAssistant(
+                                                                AssistantResource.Compose(
+                                                                    project = project,
+                                                                    containers = containers.filter {
+                                                                        it.composeProject == project.name
+                                                                    },
+                                                                )
                                                             )
                                                         },
                                                     )
@@ -1845,8 +1813,8 @@ fun ResourcesScreen(
                                                     ActionItem(
                                                         label = "Assistant",
                                                         color = AccentBlue,
-                                                        enabled = busyVolume == null,
-                                                        onClick = { assistantResource = AssistantResource.Volume(volume) },
+                                                        enabled = busyVolume == null && !assistantBusy,
+                                                        onClick = { launchResourceAssistant(AssistantResource.Volume(volume)) },
                                                     )
                                                 )
                                             }
@@ -2005,9 +1973,9 @@ fun ResourcesScreen(
                                                     ActionItem(
                                                         label = "Assistant",
                                                         color = AccentBlue,
-                                                        enabled = busyNetwork == null,
+                                                        enabled = busyNetwork == null && !assistantBusy,
                                                         onClick = {
-                                                            assistantResource = AssistantResource.Network(network)
+                                                            launchResourceAssistant(AssistantResource.Network(network))
                                                         },
                                                     )
                                                 )
@@ -2060,6 +2028,89 @@ fun ResourcesScreen(
         )
     }
 
+    if (showImagePull && api != null) {
+        CompactDialog(
+            onDismissRequest = { showImagePull = false },
+            title = { Text("Pull or load image", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pullRef,
+                        onValueChange = { pullRef = it },
+                        placeholder = { Text("ubuntu:latest") },
+                        singleLine = true,
+                        enabled = !pulling && !imageTransferBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "DockerDroid runs native linux/arm64 images only; other platforms are rejected (no emulation). Load accepts docker save tar archives.",
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ActionBar(
+                        actions = listOf(
+                            ActionItem(
+                                label = if (pulling) "Pulling…" else "Pull",
+                                primary = true,
+                                enabled = !pulling && !imageTransferBusy,
+                                onClick = { doPull() },
+                            ),
+                            ActionItem(
+                                label = "Load tar",
+                                color = AccentBlue,
+                                enabled = !pulling && !imageTransferBusy,
+                                onClick = {
+                                    loadImageLauncher.launch(
+                                        arrayOf("application/x-tar", "application/octet-stream", "*/*")
+                                    )
+                                },
+                            ),
+                        ),
+                        overflow = listOf(
+                            ActionItem(
+                                label = "Import rootfs",
+                                color = AccentBlue,
+                                enabled = !pulling && !imageTransferBusy,
+                                onClick = {
+                                    showImagePull = false
+                                    importImageLauncher.launch(
+                                        arrayOf("application/x-tar", "application/octet-stream", "*/*")
+                                    )
+                                },
+                            ),
+                        ),
+                    )
+                    if (pulling || imageTransferBusy) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    error?.let { NoticeBanner(it, ErrRed) }
+                    message?.let { NoticeBanner(it, OkGreen) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showImagePull = false }) { Text("Close") }
+            },
+        )
+    }
+
+    pendingImageImportUri?.let { uri ->
+        if (api != null) {
+            ImageImportDialog(
+                api = api,
+                archiveName = pendingImageImportName,
+                uri = uri,
+                onDismiss = { pendingImageImportUri = null },
+                onImported = { result ->
+                    pendingImageImportUri = null
+                    message = "Imported ${result.image.displayName}"
+                    error = null
+                    refresh()
+                },
+            )
+        }
+    }
+
     if (showPrune && api != null) {
         PruneImagesDialog(
             api = api,
@@ -2101,7 +2152,7 @@ fun ResourcesScreen(
                 onAssistant = if (assistantReady) {
                     {
                         imageDetailsFor = null
-                        assistantResource = AssistantResource.Image(img)
+                        launchResourceAssistant(AssistantResource.Image(img))
                     }
                 } else {
                     null
@@ -2178,24 +2229,6 @@ fun ResourcesScreen(
                 TextButton(onClick = { pendingImageRemove = null }) { Text("Cancel") }
             },
         )
-    }
-
-    assistantResource?.let { resource ->
-        if (api != null) {
-            AssistantQuickDialog(
-                api = api,
-                onDismiss = { assistantResource = null },
-                onOpenTerminal = {
-                    assistantResource = null
-                    onOpenTerminal()
-                },
-                onOpenAssistant = {
-                    assistantResource = null
-                    onOpenAssistant()
-                },
-                resource = resource,
-            )
-        }
     }
 
     if (showCreate && api != null) {
@@ -2295,7 +2328,7 @@ fun ResourcesScreen(
                 {
                     detailFor = null
                     detailInspect = null
-                    assistantResource = AssistantResource.Container(latestTarget)
+                    launchResourceAssistant(AssistantResource.Container(latestTarget))
                 }
             } else {
                 null
@@ -2355,29 +2388,6 @@ fun ResourcesScreen(
                 ) {
                     AdaptiveActions(
                         actions = listOf(
-                            ActionItem(
-                                label = "Copy",
-                                onClick = {
-                                    val report = buildString {
-                                        appendLine("Name: ${volume.name}")
-                                        appendLine("Driver: ${volume.driver}")
-                                        if (volume.scope.isNotBlank()) appendLine("Scope: ${volume.scope}")
-                                        if (volume.project.isNotBlank()) appendLine("Project: ${volume.project}")
-                                        if (volume.mountpoint.isNotBlank()) appendLine("Mountpoint: ${volume.mountpoint}")
-                                        if (volume.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(volume.createdAt)}")
-                                        if (volume.usedBy.isNotEmpty()) appendLine("Used by: ${volume.usedBy.joinToString(", ")}")
-                                        if (volume.options.isNotEmpty()) {
-                                            appendLine("Options:")
-                                            volume.options.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
-                                        }
-                                        if (volume.labels.isNotEmpty()) {
-                                            appendLine("Labels:")
-                                            volume.labels.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
-                                        }
-                                    }
-                                    copyTextToClipboard(context, "Volume · ${volume.name}", report)
-                                },
-                            ),
                             ActionItem(
                                 label = "Open in Files",
                                 color = AccentBlue,
@@ -2460,40 +2470,6 @@ fun ResourcesScreen(
                 ) {
                     AdaptiveActions(
                         actions = listOf(
-                            ActionItem(
-                                label = "Copy",
-                                onClick = {
-                                    val report = buildString {
-                                        appendLine("Name: ${network.name}")
-                                        appendLine("ID: ${network.id}")
-                                        appendLine("Driver: ${network.driver}")
-                                        if (network.scope.isNotBlank()) appendLine("Scope: ${network.scope}")
-                                        if (network.project.isNotBlank()) appendLine("Project: ${network.project}")
-                                        if (network.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(network.createdAt)}")
-                                        appendLine(
-                                            "Flags: internal=${network.internal}, attachable=${network.attachable}, " +
-                                                "ipv6=${network.ipv6}, builtin=${network.builtin}"
-                                        )
-                                        network.ipam.forEach { cfg ->
-                                            appendLine(
-                                                "IPAM: subnet=${cfg.subnet}, gateway=${cfg.gateway}, range=${cfg.ipRange}"
-                                            )
-                                        }
-                                        network.endpoints.forEach { ep ->
-                                            appendLine("Endpoint: ${ep.name} ipv4=${ep.ipv4} ipv6=${ep.ipv6}")
-                                        }
-                                        if (network.options.isNotEmpty()) {
-                                            appendLine("Options:")
-                                            network.options.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
-                                        }
-                                        if (network.labels.isNotEmpty()) {
-                                            appendLine("Labels:")
-                                            network.labels.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
-                                        }
-                                    }
-                                    copyTextToClipboard(context, "Network · ${network.name}", report)
-                                },
-                            ),
                             ActionItem(
                                 label = "Manage connections",
                                 color = AccentBlue,
@@ -2626,9 +2602,11 @@ fun ResourcesScreen(
                 {
                     val name = activeDetailProject.name
                     detailProjectName = null
-                    assistantResource = AssistantResource.Compose(
-                        project = activeDetailProject,
-                        containers = containers.filter { it.composeProject == name },
+                    launchResourceAssistant(
+                        AssistantResource.Compose(
+                            project = activeDetailProject,
+                            containers = containers.filter { it.composeProject == name },
+                        )
                     )
                 }
             } else {

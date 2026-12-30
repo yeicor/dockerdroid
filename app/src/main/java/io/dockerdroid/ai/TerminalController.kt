@@ -20,6 +20,7 @@ data class TerminalTab(
     val label: String,
     val wsUrl: String = "",
     val sessionId: String = "",
+    val prefill: String? = null,
     val log: TerminalLogSource? = null,
     val status: String = if (kind == TerminalTabKind.SHELL) "Connecting…" else "Loading…",
     val tailing: Boolean = true,
@@ -43,7 +44,7 @@ object TerminalController {
     private fun nextId(prefix: String): String = "$prefix-${counter.incrementAndGet()}"
 
     @Synchronized
-    fun open(wsUrl: String, label: String, sessionId: String): String {
+    fun open(wsUrl: String, label: String, sessionId: String, prefill: String? = null): String {
         val existing = tabs.value.firstOrNull {
             it.kind == TerminalTabKind.SHELL && sessionId.isNotBlank() && it.sessionId == sessionId
         }
@@ -57,11 +58,17 @@ object TerminalController {
             label = label,
             wsUrl = wsUrl,
             sessionId = sessionId,
+            prefill = prefill?.takeIf { it.isNotBlank() },
             status = "Connecting…",
         )
         tabs.value = tabs.value + tab
         activeTabId.value = tab.id
         return tab.id
+    }
+
+    @Synchronized
+    fun clearPrefill(id: String) {
+        update(id) { if (it.prefill != null) it.copy(prefill = null) else it }
     }
 
     @Synchronized

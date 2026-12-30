@@ -43,6 +43,13 @@
     width: 100%;
     height: 100%;
     box-sizing: border-box;
+    background: #0b0f14;
+  }
+  .xterm .xterm-screen {
+    /* FitAddon/the custom fit uses whole character columns; center the grid
+       in any leftover sub-cell space while keeping the pane background full. */
+    margin-left: auto;
+    margin-right: auto;
   }
   .xterm-viewport {
     background-color: #0b0f14 !important;
@@ -226,6 +233,25 @@
     if (!s || !s.term || !s.fitAddon || !s.holder) return;
     if (s.holder.style.display === "none") return;
     if (s.holder.offsetWidth <= 0 || s.holder.offsetHeight <= 0) return;
+    // Size against the full pane width/height instead of FitAddon's built-in
+    // 14px scrollbar reserve (our viewport hides scrollbars). Leftover sub-cell
+    // width is centered by CSS while the pane background stays edge-to-edge.
+    try {
+      var core = s.term._core;
+      var dims = core && core._renderService && core._renderService.dimensions;
+      var cell = dims && dims.css && dims.css.cell;
+      if (cell && cell.width > 0 && cell.height > 0) {
+        var width = s.holder.clientWidth || s.holder.offsetWidth;
+        var height = s.holder.clientHeight || s.holder.offsetHeight;
+        var cols = Math.max(2, Math.floor(width / cell.width));
+        var rows = Math.max(1, Math.floor(height / cell.height));
+        if (s.term.cols !== cols || s.term.rows !== rows) {
+          try { core._renderService.clear(); } catch (e) {}
+          s.term.resize(cols, rows);
+        }
+        return;
+      }
+    } catch (e) {}
     try {
       s.fitAddon.fit();
     } catch (e) {}
@@ -363,6 +389,132 @@
       s.pasting = false;
     }
   };
+
+  // ---- One-shot editable prompt prefill for assistant resource launches ----
+  function stopPrefillWatcher(s) {
+    var p = s && s.prefill;
+    if (p && p.timer) {
+      window.clearInterval(p.timer);
+      p.timer = null;
+    }
+  }
+
+  function clearPrefill(s, notify) {
+    if (!s) return;
+    stopPrefillWatcher(s);
+    s.prefill = null;
+    if (notify) callBridge("reportPrefillComplete", [String(s.id)]);
+  }
+
+  function prefillVisible(s, p) {
+    var screen = "";
+    try {
+      var buf = s.term.buffer.active;
+      for (var i = 0; i < s.term.rows; i++) {
+        var line = buf.getLine(buf.viewportY + i);
+        if (line) screen += line.translateToString(true) + "\n";
+      }
+    } catch (e) {}
+    if (!screen) return false;
+    var lower = screen.toLowerCase();
+    if (lower.indexOf("pasted") >= 0 || lower.indexOf("[paste") >= 0) return true;
+    var marker = String(p.marker || "").toLowerCase();
+    return marker.length > 0 && lower.indexOf(marker) >= 0;
+  }
+
+  function finishPrefill(s, p) {
+    if (!s) return;
+    if (p) p.done = true;
+    stopPrefillWatcher(s);
+    s.prefill = null;
+    callBridge("reportPrefillComplete", [String(s.id)]);
+  }
+
+  function injectPrefill(s, p) {
+    if (!s || !p || p.done || !s.term || s.mode !== "shell") return;
+    p.attempts = (p.attempts || 0) + 1;
+    p.lastInjectedAt = Date.now();
+    p.visibleSince = 0;
+    var text = String(p.text || "");
+    var bracketed = false;
+    try { bracketed = !!(s.term.modes && s.term.modes.bracketedPasteMode); } catch (e) {}
+    // Without bracketed-paste support, flatten newlines so a fallback paste
+    // cannot submit the draft line by line.
+    if (!bracketed) text = text.replace(/\r?\n/g, " ");
+    try {
+      s.pasting = true;
+      try {
+        s.term.paste(text);
+      } catch (e) {
+        if (bracketed) {
+          sendInput(s, "\u001b[200~" + text.replace(/\r?\n/g, "\r") + "\u001b[201~");
+        } else {
+          sendInput(s, text);
+        }
+      }
+    } finally {
+      s.pasting = false;
+    }
+  }
+
+  function tickPrefill(s, p) {
+    if (!s || s.prefill !== p || p.done) {
+      if (s) stopPrefillWatcher(s);
+      return;
+    }
+    if (!s.term || !s.ws || s.ws.readyState !== 1) return;
+    var now = Date.now();
+    if (p.lastInjectedAt) {
+      if (prefillVisible(s, p)) {
+        if (!p.visibleSince) p.visibleSince = now;
+        // Confirm the draft survives startup redraws before clearing Kotlin's
+        // one-shot prefill.
+        if (now - p.visibleSince >= 900) {
+          finishPrefill(s, p);
+          return;
+        }
+      } else {
+        p.visibleSince = 0;
+      }
+      // A startup dialog/modal may have swallowed the paste, or an early paste
+      // may have been cleared by a late startup redraw; retry until it sticks.
+      if (now - p.lastInjectedAt >= 2200) {
+        p.visibleSince = 0;
+        injectPrefill(s, p);
+      }
+      return;
+    }
+    var bracketed = false;
+    var alternate = false;
+    try { bracketed = !!(s.term.modes && s.term.modes.bracketedPasteMode); } catch (e) {}
+    try {
+      alternate = !!(s.term.buffer && s.term.buffer.active &&
+        String(s.term.buffer.active.type || "").toLowerCase() === "alternate");
+    } catch (e) {}
+    if (bracketed || alternate) {
+      if (!p.readySince) p.readySince = now;
+    } else {
+      p.readySince = 0;
+    }
+    // Wait until the full-screen TUI/paste mode is up and output has settled
+    // so the draft lands in the composer rather than during startup.
+    if (p.readySince && now - p.readySince >= 700 && p.lastDataAt && now - p.lastDataAt >= 900) {
+      injectPrefill(s, p);
+      return;
+    }
+    if (now - p.startedAt >= 60000 && p.lastDataAt && now - p.lastDataAt >= 2000) {
+      injectPrefill(s, p);
+    }
+  }
+
+  function startPrefillWatcher(s) {
+    var p = s && s.prefill;
+    if (!p || p.done) return;
+    if (p.timer) return;
+    p.readySince = 0;
+    p.startedAt = Date.now();
+    p.timer = window.setInterval(function () { tickPrefill(s, p); }, 100);
+  }
 
   window.setTerminalModifiers = function (ctrl, alt, shift) {
     mods.ctrl = !!ctrl;
@@ -753,6 +905,7 @@
   // ---- Session lifecycle ------------------------------------------------
   function connect(s) {
     if (!s || s.mode !== "shell" || !s.currentUrl || !s.term) return;
+    stopPrefillWatcher(s);
     if (s.ws) {
       try {
         s.ws.onopen = s.ws.onmessage = s.ws.onerror = s.ws.onclose = null;
@@ -776,6 +929,10 @@
       reportStatus(s.id, "Connected");
       fit(s);
       sendResize(s, s.term.cols, s.term.rows);
+      if (s.prefill) {
+        s.prefill.lastDataAt = 0;
+        startPrefillWatcher(s);
+      }
     };
     socket.onmessage = function (ev) {
       if (s.ws !== socket) return;
@@ -784,6 +941,7 @@
       if (!msg || !msg.type) return;
       if (msg.type === "data") {
         if (msg.data) {
+          if (s.prefill) s.prefill.lastDataAt = Date.now();
           var text = b64Decode(msg.data);
           if (text && s.term) s.term.write(text);
         }
@@ -792,6 +950,7 @@
         if (s.term) s.term.write("\r\n\x1b[90m[process exited with code " + code + "]\x1b[0m\r\n");
         reportStatus(s.id, "Exited with code " + code);
         reportExit(s.id, code);
+        clearPrefill(s, true);
         s.ws = null;
         try {
           socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
@@ -809,6 +968,7 @@
     socket.onclose = function () {
       if (s.ws !== socket) return;
       s.ws = null;
+      stopPrefillWatcher(s);
       if (!s.manualClose) {
         reportStatus(s.id, "Disconnected");
         if (s.term) s.term.write("\r\n\x1b[90m[connection closed]\x1b[0m\r\n");
@@ -819,6 +979,8 @@
   function disposeSession(s) {
     if (!s) return;
     s.manualClose = true;
+    stopPrefillWatcher(s);
+    s.prefill = null;
     if (s.ws) {
       try {
         s.ws.onopen = s.ws.onmessage = s.ws.onerror = s.ws.onclose = null;
@@ -844,11 +1006,12 @@
     reportSelection(s.id, false);
   }
 
-  function createSession(id, mode, wsUrl, label) {
+  function createSession(id, mode, wsUrl, label, prefill) {
     var pane = document.createElement("div");
     pane.className = "terminal-pane";
     pane.setAttribute("data-tab-id", id);
     holder.appendChild(pane);
+    var prefillText = (typeof prefill === "string") ? prefill : "";
     var s = {
       id: id,
       mode: mode === "log" ? "log" : "shell",
@@ -863,7 +1026,19 @@
       manualClose: false,
       pasting: false,
       scrollAccum: 0,
-      keyboardFocusAllowed: false
+      keyboardFocusAllowed: false,
+      prefill: prefillText ? {
+        text: prefillText,
+        marker: prefillText.split(/\r?\n/)[0].slice(0, 28),
+        done: false,
+        timer: null,
+        startedAt: 0,
+        readySince: 0,
+        lastDataAt: 0,
+        lastInjectedAt: 0,
+        visibleSince: 0,
+        attempts: 0
+      } : null
     };
     pane.style.display = "block";
     var term = new Terminal({
@@ -970,13 +1145,19 @@
     }
   };
 
-  window.openTerminal = function (id, mode, wsUrl, label) {
+  window.openTerminal = function (id, mode, wsUrl, label, prefill) {
     id = String(id);
     if (sessions[id]) {
       window.selectTerminal(id);
       return;
     }
-    createSession(id, String(mode || "shell"), wsUrl || "", label || "");
+    createSession(
+      id,
+      String(mode || "shell"),
+      wsUrl || "",
+      label || "",
+      typeof prefill === "string" ? prefill : ""
+    );
   };
 
   window.closeTerminal = function (id) {

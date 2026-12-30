@@ -529,7 +529,12 @@ fun ActionMenuButton(
     }
 }
 
-/** Compact row of primary actions plus an overflow menu for secondary ones. */
+/**
+ * Compact row of actions with width-aware overflow. Actions are ordered by
+ * priority; as many as fit on one row stay visible with equal full-width
+ * columns, and the rest collapse into the [overflowLabel] menu. On wide screens
+ * or landscape all actions can appear directly, with no menu at all.
+ */
 @Composable
 fun ActionBar(
     actions: List<ActionItem>,
@@ -537,28 +542,65 @@ fun ActionBar(
     overflowLabel: String = "More",
     modifier: Modifier = Modifier,
 ) {
-    if (actions.isEmpty() && overflow.isEmpty()) return
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        actions.forEach { action ->
-            ActionButton(
-                text = action.label,
-                onClick = action.onClick,
-                enabled = action.enabled,
-                color = action.color,
-                primary = action.primary,
-                modifier = Modifier.weight(1f),
-            )
+    val all = actions + overflow
+    if (all.isEmpty()) return
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val labelStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        val spacing = 6.dp
+        val minButtonWidth = 58.dp
+        fun requiredWidth(label: String): Dp {
+            val textPx = measurer.measure(label, labelStyle, maxLines = 1).size.width
+            val textDp = with(density) { textPx.toDp() }
+            return maxOf(minButtonWidth, textDp + 24.dp)
         }
-        if (overflow.isNotEmpty()) {
-            ActionMenuButton(
-                label = overflowLabel,
-                actions = overflow,
-                modifier = Modifier.weight(1f),
-            )
+        val actionWidths = remember(all.map { it.label }) {
+            all.map { requiredWidth(it.label) }
+        }
+        val menuWidth = remember(overflowLabel) { requiredWidth("$overflowLabel ▾") }
+        val width = maxWidth
+        fun fits(visible: Int, withMenu: Boolean): Boolean {
+            val columns = visible + if (withMenu) 1 else 0
+            if (columns <= 0) return true
+            if (!width.value.isFinite()) return true
+            val columnWidth = (width - spacing * (columns - 1)) / columns
+            if (columnWidth <= 0.dp) return false
+            for (i in 0 until visible) {
+                if (actionWidths[i] > columnWidth) return false
+            }
+            return !withMenu || menuWidth <= columnWidth
+        }
+        val total = all.size
+        val showAll = fits(total, withMenu = false)
+        val visibleCount = if (showAll) {
+            total
+        } else {
+            (total - 1 downTo 0).firstOrNull { fits(it, withMenu = true) } ?: 0
+        }
+        val hidden = if (showAll) emptyList() else all.drop(visibleCount)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            all.take(visibleCount).forEach { action ->
+                ActionButton(
+                    text = action.label,
+                    onClick = action.onClick,
+                    enabled = action.enabled,
+                    color = action.color,
+                    primary = action.primary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (hidden.isNotEmpty()) {
+                ActionMenuButton(
+                    label = overflowLabel,
+                    actions = hidden,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
