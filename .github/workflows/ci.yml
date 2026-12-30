@@ -89,8 +89,17 @@ jobs:
         run: |
           set -euo pipefail
           ls -l /dev/kvm || true
+          # Hosted runners expose /dev/kvm as root:kvm 0660; make it usable by
+          # the unprivileged job user so the x86_64 emulator can use KVM.
+          sudo chmod 666 /dev/kvm || true
+          ls -l /dev/kvm || true
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           df -h /
+          if [[ -e /dev/kvm ]]; then
+            sudo chmod 666 /dev/kvm
+            ls -l /dev/kvm
+          fi
+          test -r /dev/kvm && test -w /dev/kvm
           # The release APK is already built; reclaim preinstalled SDK components
           # so the emulator has room for its data partition.
           rm -rf "$SDK/ndk" "$SDK/sources" "$SDK/platforms" "$SDK/build-tools" \
