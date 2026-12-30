@@ -56,4 +56,37 @@ class TerminalLogsTest {
             computeLogNewLines("old1\nold2\n", "new1\nnew2\n"),
         )
     }
+
+    @Test
+    fun colorizesEngineLogSeverityAndRootdLines() {
+        assertEquals(
+            "\u001B[1;31mlevel=error msg=boom\u001B[0m",
+            colorizeEngineLogLine("level=error msg=boom"),
+        )
+        assertEquals(
+            "\u001B[1;33mwarning: low storage\u001B[0m",
+            colorizeEngineLogLine("warning: low storage"),
+        )
+        assertEquals(
+            "\u001B[1;32mdockerd is ready on /var/run/docker.sock\u001B[0m",
+            colorizeEngineLogLine("dockerd is ready on /var/run/docker.sock"),
+        )
+        assertEquals(
+            "\u001B[36m2026/12/30 [rootd] starting\u001B[0m",
+            colorizeEngineLogLine("2026/12/30 [rootd] starting"),
+        )
+        assertEquals("plain info line", colorizeEngineLogLine("plain info line"))
+        val preColored = "\u001B[35mcontainer color\u001B[0m"
+        assertEquals(preColored, colorizeEngineLogLine(preColored))
+    }
+
+    @Test
+    fun formatsTerminalLinesOnlyForEngineLogs() {
+        val lines = listOf("level=error boom", "plain")
+        assertEquals(
+            listOf("\u001B[1;31mlevel=error boom\u001B[0m", "plain"),
+            formatLogLinesForTerminal(TerminalLogKind.ENGINE, lines),
+        )
+        assertEquals(lines, formatLogLinesForTerminal(TerminalLogKind.CONTAINER, lines))
+    }
 }

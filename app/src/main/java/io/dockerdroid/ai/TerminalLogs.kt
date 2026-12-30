@@ -29,3 +29,35 @@ fun computeLogNewLines(previous: String, current: String): List<String> {
     }
     return currentLines
 }
+
+private val ansiEscape = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
+private val engineErrorToken = Regex(
+    """(?i)(^|[^\w])(error|fatal|panic|critical|fail(?:ed|ure)?|exception|denied)([^\w]|$)""",
+)
+private val engineWarnToken = Regex(
+    """(?i)(^|[^\w])(warn(?:ing)?|deprecated)([^\w]|$)""",
+)
+private val engineReadyToken = Regex(
+    """(?i)(^|[^\w])(ready|listening|started|completed initialization|live)([^\w]|$)""",
+)
+
+/**
+ * Adds ANSI color cues to plain engine/rootd log lines so the terminal viewer
+ * highlights failures, warnings and readiness messages. Lines that already
+ * carry ANSI styling are left untouched.
+ */
+fun colorizeEngineLogLine(line: String): String {
+    if (line.isEmpty() || ansiEscape.containsMatchIn(line)) return line
+    val code = when {
+        engineErrorToken.containsMatchIn(line) -> "1;31"
+        engineWarnToken.containsMatchIn(line) -> "1;33"
+        engineReadyToken.containsMatchIn(line) -> "1;32"
+        line.contains("[rootd]") -> "36"
+        else -> return line
+    }
+    return "\u001B[${code}m$line\u001B[0m"
+}
+
+/** Formats only newly polled lines for terminal output, adding color to engine logs. */
+fun formatLogLinesForTerminal(kind: TerminalLogKind, lines: List<String>): List<String> =
+    if (kind == TerminalLogKind.ENGINE) lines.map(::colorizeEngineLogLine) else lines

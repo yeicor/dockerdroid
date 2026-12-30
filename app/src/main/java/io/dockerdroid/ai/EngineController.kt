@@ -343,6 +343,20 @@ object EngineController {
         }
     }
 
+    /** Reads the last [maxBytes] of engine-data/engine.log for the logs viewer. */
+    fun readLogTail(context: Context, maxBytes: Int = 64 * 1024): String = runCatching {
+        val file = File(context.filesDir, "engine-data/$LOG_NAME")
+        if (!file.exists() || !file.isFile) return@runCatching ""
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            val length = raf.length()
+            val start = (length - maxBytes.coerceAtLeast(1024)).coerceAtLeast(0L)
+            raf.seek(start)
+            val bytes = ByteArray((length - start).toInt().coerceAtLeast(0))
+            raf.readFully(bytes)
+            String(bytes, Charsets.UTF_8)
+        }
+    }.getOrDefault("")
+
     private fun readPidFile(file: File): Int? = runCatching {
         if (!file.exists()) return@runCatching null
         file.readText().trim().toIntOrNull()?.takeIf { it > 1 }

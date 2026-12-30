@@ -232,6 +232,7 @@ fun DashboardScreen(
     status: EngineStatus,
     onOpenImages: () -> Unit = {},
     onOpenContainers: (ResourceSection) -> Unit = {},
+    onOpenTerminal: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -351,6 +352,36 @@ fun DashboardScreen(
             onStart = { EngineService.start(context) },
             onStop = { EngineController.requestStopConfirmation() },
             onRestart = { confirmRestart = true },
+        )
+
+        ActionStrip(
+            actions = listOf(
+                ActionItem(
+                    label = "Engine logs",
+                    color = AccentBlue,
+                    onClick = {
+                        TerminalController.openLogs(
+                            TerminalLogSource(
+                                kind = TerminalLogKind.ENGINE,
+                                ref = "engine",
+                                title = "Engine",
+                                running = status is EngineStatus.Running,
+                            )
+                        )
+                        onOpenTerminal()
+                    },
+                ),
+                ActionItem(
+                    label = "Share log",
+                    onClick = {
+                        shareText(
+                            context,
+                            "DockerDroid engine log",
+                            EngineController.readLogTail(context).ifBlank { EngineController.lastLog },
+                        )
+                    },
+                ),
+            ),
         )
 
         error?.let {

@@ -16,10 +16,11 @@ import (
 var networkNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 type networkEndpoint struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	IPv4 string `json:"ipv4"`
-	IPv6 string `json:"ipv6"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	IPv4    string   `json:"ipv4"`
+	IPv6    string   `json:"ipv6"`
+	Aliases []string `json:"aliases"`
 }
 
 type networkIPAMConfig struct {
@@ -240,10 +241,11 @@ func mapNetworkFromRaw(raw map[string]any) networkInfo {
 				continue
 			}
 			endpoints = append(endpoints, networkEndpoint{
-				ID:   id,
-				Name: asString(ep["Name"]),
-				IPv4: stripCIDRSuffix(asString(ep["IPv4Address"])),
-				IPv6: stripCIDRSuffix(asString(ep["IPv6Address"])),
+				ID:      id,
+				Name:    asString(ep["Name"]),
+				IPv4:    stripCIDRSuffix(asString(ep["IPv4Address"])),
+				IPv6:    stripCIDRSuffix(asString(ep["IPv6Address"])),
+				Aliases: stringSlice(ep["Aliases"]),
 			})
 		}
 		sort.Slice(endpoints, func(i, j int) bool {
@@ -302,9 +304,10 @@ func sortNetworks(items []networkInfo) {
 }
 
 type networkEndpointRequest struct {
-	Container   string `json:"container"`
-	IPv4Address string `json:"ipv4Address"`
-	Force       bool   `json:"force"`
+	Container   string   `json:"container"`
+	IPv4Address string   `json:"ipv4Address"`
+	Aliases     []string `json:"aliases"`
+	Force       bool     `json:"force"`
 }
 
 func normalizeNetworkEndpointRequest(req networkEndpointRequest) (networkEndpointRequest, error) {
@@ -322,6 +325,11 @@ func normalizeNetworkEndpointRequest(req networkEndpointRequest) (networkEndpoin
 			return req, fmt.Errorf("endpoint IPv4 address is invalid")
 		}
 	}
+	aliases, err := normalizeNetworkAliases(req.Aliases)
+	if err != nil {
+		return req, err
+	}
+	req.Aliases = aliases
 	return req, nil
 }
 
@@ -511,8 +519,15 @@ func (b *bridge) handleNetworkConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := map[string]any{"Container": req.Container}
-	if req.IPv4Address != "" {
-		body["EndpointConfig"] = map[string]any{"IPv4Address": req.IPv4Address}
+	if req.IPv4Address != "" || len(req.Aliases) > 0 {
+		endpoint := map[string]any{}
+		if req.IPv4Address != "" {
+			endpoint["IPv4Address"] = req.IPv4Address
+		}
+		if len(req.Aliases) > 0 {
+			endpoint["Aliases"] = req.Aliases
+		}
+		body["EndpointConfig"] = endpoint
 	}
 	path := "/networks/" + url.PathEscape(name) + "/connect"
 	if _, _, err := b.d.doJSON(60*time.Second, "POST", path, body, nil); err != nil {

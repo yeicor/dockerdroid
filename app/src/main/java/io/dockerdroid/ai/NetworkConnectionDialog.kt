@@ -41,9 +41,13 @@ fun NetworkConnectionDialog(
     var busyKey by remember(network.name) { mutableStateOf<String?>(null) }
     var error by remember(network.name) { mutableStateOf<String?>(null) }
     var staticIpv4 by remember(network.name) { mutableStateOf("") }
+    var aliasesText by remember(network.name) { mutableStateOf("") }
     val restricted = network.name == "host" || network.name == "none"
     val trimmedIpv4 = staticIpv4.trim()
     val ipv4Valid = trimmedIpv4.isEmpty() || isValidIpv4Address(trimmedIpv4)
+    val aliasesError = runCatching { parseNetworkAliases(aliasesText) }.exceptionOrNull()?.message
+    val aliasesValid = aliasesError == null
+    val trimmedAliases = if (aliasesValid) parseNetworkAliases(aliasesText) else emptyList()
     val subnetHint = network.ipam.firstOrNull { it.subnet.isNotBlank() }?.subnet.orEmpty()
 
     fun runAction(key: String, onSuccess: () -> Unit = {}, block: suspend () -> Unit) {
@@ -133,6 +137,7 @@ fun NetworkConnectionDialog(
                             )
                             val details = buildList {
                                 if (address.isNotBlank()) add(address)
+                                if (ep.aliases.isNotEmpty()) add(ep.aliases.joinToString(", "))
                                 if (linked != null) add(linked.state)
                             }.joinToString(" · ")
                             if (details.isNotBlank()) {
@@ -177,6 +182,21 @@ fun NetworkConnectionDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
+                    OutlinedTextField(
+                        value = aliasesText,
+                        onValueChange = { aliasesText = it },
+                        label = { Text("Network aliases (optional)") },
+                        placeholder = { Text("web, api.local") },
+                        supportingText = if (!aliasesValid) {
+                            { Text(aliasesError.orEmpty(), fontSize = 10.sp) }
+                        } else {
+                            null
+                        },
+                        singleLine = true,
+                        enabled = busyKey == null,
+                        isError = !aliasesValid,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     OutlinedTextField(
                         value = staticIpv4,
                         onValueChange = { staticIpv4 = it.trim() },
@@ -231,14 +251,18 @@ fun NetworkConnectionDialog(
                         CompactAction(
                             text = "Connect",
                             color = AccentBlue,
-                            enabled = busyKey == null && ipv4Valid,
+                            enabled = busyKey == null && ipv4Valid && aliasesValid,
                             onClick = {
                                 val requestedIp = trimmedIpv4
+                                val requestedAliases = trimmedAliases
                                 runAction(
                                     key = "con:${c.id}",
-                                    onSuccess = { if (requestedIp.isNotEmpty()) staticIpv4 = "" },
+                                    onSuccess = {
+                                        if (requestedIp.isNotEmpty()) staticIpv4 = ""
+                                        if (requestedAliases.isNotEmpty()) aliasesText = ""
+                                    },
                                 ) {
-                                    api.connectNetwork(network.name, c.id, requestedIp)
+                                    api.connectNetwork(network.name, c.id, requestedIp, requestedAliases)
                                 }
                             },
                         )

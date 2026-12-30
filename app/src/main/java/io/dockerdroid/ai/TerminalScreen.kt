@@ -407,18 +407,20 @@ fun TerminalScreen(active: Boolean = true) {
                                 color = if (tab.tailing) OkGreen else AccentBlue,
                                 onClick = { TerminalController.setLogTailing(tab.id, !tab.tailing) },
                             )
-                            CompactAction(
-                                text = if (tab.timestamps) "Timestamps on" else "Timestamps",
-                                color = if (tab.timestamps) AccentBlue else MaterialTheme.colorScheme.onSurface,
-                                onClick = {
-                                    webViewRef?.evaluateJavascript(
-                                        "window.clearTerminalById(${JSONObject.quote(tab.id)})",
-                                        null,
-                                    )
-                                    TerminalController.resetLogSnapshot(tab.id)
-                                    TerminalController.setLogTimestamps(tab.id, !tab.timestamps)
-                                },
-                            )
+                            if (tab.log?.kind != TerminalLogKind.ENGINE) {
+                                CompactAction(
+                                    text = if (tab.timestamps) "Timestamps on" else "Timestamps",
+                                    color = if (tab.timestamps) AccentBlue else MaterialTheme.colorScheme.onSurface,
+                                    onClick = {
+                                        webViewRef?.evaluateJavascript(
+                                            "window.clearTerminalById(${JSONObject.quote(tab.id)})",
+                                            null,
+                                        )
+                                        TerminalController.resetLogSnapshot(tab.id)
+                                        TerminalController.setLogTimestamps(tab.id, !tab.timestamps)
+                                    },
+                                )
+                            }
                         }
                         null -> {}
                     }
@@ -707,6 +709,7 @@ fun TerminalScreen(active: Boolean = true) {
 
 @Composable
 private fun LogTabPoller(tab: TerminalTab, api: EngineApi?, webView: WebView?) {
+    val context = LocalContext.current
     val log = tab.log ?: return
     LaunchedEffect(
         tab.id,
@@ -716,7 +719,8 @@ private fun LogTabPoller(tab: TerminalTab, api: EngineApi?, webView: WebView?) {
         log.running,
         webView,
     ) {
-        if (api == null) {
+        val engineLog = log.kind == TerminalLogKind.ENGINE
+        if (!engineLog && api == null) {
             TerminalController.setLogStatus(tab.id, "Engine stopped")
             return@LaunchedEffect
         }
@@ -730,15 +734,17 @@ private fun LogTabPoller(tab: TerminalTab, api: EngineApi?, webView: WebView?) {
                 val text = withContext(Dispatchers.IO) {
                     when (log.kind) {
                         TerminalLogKind.CONTAINER ->
-                            api.logs(log.ref, 1000, tab.timestamps)
+                            api!!.logs(log.ref, 1000, tab.timestamps)
                         TerminalLogKind.COMPOSE ->
-                            api.composeLogs(log.ref, 1000, tab.timestamps)
+                            api!!.composeLogs(log.ref, 1000, tab.timestamps)
+                        TerminalLogKind.ENGINE ->
+                            EngineController.readLogTail(context).ifBlank { EngineController.lastLog }
                     }
                 }
                 val lines = TerminalController.consumeLogUpdate(tab.id, text)
                 if (lines.isNotEmpty()) {
                     val payload = buildString {
-                        lines.forEach { line ->
+                        formatLogLinesForTerminal(log.kind, lines).forEach { line ->
                             append(line)
                             append("\r\n")
                         }
@@ -747,14 +753,19 @@ private fun LogTabPoller(tab: TerminalTab, api: EngineApi?, webView: WebView?) {
                 }
                 TerminalController.setLogStatus(
                     tab.id,
-                    if (log.running) "Live · tailing" else "Live · snapshot",
+                    when {
+                        log.kind == TerminalLogKind.ENGINE ->
+                            if (text.isBlank()) "Waiting for log…" else "Live · tailing"
+                        log.running -> "Live · tailing"
+                        else -> "Live · snapshot"
+                    },
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 TerminalController.setLogStatus(tab.id, "Error: ${e.message ?: e.toString()}")
             }
-            delay(if (log.running) 1500L else 5000L)
+            delay(if (log.running || engineLog) 1500L else 5000L)
         }
     }
 }

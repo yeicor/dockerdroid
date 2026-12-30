@@ -54,6 +54,13 @@ data class ImageDetail(
     val shortId: String get() = id.removePrefix("sha256:").take(12)
 }
 
+data class ContainerHealthLog(
+    val start: String,
+    val end: String,
+    val exitCode: Int,
+    val output: String,
+)
+
 data class ContainerMount(
     val type: String,
     val name: String,
@@ -123,6 +130,23 @@ data class ContainerInfo(
     val stopTimeout: Int = 0,
     val entrypoint: List<String> = emptyList(),
     val cmd: List<String> = emptyList(),
+    val memoryReservationBytes: Long = 0,
+    val memorySwapBytes: Long = 0,
+    val cpuShares: Long = 0,
+    val groupAdd: List<String> = emptyList(),
+    val logDriver: String = "",
+    val logOptions: Map<String, String> = emptyMap(),
+    val healthLog: List<ContainerHealthLog> = emptyList(),
+    val healthcheckTest: List<String> = emptyList(),
+    val healthcheckIntervalSeconds: Long = 0,
+    val healthcheckTimeoutSeconds: Long = 0,
+    val healthcheckStartPeriodSeconds: Long = 0,
+    val healthcheckRetries: Int = 0,
+    val oomKilled: Boolean = false,
+    val error: String = "",
+    val pid: Int = 0,
+    val imageId: String = "",
+    val networkAliases: Map<String, List<String>> = emptyMap(),
 ) {
     val shortId: String get() = id.take(12)
     val isRunning: Boolean get() = state == "running"
@@ -309,6 +333,7 @@ data class NetworkEndpoint(
     val name: String,
     val ipv4: String,
     val ipv6: String,
+    val aliases: List<String> = emptyList(),
 )
 
 data class NetworkIpamConfig(
@@ -465,6 +490,36 @@ private fun parseStringMap(o: JSONObject?): Map<String, String> {
     return out
 }
 
+private fun parseStringListMap(o: JSONObject?): Map<String, List<String>> {
+    if (o == null) return emptyMap()
+    val out = LinkedHashMap<String, List<String>>()
+    val keys = o.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val arr = o.optJSONArray(key) ?: continue
+        val values = arr.strings()
+        if (values.isNotEmpty()) out[key] = values
+    }
+    return out
+}
+
+private fun parseHealthLog(o: JSONObject): List<ContainerHealthLog> {
+    val arr = o.arrayVal("healthLog")
+    val out = ArrayList<ContainerHealthLog>(arr.length())
+    for (i in 0 until arr.length()) {
+        val entry = arr.optJSONObject(i) ?: continue
+        out.add(
+            ContainerHealthLog(
+                start = entry.str("start"),
+                end = entry.str("end"),
+                exitCode = entry.optInt("exitCode", 0),
+                output = entry.str("output"),
+            )
+        )
+    }
+    return out
+}
+
 private fun parseImageDetail(o: JSONObject): ImageDetail {
     val config = o.optJSONObject("config") ?: JSONObject()
     return ImageDetail(
@@ -540,6 +595,23 @@ private fun parseContainer(o: JSONObject): ContainerInfo {
         stopTimeout = o.optInt("stopTimeout", 0),
         entrypoint = entry?.strings().orEmpty(),
         cmd = cmd?.strings().orEmpty(),
+        memoryReservationBytes = o.longVal("memoryReservationBytes"),
+        memorySwapBytes = o.longVal("memorySwapBytes"),
+        cpuShares = o.longVal("cpuShares"),
+        groupAdd = o.arrayVal("groupAdd").strings(),
+        logDriver = o.str("logDriver"),
+        logOptions = parseStringMap(o.optJSONObject("logOptions")),
+        healthLog = parseHealthLog(o),
+        healthcheckTest = o.arrayVal("healthcheckTest").strings(),
+        healthcheckIntervalSeconds = o.longVal("healthcheckIntervalSeconds"),
+        healthcheckTimeoutSeconds = o.longVal("healthcheckTimeoutSeconds"),
+        healthcheckStartPeriodSeconds = o.longVal("healthcheckStartPeriodSeconds"),
+        healthcheckRetries = o.optInt("healthcheckRetries", 0),
+        oomKilled = o.boolVal("oomKilled"),
+        error = o.str("error"),
+        pid = o.optInt("pid", 0),
+        imageId = o.str("imageId"),
+        networkAliases = parseStringListMap(o.optJSONObject("networkAliases")),
     )
 }
 
@@ -654,6 +726,7 @@ private fun parseNetwork(o: JSONObject): NetworkInfo {
                 name = item.str("name"),
                 ipv4 = item.str("ipv4"),
                 ipv6 = item.str("ipv6"),
+                aliases = item.arrayVal("aliases").strings(),
             )
         )
     }
@@ -1143,12 +1216,18 @@ class EngineApi(val handshake: Handshake) {
         ref: String,
         restartPolicy: String? = null,
         memoryBytes: Long? = null,
+        memoryReservationBytes: Long? = null,
+        memorySwapBytes: Long? = null,
+        cpuShares: Long? = null,
         nanoCpus: Long? = null,
         pidsLimit: Long? = null,
     ): ContainerInfo {
         val body = JSONObject()
         if (restartPolicy != null) body.put("restartPolicy", restartPolicy)
         if (memoryBytes != null) body.put("memoryBytes", memoryBytes)
+        if (memoryReservationBytes != null) body.put("memoryReservationBytes", memoryReservationBytes)
+        if (memorySwapBytes != null) body.put("memorySwapBytes", memorySwapBytes)
+        if (cpuShares != null) body.put("cpuShares", cpuShares)
         if (nanoCpus != null) body.put("nanoCpus", nanoCpus)
         if (pidsLimit != null) body.put("pidsLimit", pidsLimit)
         val resp = JSONObject(request("POST", "/v1/containers/${seg(ref)}/update", body, timeoutMs = 60_000))
@@ -1297,12 +1376,45 @@ class EngineApi(val handshake: Handshake) {
         ).str("output")
     }
 
-    fun composeDown(name: String, removeVolumes: Boolean = false): String {
+    fun composeDown(
+        name: String,
+        removeVolumes: Boolean = false,
+        removeImages: String = "",
+    ): String {
         val body = JSONObject().put("removeVolumes", removeVolumes)
+        if (removeImages.isNotBlank()) body.put("removeImages", removeImages)
         return JSONObject(
             request("POST", "/v1/compose/projects/${seg(name)}/down", body, timeoutMs = 600_000)
         ).str("output")
     }
+
+    fun composeBuild(
+        name: String,
+        noCache: Boolean = false,
+        pull: Boolean = false,
+    ): String {
+        val body = JSONObject()
+        if (noCache) body.put("noCache", true)
+        if (pull) body.put("pull", true)
+        return JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/build", body, timeoutMs = 900_000)
+        ).str("output")
+    }
+
+    fun composeCreate(name: String): String =
+        JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/create", JSONObject(), timeoutMs = 600_000)
+        ).str("output")
+
+    fun composeConfig(name: String): String =
+        JSONObject(
+            request("GET", "/v1/compose/projects/${seg(name)}/config", timeoutMs = 120_000)
+        ).str("output")
+
+    fun composeTop(name: String): String =
+        JSONObject(
+            request("GET", "/v1/compose/projects/${seg(name)}/top", timeoutMs = 60_000)
+        ).str("output")
 
     fun composeValidate(name: String): String =
         JSONObject(
@@ -1431,9 +1543,15 @@ class EngineApi(val handshake: Handshake) {
         request("DELETE", "/v1/networks/${seg(name)}", timeoutMs = 60_000)
     }
 
-    fun connectNetwork(name: String, container: String, ipv4: String = "") {
+    fun connectNetwork(
+        name: String,
+        container: String,
+        ipv4: String = "",
+        aliases: List<String> = emptyList(),
+    ) {
         val body = JSONObject().put("container", container)
         if (ipv4.isNotBlank()) body.put("ipv4Address", ipv4)
+        if (aliases.isNotEmpty()) body.put("aliases", JSONArray(aliases))
         request("POST", "/v1/networks/${seg(name)}/connect", body, timeoutMs = 60_000)
     }
 

@@ -394,46 +394,55 @@ func (b *bridge) handleContainerGet(w http.ResponseWriter, r *http.Request) {
 }
 
 type createContainerRequest struct {
-	Image              string            `json:"image"`
-	Name               string            `json:"name"`
-	Hostname           string            `json:"hostname"`
-	User               string            `json:"user"`
-	Entrypoint         []string          `json:"entrypoint"`
-	OverrideEntrypoint bool              `json:"overrideEntrypoint"`
-	Cmd                []string          `json:"cmd"`
-	OverrideCmd        bool              `json:"overrideCmd"`
-	Workdir            string            `json:"workdir"`
-	Env                []string          `json:"env"`
-	Binds              []string          `json:"binds"`
-	Ports              []string          `json:"ports"`
-	Labels             map[string]string `json:"labels"`
-	Agent              string            `json:"agent"`
-	PullIfMissing      bool              `json:"pullIfMissing"`
-	Tty                bool              `json:"tty"`
-	OpenStdin          bool              `json:"openStdin"`
-	NetworkMode        string            `json:"networkMode"`
-	RestartPolicy      string            `json:"restartPolicy"`
-	ReadOnlyRootfs     bool              `json:"readOnlyRootfs"`
-	AutoRemove         bool              `json:"autoRemove"`
-	Privileged         bool              `json:"privileged"`
-	Init               bool              `json:"init"`
-	CapAdd             []string          `json:"capAdd"`
-	CapDrop            []string          `json:"capDrop"`
-	MemoryBytes        int64             `json:"memoryBytes"`
-	NanoCpus           int64             `json:"nanoCpus"`
-	PidsLimit          int64             `json:"pidsLimit"`
-	ExtraHosts         []string          `json:"extraHosts"`
-	Dns                []string          `json:"dns"`
-	Sysctls            map[string]string `json:"sysctls"`
-	Tmpfs              map[string]string `json:"tmpfs"`
-	Devices            []string          `json:"devices"`
-	SecurityOpt        []string          `json:"securityOpt"`
-	IpcMode            string            `json:"ipcMode"`
-	PidMode            string            `json:"pidMode"`
-	UtsMode            string            `json:"utsMode"`
-	ShmSizeBytes       int64             `json:"shmSizeBytes"`
-	StopSignal         string            `json:"stopSignal"`
-	StopTimeout        int               `json:"stopTimeout"`
+	Image                  string              `json:"image"`
+	Name                   string              `json:"name"`
+	Hostname               string              `json:"hostname"`
+	User                   string              `json:"user"`
+	Entrypoint             []string            `json:"entrypoint"`
+	OverrideEntrypoint     bool                `json:"overrideEntrypoint"`
+	Cmd                    []string            `json:"cmd"`
+	OverrideCmd            bool                `json:"overrideCmd"`
+	Workdir                string              `json:"workdir"`
+	Env                    []string            `json:"env"`
+	Binds                  []string            `json:"binds"`
+	Ports                  []string            `json:"ports"`
+	Labels                 map[string]string   `json:"labels"`
+	Agent                  string              `json:"agent"`
+	PullIfMissing          bool                `json:"pullIfMissing"`
+	Tty                    bool                `json:"tty"`
+	OpenStdin              bool                `json:"openStdin"`
+	NetworkMode            string              `json:"networkMode"`
+	RestartPolicy          string              `json:"restartPolicy"`
+	ReadOnlyRootfs         bool                `json:"readOnlyRootfs"`
+	AutoRemove             bool                `json:"autoRemove"`
+	Privileged             bool                `json:"privileged"`
+	Init                   bool                `json:"init"`
+	CapAdd                 []string            `json:"capAdd"`
+	CapDrop                []string            `json:"capDrop"`
+	MemoryBytes            int64               `json:"memoryBytes"`
+	NanoCpus               int64               `json:"nanoCpus"`
+	PidsLimit              int64               `json:"pidsLimit"`
+	ExtraHosts             []string            `json:"extraHosts"`
+	Dns                    []string            `json:"dns"`
+	Sysctls                map[string]string   `json:"sysctls"`
+	Tmpfs                  map[string]string   `json:"tmpfs"`
+	Devices                []string            `json:"devices"`
+	SecurityOpt            []string            `json:"securityOpt"`
+	IpcMode                string              `json:"ipcMode"`
+	PidMode                string              `json:"pidMode"`
+	UtsMode                string              `json:"utsMode"`
+	ShmSizeBytes           int64               `json:"shmSizeBytes"`
+	StopSignal             string              `json:"stopSignal"`
+	StopTimeout            int                 `json:"stopTimeout"`
+	Healthcheck            *healthcheckRequest `json:"healthcheck"`
+	LogDriver              string              `json:"logDriver"`
+	LogOptions             map[string]string   `json:"logOptions"`
+	GroupAdd               []string            `json:"groupAdd"`
+	MemoryReservationBytes int64               `json:"memoryReservationBytes"`
+	MemorySwapBytes        int64               `json:"memorySwapBytes"`
+	CpuShares              int64               `json:"cpuShares"`
+	NetworkAliases         []string            `json:"networkAliases"`
+	IPv4Address            string              `json:"ipv4Address"`
 }
 
 var capabilityRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
@@ -666,6 +675,42 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	healthcheck, err := normalizeHealthcheck(req.Healthcheck)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "healthcheck: "+err.Error())
+		return
+	}
+	logConfig, err := normalizeLogConfig(req.LogDriver, req.LogOptions)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	groupAdd, err := normalizeGroupAdd(req.GroupAdd)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "groupAdd: "+err.Error())
+		return
+	}
+	networkAliases, err := normalizeNetworkAliases(req.NetworkAliases)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "networkAliases: "+err.Error())
+		return
+	}
+	ipv4Address := strings.TrimSpace(req.IPv4Address)
+	if ipv4Address != "" {
+		ip := net.ParseIP(ipv4Address)
+		if ip == nil || ip.To4() == nil {
+			writeErr(w, http.StatusBadRequest, "ipv4Address must be a valid IPv4 address")
+			return
+		}
+	}
+	networkMode := strings.TrimSpace(req.NetworkMode)
+	if len(networkAliases) > 0 || ipv4Address != "" {
+		if networkMode == "" || networkMode == "bridge" || networkMode == "host" || networkMode == "none" ||
+			strings.HasPrefix(networkMode, "container:") {
+			writeErr(w, http.StatusBadRequest, "network aliases and a static IPv4 address require a user-defined network")
+			return
+		}
+	}
 	if req.ShmSizeBytes < 0 {
 		writeErr(w, http.StatusBadRequest, "shared memory size cannot be negative")
 		return
@@ -676,6 +721,30 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.MemoryBytes < 0 {
 		writeErr(w, http.StatusBadRequest, "memory limit cannot be negative")
+		return
+	}
+	if req.MemoryReservationBytes < 0 {
+		writeErr(w, http.StatusBadRequest, "memory reservation cannot be negative")
+		return
+	}
+	if req.MemorySwapBytes < -1 {
+		writeErr(w, http.StatusBadRequest, "memory swap must be positive or -1 for unlimited")
+		return
+	}
+	if req.MemoryBytes > 0 && req.MemoryReservationBytes > req.MemoryBytes {
+		writeErr(w, http.StatusBadRequest, "memory reservation cannot exceed the memory limit")
+		return
+	}
+	if req.MemorySwapBytes > 0 && req.MemoryBytes == 0 {
+		writeErr(w, http.StatusBadRequest, "memory limit is required when setting memory swap")
+		return
+	}
+	if req.MemorySwapBytes > 0 && req.MemoryBytes > 0 && req.MemorySwapBytes < req.MemoryBytes {
+		writeErr(w, http.StatusBadRequest, "memory swap must be at least the memory limit (or -1 for unlimited)")
+		return
+	}
+	if err := validateCpuShares(req.CpuShares); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if req.NanoCpus < 0 {
@@ -729,8 +798,8 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		labels["dockerdroid.agent"] = req.Agent
 	}
 	hostConfig := map[string]any{"Binds": binds}
-	if mode := strings.TrimSpace(req.NetworkMode); mode != "" {
-		hostConfig["NetworkMode"] = mode
+	if networkMode != "" {
+		hostConfig["NetworkMode"] = networkMode
 	}
 	if len(portBindings) > 0 {
 		hostConfig["PortBindings"] = portBindings
@@ -759,11 +828,26 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if req.MemoryBytes > 0 {
 		hostConfig["Memory"] = req.MemoryBytes
 	}
+	if req.MemoryReservationBytes > 0 {
+		hostConfig["MemoryReservation"] = req.MemoryReservationBytes
+	}
+	if req.MemorySwapBytes != 0 {
+		hostConfig["MemorySwap"] = req.MemorySwapBytes
+	}
+	if req.CpuShares > 0 {
+		hostConfig["CpuShares"] = req.CpuShares
+	}
 	if req.NanoCpus > 0 {
 		hostConfig["NanoCpus"] = req.NanoCpus
 	}
 	if req.PidsLimit > 0 {
 		hostConfig["PidsLimit"] = req.PidsLimit
+	}
+	if len(groupAdd) > 0 {
+		hostConfig["GroupAdd"] = groupAdd
+	}
+	if logConfig != nil {
+		hostConfig["LogConfig"] = logConfig
 	}
 	if len(extraHosts) > 0 {
 		hostConfig["ExtraHosts"] = extraHosts
@@ -803,11 +887,26 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		"Labels":     labels,
 		"HostConfig": hostConfig,
 	}
+	if healthcheck != nil {
+		body["Healthcheck"] = healthcheck
+	}
 	if stopSignal != "" {
 		body["StopSignal"] = stopSignal
 	}
 	if req.StopTimeout > 0 {
 		body["StopTimeout"] = req.StopTimeout
+	}
+	if len(networkAliases) > 0 || ipv4Address != "" {
+		endpoint := map[string]any{}
+		if len(networkAliases) > 0 {
+			endpoint["Aliases"] = networkAliases
+		}
+		if ipv4Address != "" {
+			endpoint["IPv4Address"] = ipv4Address
+		}
+		body["NetworkingConfig"] = map[string]any{
+			"EndpointsConfig": map[string]any{networkMode: endpoint},
+		}
 	}
 	if len(exposedPorts) > 0 {
 		body["ExposedPorts"] = exposedPorts
@@ -977,10 +1076,13 @@ func (b *bridge) handleContainerRename(w http.ResponseWriter, r *http.Request) {
 }
 
 type containerUpdateRequest struct {
-	RestartPolicy *string `json:"restartPolicy"`
-	MemoryBytes   *int64  `json:"memoryBytes"`
-	NanoCpus      *int64  `json:"nanoCpus"`
-	PidsLimit     *int64  `json:"pidsLimit"`
+	RestartPolicy          *string `json:"restartPolicy"`
+	MemoryBytes            *int64  `json:"memoryBytes"`
+	MemoryReservationBytes *int64  `json:"memoryReservationBytes"`
+	MemorySwapBytes        *int64  `json:"memorySwapBytes"`
+	CpuShares              *int64  `json:"cpuShares"`
+	NanoCpus               *int64  `json:"nanoCpus"`
+	PidsLimit              *int64  `json:"pidsLimit"`
 }
 
 func buildContainerUpdateBody(req containerUpdateRequest) (map[string]any, error) {
@@ -1001,6 +1103,35 @@ func buildContainerUpdateBody(req containerUpdateRequest) (map[string]any, error
 		}
 		body["Memory"] = *req.MemoryBytes
 		body["MemorySwap"] = *req.MemoryBytes
+	}
+	if req.MemoryReservationBytes != nil {
+		if *req.MemoryReservationBytes < 0 {
+			return nil, fmt.Errorf("memory reservation cannot be negative")
+		}
+		if req.MemoryBytes != nil && *req.MemoryReservationBytes > *req.MemoryBytes {
+			return nil, fmt.Errorf("memory reservation cannot exceed the memory limit")
+		}
+		body["MemoryReservation"] = *req.MemoryReservationBytes
+	}
+	if req.MemorySwapBytes != nil {
+		if *req.MemorySwapBytes < -1 {
+			return nil, fmt.Errorf("memory swap must be positive or -1 for unlimited")
+		}
+		if req.MemoryBytes != nil {
+			if *req.MemorySwapBytes > 0 && *req.MemoryBytes == 0 {
+				return nil, fmt.Errorf("memory limit is required when setting memory swap")
+			}
+			if *req.MemorySwapBytes > 0 && *req.MemoryBytes > 0 && *req.MemorySwapBytes < *req.MemoryBytes {
+				return nil, fmt.Errorf("memory swap must be at least the memory limit (or -1 for unlimited)")
+			}
+		}
+		body["MemorySwap"] = *req.MemorySwapBytes
+	}
+	if req.CpuShares != nil {
+		if err := validateCpuShares(*req.CpuShares); err != nil {
+			return nil, err
+		}
+		body["CpuShares"] = *req.CpuShares
 	}
 	if req.NanoCpus != nil {
 		if *req.NanoCpus < 0 {

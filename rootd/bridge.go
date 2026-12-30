@@ -727,10 +727,51 @@ func containerFromInspect(m map[string]any) map[string]any {
 	c["user"] = asString(cfg["User"])
 	c["workingDir"] = asString(cfg["WorkingDir"])
 	c["hostname"] = asString(cfg["Hostname"])
-	c["health"] = asString(asMap(st["Health"])["Status"])
+	healthState := asMap(st["Health"])
+	c["health"] = asString(healthState["Status"])
+	healthLogs := make([]map[string]any, 0)
+	if healthState != nil {
+		rawLogs := asSlice(healthState["Log"])
+		if len(rawLogs) > 20 {
+			rawLogs = rawLogs[len(rawLogs)-20:]
+		}
+		for _, rawEntry := range rawLogs {
+			entry := asMap(rawEntry)
+			if entry == nil {
+				continue
+			}
+			healthLogs = append(healthLogs, map[string]any{
+				"start":    asString(entry["Start"]),
+				"end":      asString(entry["End"]),
+				"exitCode": int(asNum(entry["ExitCode"])),
+				"output":   asString(entry["Output"]),
+			})
+		}
+	}
+	c["healthLog"] = healthLogs
+	healthcheck := asMap(cfg["Healthcheck"])
+	if healthcheck != nil {
+		c["healthcheckTest"] = stringSlice(healthcheck["Test"])
+		c["healthcheckIntervalSeconds"] = int64(asNum(healthcheck["Interval"])) / int64(time.Second)
+		c["healthcheckTimeoutSeconds"] = int64(asNum(healthcheck["Timeout"])) / int64(time.Second)
+		c["healthcheckStartPeriodSeconds"] = int64(asNum(healthcheck["StartPeriod"])) / int64(time.Second)
+		c["healthcheckRetries"] = int(asNum(healthcheck["Retries"]))
+	}
+	c["oomKilled"] = asBool(st["OOMKilled"])
+	c["error"] = asString(st["Error"])
+	c["pid"] = int(asNum(st["Pid"]))
+	c["imageId"] = asString(m["Image"])
 	c["memoryBytes"] = int64(asNum(hostConfig["Memory"]))
+	c["memoryReservationBytes"] = int64(asNum(hostConfig["MemoryReservation"]))
+	c["memorySwapBytes"] = int64(asNum(hostConfig["MemorySwap"]))
+	c["cpuShares"] = int64(asNum(hostConfig["CpuShares"]))
 	c["nanoCpus"] = int64(asNum(hostConfig["NanoCpus"]))
 	c["pidsLimit"] = int64(asNum(hostConfig["PidsLimit"]))
+	c["groupAdd"] = stringSlice(hostConfig["GroupAdd"])
+	if logConfig := asMap(hostConfig["LogConfig"]); logConfig != nil {
+		c["logDriver"] = asString(logConfig["Type"])
+		c["logOptions"] = stringMap(logConfig["Config"])
+	}
 	c["extraHosts"] = stringSlice(hostConfig["ExtraHosts"])
 	c["dns"] = stringSlice(hostConfig["Dns"])
 	c["sysctls"] = stringMap(hostConfig["Sysctls"])
@@ -751,6 +792,7 @@ func containerFromInspect(m map[string]any) map[string]any {
 	c["capAdd"] = stringSlice(hostConfig["CapAdd"])
 	c["capDrop"] = stringSlice(hostConfig["CapDrop"])
 	networkAddresses := map[string]string{}
+	networkAliases := map[string][]string{}
 	networkSettings := asMap(m["NetworkSettings"])
 	for netName, rawNet := range asMap(networkSettings["Networks"]) {
 		net := asMap(rawNet)
@@ -767,8 +809,12 @@ func containerFromInspect(m map[string]any) map[string]any {
 		if len(parts) > 0 {
 			networkAddresses[netName] = strings.Join(parts, " · ")
 		}
+		if aliases := stringSlice(net["Aliases"]); len(aliases) > 0 {
+			networkAliases[netName] = aliases
+		}
 	}
 	c["networks"] = networkAddresses
+	c["networkAliases"] = networkAliases
 	return c
 }
 

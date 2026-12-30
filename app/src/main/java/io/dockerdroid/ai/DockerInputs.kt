@@ -146,6 +146,33 @@ fun splitCommandTokens(input: String): List<String> {
 fun parseStringList(text: String): List<String> =
     text.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
 
+private val networkAliasRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+fun isValidNetworkAlias(alias: String): Boolean = networkAliasRegex.matches(alias.trim())
+
+/** Parses comma/newline separated network aliases and de-duplicates them. */
+fun parseNetworkAliases(text: String): List<String> {
+    val out = LinkedHashSet<String>()
+    for (alias in parseStringList(text)) {
+        require(isValidNetworkAlias(alias)) {
+            "Network alias must start with a letter or digit and use letters, digits, '.', '-' or '_': $alias"
+        }
+        out.add(alias)
+    }
+    return out.toList()
+}
+
+/** Builds Docker Healthcheck.Test tokens from the UI command field. */
+fun buildHealthcheckTest(commandText: String, shell: Boolean): List<String> {
+    val command = commandText.trim()
+    if (command.isEmpty()) return emptyList()
+    return if (shell) {
+        listOf("CMD-SHELL", command)
+    } else {
+        listOf("CMD") + splitCommandTokens(command)
+    }
+}
+
 /** Returns true for dotted-quad IPv4 addresses accepted by Docker endpoint config. */
 fun isValidIpv4Address(text: String): Boolean {
     val parts = text.trim().split('.')
@@ -335,6 +362,20 @@ data class ContainerCreatePrefill(
     val networkMode: String,
     val restartPolicy: String,
     val restartRetries: String,
+    val memoryReservationMb: String = "",
+    val memorySwapMb: String = "",
+    val cpuShares: String = "",
+    val groupAdd: String = "",
+    val logDriver: String = "",
+    val logOptions: String = "",
+    val healthcheckCommand: String = "",
+    val healthcheckShell: Boolean = true,
+    val healthcheckInterval: String = "",
+    val healthcheckTimeout: String = "",
+    val healthcheckStartPeriod: String = "",
+    val healthcheckRetries: String = "",
+    val networkAliases: String = "",
+    val ipv4Address: String = "",
 ) {
     val hasAdvancedOptions: Boolean
         get() = hostname.isNotBlank() || user.isNotBlank() || labels.isNotBlank() ||
@@ -344,7 +385,13 @@ data class ContainerCreatePrefill(
             devices.isNotBlank() || securityOpt.isNotBlank() || ipcMode.isNotBlank() ||
             pidMode.isNotBlank() || utsMode.isNotBlank() || shmMb.isNotBlank() ||
             stopSignal.isNotBlank() || stopTimeout.isNotBlank() || readOnly ||
-            autoRemove || privileged || initProcess
+            autoRemove || privileged || initProcess || memoryReservationMb.isNotBlank() ||
+            memorySwapMb.isNotBlank() || cpuShares.isNotBlank() || groupAdd.isNotBlank() ||
+            logDriver.isNotBlank() || logOptions.isNotBlank() ||
+            healthcheckCommand.isNotBlank() || healthcheckInterval.isNotBlank() ||
+            healthcheckTimeout.isNotBlank() || healthcheckStartPeriod.isNotBlank() ||
+            healthcheckRetries.isNotBlank() || networkAliases.isNotBlank() ||
+            ipv4Address.isNotBlank()
 }
 
 /**
@@ -389,6 +436,24 @@ fun containerCreatePrefill(c: ContainerInfo): ContainerCreatePrefill {
         "", "default", "bridge" -> ""
         else -> mode
     }
+    val healthcheckTest = c.healthcheckTest
+    val healthcheckShell = healthcheckTest.firstOrNull()?.equals("CMD", ignoreCase = true) != true
+    val healthcheckCommand = when {
+        healthcheckTest.size >= 2 && healthcheckTest[0].equals("CMD-SHELL", ignoreCase = true) ->
+            healthcheckTest[1]
+        healthcheckTest.size >= 2 && healthcheckTest[0].equals("CMD", ignoreCase = true) ->
+            joinCommandTokens(healthcheckTest.drop(1))
+        else -> ""
+    }
+    val logOptions = c.logOptions.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" }
+    val aliasList = c.networkAliases[networkMode].orEmpty()
+    val staticIp = c.networks[networkMode]
+        ?.substringBefore(" · ")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() && isValidIpv4Address(it) }
+        .orEmpty()
+    fun mbText(bytes: Long): String =
+        if (bytes > 0) ((bytes + 1024 * 1024 - 1) / (1024 * 1024)).toString() else ""
 
     return ContainerCreatePrefill(
         image = c.image,
@@ -434,5 +499,22 @@ fun containerCreatePrefill(c: ContainerInfo): ContainerCreatePrefill {
         networkMode = networkMode,
         restartPolicy = restartPolicy,
         restartRetries = restartRetries,
+        memoryReservationMb = mbText(c.memoryReservationBytes),
+        memorySwapMb = when {
+            c.memorySwapBytes == -1L -> "-1"
+            else -> mbText(c.memorySwapBytes)
+        },
+        cpuShares = if (c.cpuShares > 0) c.cpuShares.toString() else "",
+        groupAdd = c.groupAdd.joinToString(", "),
+        logDriver = c.logDriver,
+        logOptions = logOptions,
+        healthcheckCommand = healthcheckCommand,
+        healthcheckShell = healthcheckShell,
+        healthcheckInterval = if (c.healthcheckIntervalSeconds > 0) c.healthcheckIntervalSeconds.toString() else "",
+        healthcheckTimeout = if (c.healthcheckTimeoutSeconds > 0) c.healthcheckTimeoutSeconds.toString() else "",
+        healthcheckStartPeriod = if (c.healthcheckStartPeriodSeconds > 0) c.healthcheckStartPeriodSeconds.toString() else "",
+        healthcheckRetries = if (c.healthcheckRetries > 0) c.healthcheckRetries.toString() else "",
+        networkAliases = aliasList.joinToString(", "),
+        ipv4Address = staticIp,
     )
 }

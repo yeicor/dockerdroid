@@ -175,6 +175,7 @@ fun AppRoot(activity: MainActivity) {
                             status = status,
                             onOpenImages = { AppNavigation.requestResourceSection(ResourceSection.Images) },
                             onOpenContainers = { section -> AppNavigation.requestResourceSection(section) },
+                            onOpenTerminal = { tabName = AppTab.Terminal.name },
                         )
                         AppTab.Resources -> ResourcesScreen(
                             status = status,

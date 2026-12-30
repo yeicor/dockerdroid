@@ -206,6 +206,14 @@ echo "==> app launch"
 assert_text "Engine" 30
 assert_text "Resources" 10
 shot 01_engine
+assert_text "Engine logs" 10
+tap_text "Engine logs"
+assert_text "logs · Engine" 10
+assert_text "Copy all" 10
+assert_text "Share" 10
+shot 01b_engine_logs
+tap_text "×"
+assert_text "No terminal session" 10
 
 echo "==> resources sections"
 tap_text "Resources"

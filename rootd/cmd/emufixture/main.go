@@ -90,6 +90,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: emufixture --handshake <engine.json> [--pid-file <file>] [--uid <uid>] [--runtime-dir <dir>]")
 		os.Exit(2)
 	}
+	log.SetPrefix("[rootd] ")
+	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	log.Printf("UI smoke fixture starting")
 	runtimeDir := cfg.runtimePath
 	if runtimeDir == "" && cfg.appDir != "" {
 		runtimeDir = filepath.Join(cfg.appDir, "docker-engine")
@@ -159,6 +162,8 @@ func main() {
 			log.Printf("serve: %v", err)
 		}
 	}()
+	log.Printf("dockerd is ready on %s", filepath.Join(runtimeDir, "docker.sock"))
+	log.Printf("API bridge listening on %s", f.listenAddr)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)

@@ -67,6 +67,61 @@ private fun containerDetailText(c: ContainerInfo): String = buildString {
     if (c.startedAt.isNotBlank()) appendLine("Started: ${formatTimestamp(c.startedAt)}")
     if (c.finishedAt.isNotBlank()) appendLine("Finished: ${formatTimestamp(c.finishedAt)}")
     if (c.restartCount > 0) appendLine("Restarts: ${c.restartCount}")
+    if (c.health.isNotBlank()) appendLine("Health: ${c.health}")
+    if (c.pid > 0) appendLine("PID: ${c.pid}")
+    if (c.oomKilled) appendLine("OOM killed: yes")
+    if (c.error.isNotBlank()) appendLine("Last error: ${c.error}")
+    if (c.imageId.isNotBlank()) appendLine("Image ID: ${c.imageId}")
+    if (c.healthcheckTest.isNotEmpty()) {
+        appendLine("Healthcheck: ${c.healthcheckTest.joinToString(" ")}")
+        val timing = buildList {
+            if (c.healthcheckIntervalSeconds > 0) add("interval ${c.healthcheckIntervalSeconds}s")
+            if (c.healthcheckTimeoutSeconds > 0) add("timeout ${c.healthcheckTimeoutSeconds}s")
+            if (c.healthcheckStartPeriodSeconds > 0) add("start period ${c.healthcheckStartPeriodSeconds}s")
+            if (c.healthcheckRetries > 0) add("retries ${c.healthcheckRetries}")
+        }
+        if (timing.isNotEmpty()) appendLine("  " + timing.joinToString(" · "))
+    }
+    if (c.healthLog.isNotEmpty()) {
+        appendLine("Health log (${c.healthLog.size}):")
+        c.healthLog.takeLast(10).forEach { entry ->
+            val whenText = formatTimestamp(entry.start).let { if (it.isBlank()) entry.start else it }
+            appendLine("  [$whenText] exit ${entry.exitCode}" + if (entry.output.isNotBlank()) " · ${entry.output.trim()}" else "")
+        }
+    }
+    if (c.memoryBytes > 0) appendLine("Memory limit: ${c.memoryBytes}")
+    if (c.memoryReservationBytes > 0) appendLine("Memory reservation: ${c.memoryReservationBytes}")
+    if (c.memorySwapBytes != 0L) appendLine("Memory swap: ${if (c.memorySwapBytes == -1L) "unlimited" else c.memorySwapBytes.toString()}")
+    if (c.cpuShares > 0) appendLine("CPU shares: ${c.cpuShares}")
+    if (c.nanoCpus > 0) appendLine("CPU limit: ${c.nanoCpus / 1_000_000_000.0}")
+    if (c.pidsLimit > 0) appendLine("PIDs limit: ${c.pidsLimit}")
+    if (c.groupAdd.isNotEmpty()) appendLine("Supplementary groups: ${c.groupAdd.joinToString(", ")}")
+    if (c.logDriver.isNotBlank()) {
+        appendLine("Log driver: ${c.logDriver}")
+        if (c.logOptions.isNotEmpty()) {
+            appendLine("Log options:\n" + c.logOptions.toSortedMap().entries.joinToString("\n") { "  ${it.key}=${it.value}" })
+        }
+    }
+    if (c.networkMode.isNotBlank()) appendLine("Network mode: ${c.networkMode}")
+    if (c.networks.isNotEmpty()) {
+        appendLine("Networks:")
+        c.networks.forEach { (net, address) ->
+            val aliases = c.networkAliases[net].orEmpty()
+            appendLine("  $net: $address" + if (aliases.isNotEmpty()) " · aliases ${aliases.joinToString(", ")}" else "")
+        }
+    }
+    if (c.extraHosts.isNotEmpty()) appendLine("Extra hosts: ${c.extraHosts.joinToString(", ")}")
+    if (c.dns.isNotEmpty()) appendLine("DNS: ${c.dns.joinToString(", ")}")
+    if (c.sysctls.isNotEmpty()) {
+        appendLine("Sysctls:\n" + c.sysctls.toSortedMap().entries.joinToString("\n") { "  ${it.key}=${it.value}" })
+    }
+    if (c.tmpfs.isNotEmpty()) {
+        appendLine("Tmpfs:\n" + c.tmpfs.toSortedMap().entries.joinToString("\n") { "  ${it.key}${if (it.value.isNotBlank()) "=" + it.value else ""}" })
+    }
+    if (c.devices.isNotEmpty()) appendLine("Devices: ${c.devices.joinToString(", ")}")
+    if (c.capAdd.isNotEmpty()) appendLine("Capabilities added: ${c.capAdd.joinToString(", ")}")
+    if (c.capDrop.isNotEmpty()) appendLine("Capabilities dropped: ${c.capDrop.joinToString(", ")}")
+    if (c.securityOpt.isNotEmpty()) appendLine("Security options: ${c.securityOpt.joinToString(", ")}")
     if (c.ports.isNotEmpty()) appendLine("Ports:\n" + c.ports.joinToString("\n") { "  $it" })
     if (c.mounts.isNotEmpty()) appendLine("Mounts:\n" + c.mounts.joinToString("\n") { "  ${it.summary}" })
 }
@@ -1377,6 +1432,12 @@ fun ComposeProjectDetailDialog(
     var showConfig by remember(project.name) { mutableStateOf(false) }
     var confirmDown by remember(project.name) { mutableStateOf(false) }
     var downRemoveVolumes by remember(project.name) { mutableStateOf(false) }
+    var downRemoveImages by remember(project.name) { mutableStateOf("") }
+    var resolvedConfig by remember(project.name) { mutableStateOf<String?>(null) }
+    var showResolvedConfig by remember(project.name) { mutableStateOf(false) }
+    var showBuildOptions by remember(project.name) { mutableStateOf(false) }
+    var buildNoCache by remember(project.name) { mutableStateOf(false) }
+    var buildPull by remember(project.name) { mutableStateOf(false) }
     var showUpOptions by remember(project.name) { mutableStateOf(false) }
     var upPull by remember(project.name) { mutableStateOf(false) }
     var upBuild by remember(project.name) { mutableStateOf(false) }
@@ -1560,6 +1621,26 @@ fun ComposeProjectDetailDialog(
                             },
                         ))
                         add(ActionItem(
+                            label = "Build",
+                            color = AccentBlue,
+                            enabled = busy == null,
+                            onClick = {
+                                buildNoCache = false
+                                buildPull = false
+                                showBuildOptions = true
+                            },
+                        ))
+                        add(ActionItem(
+                            label = "Create",
+                            color = AccentBlue,
+                            enabled = busy == null,
+                            onClick = {
+                                runProjectAction("create", "Project ${project.name} containers created.") {
+                                    api.composeCreate(project.name)
+                                }
+                            },
+                        ))
+                        add(ActionItem(
                             label = "Update",
                             color = AccentBlue,
                             enabled = busy == null,
@@ -1593,6 +1674,17 @@ fun ComposeProjectDetailDialog(
                         enabled = busy == null && project.hasContainers,
                         onClick = onOpenProjectLogs,
                     ))
+                    if (project.hasContainers) {
+                        add(ActionItem(
+                            label = "Top",
+                            enabled = busy == null && project.configFile.isNotBlank(),
+                            onClick = {
+                                runProjectAction("top", "No running processes for this project.") {
+                                    api.composeTop(project.name)
+                                }
+                            },
+                        ))
+                    }
                     if (project.hasContainers) {
                         add(ActionItem(
                             label = "Down",
@@ -1664,8 +1756,55 @@ fun ComposeProjectDetailDialog(
                             }
                         },
                     ))
+                    add(ActionItem(
+                        label = "Resolved",
+                        color = AccentBlue,
+                        enabled = project.configFile.isNotBlank() && busy == null,
+                        onClick = {
+                            scope.launch {
+                                busy = "resolved"
+                                error = null
+                                try {
+                                    resolvedConfig = withContext(Dispatchers.IO) {
+                                        api.composeConfig(project.name)
+                                    }
+                                    showResolvedConfig = true
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    error = e.message ?: e.toString()
+                                } finally {
+                                    busy = null
+                                }
+                            }
+                        },
+                    ))
                                     },
                 )
+                if (showResolvedConfig && !resolvedConfig.isNullOrBlank()) {
+                    SelectionContainer {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            ),
+                        ) {
+                            Text(
+                                text = highlightYaml(resolvedConfig.orEmpty()),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(7.dp),
+                            )
+                        }
+                    }
+                }
                 if (showConfig && configText.isNotBlank()) {
                     SelectionContainer {
                         Surface(
@@ -1913,6 +2052,20 @@ fun ComposeProjectDetailDialog(
                         )
                         Text("Also remove named volumes (deletes data)", fontSize = 12.sp, color = ErrRed)
                     }
+                    Text(
+                        text = "Remove service images",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    OverflowRow(spacing = 5.dp) {
+                        listOf("" to "Keep images", "local" to "Local only", "all" to "All images").forEach { (value, label) ->
+                            FilterChip(
+                                selected = downRemoveImages == value,
+                                onClick = { downRemoveImages = value },
+                                label = { Text(label, fontSize = 11.sp) },
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1920,15 +2073,57 @@ fun ComposeProjectDetailDialog(
                     onClick = {
                         confirmDown = false
                         val removeVolumes = downRemoveVolumes
+                        val removeImages = downRemoveImages
                         downRemoveVolumes = false
+                        downRemoveImages = ""
                         runProjectAction("down", "Project ${project.name} stopped.") {
-                            api.composeDown(project.name, removeVolumes = removeVolumes)
+                            api.composeDown(
+                                project.name,
+                                removeVolumes = removeVolumes,
+                                removeImages = removeImages,
+                            )
                         }
                     },
                 ) { Text("Down", color = ErrRed, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDown = false; downRemoveVolumes = false }) { Text("Cancel") }
+                TextButton(onClick = {
+                    confirmDown = false
+                    downRemoveVolumes = false
+                    downRemoveImages = ""
+                }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showBuildOptions) {
+        CompactDialog(
+            onDismissRequest = { showBuildOptions = false },
+            title = { Text("Build compose images", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = buildNoCache, onCheckedChange = { buildNoCache = it })
+                        Text("Do not use build cache", fontSize = 12.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = buildPull, onCheckedChange = { buildPull = it })
+                        Text("Always attempt to pull newer base images", fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showBuildOptions = false
+                    val noCache = buildNoCache
+                    val pull = buildPull
+                    runProjectAction("build", "Project ${project.name} images built.") {
+                        api.composeBuild(project.name, noCache = noCache, pull = pull)
+                    }
+                }) { Text("Build") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBuildOptions = false }) { Text("Cancel") }
             },
         )
     }

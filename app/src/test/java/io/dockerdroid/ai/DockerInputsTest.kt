@@ -78,6 +78,27 @@ class DockerInputsTest {
     }
 
     @Test
+    fun parsesNetworkAliasesAndHealthcheckCommands() {
+        assertEquals(listOf("web", "api.local"), parseNetworkAliases("web, api.local\nweb\n"))
+        assertEquals(true, isValidNetworkAlias(" api_1.local "))
+        assertEquals(false, isValidNetworkAlias("-bad"))
+        assertEquals(false, isValidNetworkAlias("bad alias"))
+        assertThrows(IllegalArgumentException::class.java) {
+            parseNetworkAliases("web, bad alias")
+        }
+        assertEquals(
+            listOf("CMD-SHELL", "curl -f http://localhost/ || exit 1"),
+            buildHealthcheckTest(" curl -f http://localhost/ || exit 1 ", shell = true),
+        )
+        assertEquals(
+            listOf("CMD", "pgrep", "-f", "nginx"),
+            buildHealthcheckTest("pgrep -f nginx", shell = false),
+        )
+        assertEquals(listOf("CMD", "printf", "%s", "a b"), buildHealthcheckTest("printf '%s' \"a b\"", shell = false))
+        assertEquals(emptyList<String>(), buildHealthcheckTest("   ", shell = true))
+    }
+
+    @Test
     fun validatesIpv4Addresses() {
         assertEquals(true, isValidIpv4Address("172.20.0.9"))
         assertEquals(true, isValidIpv4Address(" 10.0.0.1 "))
@@ -176,6 +197,19 @@ class DockerInputsTest {
             stopTimeout = 15,
             entrypoint = listOf("/docker-entrypoint.sh"),
             cmd = listOf("nginx", "-g", "daemon off;"),
+            memoryReservationBytes = 128L * 1024 * 1024,
+            memorySwapBytes = 512L * 1024 * 1024,
+            cpuShares = 512,
+            groupAdd = listOf("audio", "1000"),
+            logDriver = "json-file",
+            logOptions = mapOf("max-size" to "10m", "max-file" to "3"),
+            healthcheckTest = listOf("CMD-SHELL", "curl -f http://localhost/ || exit 1"),
+            healthcheckIntervalSeconds = 30,
+            healthcheckTimeoutSeconds = 5,
+            healthcheckStartPeriodSeconds = 10,
+            healthcheckRetries = 3,
+            networks = mapOf("demo_default" to "172.20.0.2"),
+            networkAliases = mapOf("demo_default" to listOf("web", "api.local")),
         )
         val p = containerCreatePrefill(source)
         assertEquals("ghcr.io/example/web:2.4", p.image)
@@ -211,7 +245,41 @@ class DockerInputsTest {
         assertEquals("demo_default", p.networkMode)
         assertEquals("on-failure", p.restartPolicy)
         assertEquals("3", p.restartRetries)
+        assertEquals("128", p.memoryReservationMb)
+        assertEquals("512", p.memorySwapMb)
+        assertEquals("512", p.cpuShares)
+        assertEquals("audio, 1000", p.groupAdd)
+        assertEquals("json-file", p.logDriver)
+        assertEquals("max-file=3\nmax-size=10m", p.logOptions)
+        assertEquals("curl -f http://localhost/ || exit 1", p.healthcheckCommand)
+        assertEquals(true, p.healthcheckShell)
+        assertEquals("30", p.healthcheckInterval)
+        assertEquals("5", p.healthcheckTimeout)
+        assertEquals("10", p.healthcheckStartPeriod)
+        assertEquals("3", p.healthcheckRetries)
+        assertEquals("web, api.local", p.networkAliases)
+        assertEquals("172.20.0.2", p.ipv4Address)
         assertEquals(true, p.hasAdvancedOptions)
+    }
+
+    @Test
+    fun prefillsExecHealthcheckAndUnlimitedSwap() {
+        val source = ContainerInfo(
+            id = "id",
+            name = "worker",
+            image = "alpine",
+            command = "",
+            state = "exited",
+            status = "Exited",
+            exitCode = 0,
+            createdAt = "",
+            memorySwapBytes = -1,
+            healthcheckTest = listOf("CMD", "pgrep", "-f", "nginx"),
+        )
+        val p = containerCreatePrefill(source)
+        assertEquals("-1", p.memorySwapMb)
+        assertEquals("pgrep -f nginx", p.healthcheckCommand)
+        assertEquals(false, p.healthcheckShell)
     }
 
     @Test

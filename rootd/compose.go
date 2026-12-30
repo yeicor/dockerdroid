@@ -58,6 +58,10 @@ func (b *bridge) registerComposeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/compose/projects/{name}/pause", b.handleComposePause)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/unpause", b.handleComposeUnpause)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/pull", b.handleComposePull)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/build", b.handleComposeBuild)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/create", b.handleComposeCreate)
+	mux.HandleFunc("GET /v1/compose/projects/{name}/config", b.handleComposeConfig)
+	mux.HandleFunc("GET /v1/compose/projects/{name}/top", b.handleComposeTop)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/scale", b.handleComposeScale)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/validate", b.handleComposeValidate)
 	mux.HandleFunc("GET /v1/compose/projects/{name}/logs", b.handleComposeLogs)
@@ -550,6 +554,21 @@ func (b *bridge) fallbackComposeDown(name string) (string, error) {
 	return fmt.Sprintf("Removed %d container(s) for project %s (compose file unavailable; volumes kept).", removed, name), nil
 }
 
+func composeDownArgs(removeVolumes bool, removeImages string) ([]string, error) {
+	images := strings.ToLower(strings.TrimSpace(removeImages))
+	if images != "" && images != "local" && images != "all" {
+		return nil, fmt.Errorf("removeImages must be 'local' or 'all'")
+	}
+	args := []string{"down", "--remove-orphans"}
+	if removeVolumes {
+		args = append(args, "--volumes")
+	}
+	if images != "" {
+		args = append(args, "--rmi", images)
+	}
+	return args, nil
+}
+
 func (b *bridge) handleComposeDown(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !composeProjectRe.MatchString(name) {
@@ -557,13 +576,18 @@ func (b *bridge) handleComposeDown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		RemoveVolumes bool `json:"removeVolumes"`
+		RemoveVolumes bool   `json:"removeVolumes"`
+		RemoveImages  string `json:"removeImages"`
 	}
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if errors.Is(r.Context().Err(), context.Canceled) {
 			return
 		}
+	}
+	if _, err := composeDownArgs(req.RemoveVolumes, req.RemoveImages); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	file, _, err := b.composeTargetFile(name)
 	if err != nil {
@@ -582,13 +606,13 @@ func (b *bridge) handleComposeDown(w http.ResponseWriter, r *http.Request) {
 			writeDockerErr(w, err)
 			return
 		}
+		if strings.TrimSpace(req.RemoveImages) != "" {
+			out = strings.TrimSpace(out) + "\nImages were not removed because the compose file is unavailable."
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"output": out})
 		return
 	}
-	args := []string{"down", "--remove-orphans"}
-	if req.RemoveVolumes {
-		args = append(args, "--volumes")
-	}
+	args, _ := composeDownArgs(req.RemoveVolumes, req.RemoveImages)
 	out, err := b.runCompose(ctx, name, file, args...)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -786,6 +810,148 @@ func (b *bridge) handleComposePull(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+func (b *bridge) handleComposeBuild(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	var req struct {
+		NoCache bool `json:"noCache"`
+		Pull    bool `json:"pull"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			return
+		}
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	if file == "" {
+		writeErr(w, http.StatusBadRequest, "compose file not found for this project")
+		return
+	}
+	args := []string{"build"}
+	if req.NoCache {
+		args = append(args, "--no-cache")
+	}
+	if req.Pull {
+		args = append(args, "--pull")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+	out, err := b.runCompose(ctx, name, file, args...)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if strings.TrimSpace(out) == "" {
+		out = "Compose build completed."
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+func (b *bridge) handleComposeCreate(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	if file == "" {
+		writeErr(w, http.StatusBadRequest, "compose file not found for this project")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+	defer cancel()
+	out, err := b.runCompose(ctx, name, file, "create")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if strings.TrimSpace(out) == "" {
+		out = "Compose project containers created."
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+func (b *bridge) handleComposeConfig(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	if file == "" {
+		writeErr(w, http.StatusBadRequest, "compose file not found for this project")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	out, err := b.runCompose(ctx, name, file, "config")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+func (b *bridge) handleComposeTop(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	if file == "" {
+		writeErr(w, http.StatusBadRequest, "compose file not found for this project")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	out, err := b.runCompose(ctx, name, file, "top")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if strings.TrimSpace(out) == "" {
+		out = "No running processes for this project."
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"output": out})
 }

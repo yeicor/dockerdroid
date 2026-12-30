@@ -175,6 +175,7 @@ fun ResourcesScreen(
     var editorState by remember { mutableStateOf<ComposeEditorState?>(null) }
     var pendingComposeDown by remember { mutableStateOf<ComposeProject?>(null) }
     var composeDownRemoveVolumes by remember { mutableStateOf(false) }
+    var composeDownRemoveImages by remember { mutableStateOf("") }
     var pendingComposeDelete by remember { mutableStateOf<ComposeProject?>(null) }
     var pendingVolumeRemove by remember { mutableStateOf<VolumeInfo?>(null) }
     var pendingVolumeForce by remember { mutableStateOf(false) }
@@ -1636,6 +1637,7 @@ fun ResourcesScreen(
                                                         enabled = busyProject == null,
                                                         onClick = {
                                                             composeDownRemoveVolumes = false
+                                                            composeDownRemoveImages = ""
                                                             pendingComposeDown = project
                                                         },
                                                     )
@@ -2635,22 +2637,46 @@ fun ResourcesScreen(
                         )
                         Text("Also remove named volumes (deletes data)", fontSize = 12.sp, color = ErrRed)
                     }
+                    Text(
+                        text = "Remove service images",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    OverflowRow(spacing = 5.dp) {
+                        listOf("" to "Keep images", "local" to "Local only", "all" to "All images").forEach { (value, label) ->
+                            FilterChip(
+                                selected = composeDownRemoveImages == value,
+                                onClick = { composeDownRemoveImages = value },
+                                label = { Text(label, fontSize = 11.sp) },
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val removeVolumes = composeDownRemoveVolumes
+                        val removeImages = composeDownRemoveImages
                         pendingComposeDown = null
                         composeDownRemoveVolumes = false
+                        composeDownRemoveImages = ""
                         runComposeAction(project, "Project ${project.name} stopped.") {
-                            it.composeDown(project.name, removeVolumes = removeVolumes)
+                            it.composeDown(
+                                project.name,
+                                removeVolumes = removeVolumes,
+                                removeImages = removeImages,
+                            )
                         }
                     },
                 ) { Text("Down", color = ErrRed, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingComposeDown = null }) { Text("Cancel") }
+                TextButton(onClick = {
+                    pendingComposeDown = null
+                    composeDownRemoveVolumes = false
+                    composeDownRemoveImages = ""
+                }) { Text("Cancel") }
             },
         )
     }
@@ -3055,6 +3081,20 @@ private fun CreateContainerDialog(
     var shmMb by remember(prefill) { mutableStateOf(prefill?.shmMb.orEmpty()) }
     var stopSignal by remember(prefill) { mutableStateOf(prefill?.stopSignal.orEmpty()) }
     var stopTimeout by remember(prefill) { mutableStateOf(prefill?.stopTimeout.orEmpty()) }
+    var memoryReservationMb by remember(prefill) { mutableStateOf(prefill?.memoryReservationMb.orEmpty()) }
+    var memorySwapMb by remember(prefill) { mutableStateOf(prefill?.memorySwapMb.orEmpty()) }
+    var cpuShares by remember(prefill) { mutableStateOf(prefill?.cpuShares.orEmpty()) }
+    var groupAdd by remember(prefill) { mutableStateOf(prefill?.groupAdd.orEmpty()) }
+    var logDriver by remember(prefill) { mutableStateOf(prefill?.logDriver.orEmpty()) }
+    var logOptions by remember(prefill) { mutableStateOf(prefill?.logOptions.orEmpty()) }
+    var healthcheckCommand by remember(prefill) { mutableStateOf(prefill?.healthcheckCommand.orEmpty()) }
+    var healthcheckShell by remember(prefill) { mutableStateOf(prefill?.healthcheckShell ?: true) }
+    var healthcheckInterval by remember(prefill) { mutableStateOf(prefill?.healthcheckInterval.orEmpty()) }
+    var healthcheckTimeout by remember(prefill) { mutableStateOf(prefill?.healthcheckTimeout.orEmpty()) }
+    var healthcheckStartPeriod by remember(prefill) { mutableStateOf(prefill?.healthcheckStartPeriod.orEmpty()) }
+    var healthcheckRetries by remember(prefill) { mutableStateOf(prefill?.healthcheckRetries.orEmpty()) }
+    var networkAliases by remember(prefill) { mutableStateOf(prefill?.networkAliases.orEmpty()) }
+    var ipv4Address by remember(prefill) { mutableStateOf(prefill?.ipv4Address.orEmpty()) }
     var readOnly by remember(prefill) { mutableStateOf(prefill?.readOnly ?: false) }
     var autoRemove by remember(prefill) { mutableStateOf(prefill?.autoRemove ?: false) }
     var privileged by remember(prefill) { mutableStateOf(prefill?.privileged ?: false) }
@@ -3068,6 +3108,28 @@ private fun CreateContainerDialog(
     var startNow by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val userNetworkSelected = networkMode.isNotBlank() &&
+        networkMode != "host" && networkMode != "none" && networkMode != "bridge"
+    val reservationValid = memoryReservationMb.isBlank() ||
+        ((memoryReservationMb.trim().toLongOrNull() ?: -1L) >= 0L)
+    val swapText = memorySwapMb.trim()
+    val swapParsed = swapText.toLongOrNull()
+    val swapValid = swapText.isBlank() || swapText == "-1" || (swapParsed != null && swapParsed >= 0L)
+    val sharesValid = cpuShares.isBlank() ||
+        ((cpuShares.trim().toLongOrNull() ?: -1L) in 2L..262144L)
+    val intervalValid = healthcheckInterval.isBlank() ||
+        ((healthcheckInterval.trim().toIntOrNull() ?: -1) in 0..86400)
+    val timeoutValid = healthcheckTimeout.isBlank() ||
+        ((healthcheckTimeout.trim().toIntOrNull() ?: -1) in 0..86400)
+    val startPeriodValid = healthcheckStartPeriod.isBlank() ||
+        ((healthcheckStartPeriod.trim().toIntOrNull() ?: -1) in 0..86400)
+    val retriesValid = healthcheckRetries.isBlank() ||
+        ((healthcheckRetries.trim().toIntOrNull() ?: -1) in 0..1000)
+    val aliasesError = runCatching { parseNetworkAliases(networkAliases) }.exceptionOrNull()?.message
+    val aliasesValid = aliasesError == null
+    val ipv4Valid = ipv4Address.isBlank() || isValidIpv4Address(ipv4Address)
+    val healthcheckHasTiming = healthcheckInterval.isNotBlank() || healthcheckTimeout.isNotBlank() ||
+        healthcheckStartPeriod.isNotBlank() || healthcheckRetries.isNotBlank()
 
     CompactDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -3172,7 +3234,11 @@ private fun CreateContainerDialog(
                 OverflowRow(spacing = 6.dp) {
                     FilterChip(
                         selected = networkMode.isEmpty(),
-                        onClick = { networkMode = "" },
+                        onClick = {
+                            networkMode = ""
+                            networkAliases = ""
+                            ipv4Address = ""
+                        },
                         label = { Text("default", fontSize = 12.sp) },
                     )
                     val networkNames = (
@@ -3182,10 +3248,57 @@ private fun CreateContainerDialog(
                     networkNames.forEach { netName ->
                         FilterChip(
                             selected = networkMode == netName,
-                            onClick = { networkMode = netName },
+                            onClick = {
+                                networkMode = netName
+                                if (netName == "host" || netName == "none" || netName == "bridge") {
+                                    networkAliases = ""
+                                    ipv4Address = ""
+                                }
+                            },
                             label = { Text(netName, fontSize = 12.sp) },
                         )
                     }
+                }
+                if (userNetworkSelected) {
+                    val subnetHint = networks.firstOrNull { it.name == networkMode }
+                        ?.ipam
+                        ?.firstOrNull { it.subnet.isNotBlank() }
+                        ?.subnet
+                        .orEmpty()
+                    OutlinedTextField(
+                        value = networkAliases,
+                        onValueChange = { networkAliases = it },
+                        label = { Text("Network aliases (comma separated)") },
+                        placeholder = { Text("web, api.local") },
+                        singleLine = true,
+                        isError = !aliasesValid,
+                        supportingText = if (!aliasesValid) {
+                            { Text(aliasesError.orEmpty(), fontSize = 10.sp) }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = ipv4Address,
+                        onValueChange = { ipv4Address = it.trim() },
+                        label = { Text("Static IPv4 (optional)") },
+                        placeholder = { Text("172.20.0.10") },
+                        supportingText = {
+                            Text(
+                                text = when {
+                                    !ipv4Valid -> "Enter a valid IPv4 address without a prefix length."
+                                    subnetHint.isNotBlank() -> "Leave blank for automatic IPAM · subnet $subnetHint"
+                                    else -> "Leave blank for automatic IPAM."
+                                },
+                                fontSize = 10.sp,
+                                color = if (!ipv4Valid) ErrRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        singleLine = true,
+                        isError = !ipv4Valid,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 Text(
                     text = "Restart policy",
@@ -3263,6 +3376,139 @@ private fun CreateContainerDialog(
                             label = { Text("CPUs") },
                             placeholder = { Text("0.5") },
                             singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = memoryReservationMb,
+                            onValueChange = { memoryReservationMb = it.filter(Char::isDigit).take(7) },
+                            label = { Text("Reservation MB") },
+                            singleLine = true,
+                            isError = !reservationValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = memorySwapMb,
+                            onValueChange = { value ->
+                                memorySwapMb = if (value.trim() == "-1") "-1"
+                                else value.filter(Char::isDigit).take(7)
+                            },
+                            label = { Text("Swap MB (-1 unlimited)") },
+                            placeholder = { Text("auto") },
+                            singleLine = true,
+                            isError = !swapValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = cpuShares,
+                            onValueChange = { cpuShares = it.filter(Char::isDigit).take(6) },
+                            label = { Text("CPU shares") },
+                            placeholder = { Text("1024") },
+                            singleLine = true,
+                            isError = !sharesValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = groupAdd,
+                            onValueChange = { groupAdd = it },
+                            label = { Text("Supplementary groups") },
+                            placeholder = { Text("audio, 1000") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = logDriver,
+                        onValueChange = { logDriver = it },
+                        label = { Text("Log driver (optional)") },
+                        placeholder = { Text("json-file, local, journald") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = logOptions,
+                        onValueChange = { logOptions = it },
+                        label = { Text("Log options (KEY=VALUE per line)") },
+                        placeholder = { Text("max-size=10m\nmax-file=3") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "Healthcheck",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = healthcheckCommand,
+                        onValueChange = { healthcheckCommand = it },
+                        label = { Text("Healthcheck command (optional)") },
+                        placeholder = { Text("curl -f http://localhost/ || exit 1") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OverflowRow(spacing = 6.dp) {
+                        FilterChip(
+                            selected = healthcheckShell,
+                            onClick = { healthcheckShell = true },
+                            label = { Text("CMD-SHELL", fontSize = 12.sp) },
+                        )
+                        FilterChip(
+                            selected = !healthcheckShell,
+                            onClick = { healthcheckShell = false },
+                            label = { Text("CMD / argv", fontSize = 12.sp) },
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = healthcheckInterval,
+                            onValueChange = { healthcheckInterval = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Interval s") },
+                            placeholder = { Text("30") },
+                            singleLine = true,
+                            isError = !intervalValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = healthcheckTimeout,
+                            onValueChange = { healthcheckTimeout = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Timeout s") },
+                            placeholder = { Text("5") },
+                            singleLine = true,
+                            isError = !timeoutValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = healthcheckStartPeriod,
+                            onValueChange = { healthcheckStartPeriod = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Start period s") },
+                            placeholder = { Text("10") },
+                            singleLine = true,
+                            isError = !startPeriodValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = healthcheckRetries,
+                            onValueChange = { healthcheckRetries = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Retries") },
+                            placeholder = { Text("3") },
+                            singleLine = true,
+                            isError = !retriesValid,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -3423,9 +3669,48 @@ private fun CreateContainerDialog(
                             ) {
                                 throw IllegalArgumentException("Invalid memory or CPU limit")
                             }
+                            if (!reservationValid) throw IllegalArgumentException("Invalid memory reservation")
+                            if (!swapValid) throw IllegalArgumentException("Invalid memory swap")
+                            if (!sharesValid) {
+                                throw IllegalArgumentException("CPU shares must be 0 or between 2 and 262144")
+                            }
+                            if (!intervalValid || !timeoutValid || !startPeriodValid || !retriesValid) {
+                                throw IllegalArgumentException(
+                                    "Healthcheck timing must use 0-86400 seconds and 0-1000 retries"
+                                )
+                            }
+                            if (!aliasesValid) {
+                                throw IllegalArgumentException(aliasesError.orEmpty())
+                            }
+                            if (!ipv4Valid) throw IllegalArgumentException("Invalid static IPv4 address")
                             if (pidsLimit.isNotBlank() && (pidsLimit.toLongOrNull() ?: 0L) <= 0L) {
                                 throw IllegalArgumentException("PIDs limit must be a positive number")
                             }
+                            val memoryLimitMb = memoryMb.toLongOrNull() ?: 0L
+                            val reservationMb = memoryReservationMb.toLongOrNull() ?: 0L
+                            if (memoryLimitMb > 0 && reservationMb > memoryLimitMb) {
+                                throw IllegalArgumentException("Memory reservation cannot exceed the memory limit")
+                            }
+                            val swapMb = swapText.toLongOrNull() ?: 0L
+                            if (swapMb > 0 && memoryLimitMb == 0L) {
+                                throw IllegalArgumentException("Set a memory limit when setting memory swap")
+                            }
+                            if (swapMb > 0 && memoryLimitMb > 0 && swapMb < memoryLimitMb) {
+                                throw IllegalArgumentException(
+                                    "Memory swap must be at least the memory limit (or -1 for unlimited)"
+                                )
+                            }
+                            val healthcheckTest = buildHealthcheckTest(healthcheckCommand, healthcheckShell)
+                            if (healthcheckCommand.isBlank() && healthcheckHasTiming) {
+                                throw IllegalArgumentException("Add a healthcheck command or clear its timing fields")
+                            }
+                            val logOptionMap = parseKeyValueLines(logOptions, "Log options")
+                            if (logDriver.isBlank() && logOptionMap.isNotEmpty()) {
+                                throw IllegalArgumentException("Set a log driver before adding log options")
+                            }
+                            val groupList = parseStringList(groupAdd)
+                            val aliasList = parseNetworkAliases(networkAliases)
+                            val staticIp = ipv4Address.trim()
                             val entryTokens = if (entrypoint.isBlank()) emptyList() else splitCommandTokens(entrypoint.trim())
                             val commandTokens = if (command.isBlank()) {
                                 emptyList()
@@ -3484,6 +3769,25 @@ private fun CreateContainerDialog(
                             if (pidMode.isNotBlank()) req.put("pidMode", pidMode.trim())
                             if (utsMode.isNotBlank()) req.put("utsMode", utsMode.trim())
                             shmMb.toLongOrNull()?.let { if (it > 0) req.put("shmSizeBytes", it * 1024 * 1024) }
+                            if (reservationMb > 0) req.put("memoryReservationBytes", reservationMb * 1024 * 1024)
+                            when {
+                                swapMb == -1L -> req.put("memorySwapBytes", -1L)
+                                swapMb > 0 -> req.put("memorySwapBytes", swapMb * 1024 * 1024)
+                            }
+                            cpuShares.toLongOrNull()?.let { if (it >= 2) req.put("cpuShares", it) }
+                            if (groupList.isNotEmpty()) req.put("groupAdd", JSONArray(groupList))
+                            if (logDriver.isNotBlank()) req.put("logDriver", logDriver.trim())
+                            if (logOptionMap.isNotEmpty()) req.put("logOptions", JSONObject(logOptionMap))
+                            if (healthcheckTest.isNotEmpty()) {
+                                val hc = JSONObject().put("test", JSONArray(healthcheckTest))
+                                healthcheckInterval.toIntOrNull()?.let { if (it > 0) hc.put("intervalSeconds", it) }
+                                healthcheckTimeout.toIntOrNull()?.let { if (it > 0) hc.put("timeoutSeconds", it) }
+                                healthcheckStartPeriod.toIntOrNull()?.let { if (it > 0) hc.put("startPeriodSeconds", it) }
+                                healthcheckRetries.toIntOrNull()?.let { if (it > 0) hc.put("retries", it) }
+                                req.put("healthcheck", hc)
+                            }
+                            if (aliasList.isNotEmpty()) req.put("networkAliases", JSONArray(aliasList))
+                            if (staticIp.isNotBlank()) req.put("ipv4Address", staticIp)
                             if (stopSignal.isNotBlank()) req.put("stopSignal", stopSignal.trim())
                             stopTimeout.toIntOrNull()?.let { if (it > 0) req.put("stopTimeout", it) }
                             val bindList = binds.lines().map { it.trim() }.filter { it.isNotEmpty() }
