@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.io.File
 
 object AppPrefs {
+    // renovate: datasource=docker depName=ghcr.io/anomalyco/opencode
     const val DEFAULT_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:2.6.7"
     const val LEGACY_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:latest"
     const val DEFAULT_OPENCODE_NAME = "opencode"

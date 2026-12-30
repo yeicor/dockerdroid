@@ -237,7 +237,6 @@ done
 # The app supports Android 9 (API 28), whose WebView is Chrome 69. xterm 6
 # ships modern syntax, so transpile it down to Chrome 69 with a pinned esbuild
 # (the runtime globals/method shims live in terminal.html).
-ESBUILD_VERSION="${ESBUILD_VERSION:-0.28.2}"
 rm -rf "$BUILD/xterm"
 mkdir -p "$BUILD/xterm/xterm" "$BUILD/xterm/fit"
 tar -xzf "$XTERM_TGZ" -C "$BUILD/xterm/xterm" --strip-components=1

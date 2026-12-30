@@ -1,26 +1,49 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended",
-    ":disableDependencyDashboard"
+    "config:recommended"
   ],
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "automerge": true,
   "automergeType": "branch",
-  "schedule": ["* * * * 0,6"],
+  "platformAutomerge": false,
+  "prNotPendingHours": 25,
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["* * * * 0,6"]
+    "automerge": true
   },
+  "packageRules": [
+    {
+      "description": "Update GitHub Actions versions and keep them pinned to digests",
+      "matchManagers": ["github-actions"],
+      "pinDigests": true,
+      "automerge": true
+    }
+  ],
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Update bundled runtime pins in scripts/runtime-pins.env",
+      "description": "Update bundled runtime and toolchain pins in scripts/runtime-pins.env",
       "managerFilePatterns": ["/^scripts/runtime-pins\\.env$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)(?: extractVersion=(?<extractVersion>[^\\s]+))?(?: versioning=(?<versioning>[^\\s]+))?\\n[A-Z0-9_]+=(?<currentValue>[^\\s]+)",
-        "# renovate: datasource=git-refs packageName=(?<packageName>[^\\s]+) currentValue=(?<currentValue>[^\\s]+)\\nMOBY_COMMIT=(?<currentDigest>[0-9a-f]+)"
+        "# renovate: datasource=(?<datasource>git-refs) packageName=(?<packageName>[^\\s]+) currentValue=(?<currentValue>[^\\s]+)\\nMOBY_COMMIT=(?<currentDigest>[0-9a-f]+)"
       ],
       "versioningTemplate": "{{#if versioning}}{{{versioning}}}{{else}}semver{{/if}}"
+    },
+    {
+      "customType": "regex",
+      "description": "Update default assistant container image tags",
+      "managerFilePatterns": [
+        "/^app/src/main/java/io/dockerdroid/ai/AppPrefs\\.kt$/",
+        "/^app/src/main/java/io/dockerdroid/ai/Assistant\\.kt$/"
+      ],
+      "matchStrings": [
+        "// renovate: datasource=(?<datasource>docker) depName=(?<depName>[^\\s]+)\\n\\s*(?:const val )?[A-Za-z_]+ = \"[^\"]*:(?<currentValue>[^\"]+)\""
+      ],
+      "versioningTemplate": "docker"
     }
   ]
 }

@@ -4,10 +4,22 @@ DockerDroid runs the real Docker Engine natively on rooted ARM64 Android devices
 
 No QEMU, emulation, or binary translation is involved.
 
+## Screenshots
+
+| Engine | Images | Containers |
+| --- | --- | --- |
+| <img src="docs/screenshots/engine.webp" width="240" alt="Docker Engine tab with a running engine"> | <img src="docs/screenshots/images.webp" width="240" alt="Images resource cards with pull and save actions"> | <img src="docs/screenshots/containers.webp" width="240" alt="Running container cards with lifecycle actions"> |
+| **Compose** | **Docker files** | **Container copy out** |
+| <img src="docs/screenshots/compose.webp" width="240" alt="Compose project cards with bulk actions"> | <img src="docs/screenshots/files.webp" width="240" alt="In-app Docker file browser"> | <img src="docs/screenshots/archive-copy-out.webp" width="240" alt="Copy a container path out as a tar archive"> |
+| **Terminal shell** | **Assistant** | **Settings** |
+| <img src="docs/screenshots/shell.webp" width="240" alt="Embedded terminal shell connected to a container"> | <img src="docs/screenshots/assistant.webp" width="240" alt="Assistant configuration screen"> | <img src="docs/screenshots/settings.webp" width="240" alt="Settings screen"> |
+
+These screenshots are refreshed automatically by CI after pushes to `main`. The smoke tests use a generic emulator fixture and contain no personal device data.
+
 ## Features
 
 - **Docker Engine** — real `dockerd` on `linux/arm64`, managed by a foreground service, with recent Docker activity/events, disk usage, pruning and diagnostics.
-- **Resources** — images (pull, build, save/load tar, push), containers (shell, one-off exec, files, changes, export, logs, monitor, state filters and bulk actions), Compose projects (with bulk actions), volumes, and networks (including static IPv4) in one tab, plus an in-app Docker file browser with edit/upload/export support.
+- **Resources** — images (pull/re-pull, build, save/load tar, push), containers (shell, one-off exec, files, archive copy in/out, changes, export, logs, monitor, state filters and bulk actions), Compose projects (with bulk actions), volumes, and networks (including static IPv4) in one tab, plus an in-app Docker file browser with edit/upload/export support.
 - **Assistant** — optional OpenCode, Codex, or Claude container with workspace access and full Docker access; resource cards can open an assistant with the selected resource's context, and OpenCode includes old-session cleanup that keeps credentials under `/root`.
 - **Terminal** — tabbed WebSocket PTY shells and live streaming container/Compose logs in xterm.js, with touch/mouse controls, pause/resume tail, timestamps, scrollback, fullscreen, and adjustable font size.
 - **Android integrations** — Storage Access Framework file provider, home-screen widget, Quick Settings tile, launcher shortcuts, and notifications.

@@ -72,6 +72,7 @@ object AssistantPresets {
         )
         AssistantProvider.CODEX -> AssistantPreset(
             provider = provider,
+            // renovate: datasource=docker depName=ghcr.io/openai/codex-universal
             defaultImage = "ghcr.io/openai/codex-universal:latest",
             defaultName = "codex",
             volumeName = "codex-root",
@@ -83,6 +84,7 @@ object AssistantPresets {
         )
         AssistantProvider.CLAUDE -> AssistantPreset(
             provider = provider,
+            // renovate: datasource=docker depName=node
             defaultImage = "node:22-bookworm-slim",
             defaultName = "claude",
             volumeName = "claude-root",
