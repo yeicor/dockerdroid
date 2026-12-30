@@ -8,6 +8,9 @@ local.properties
 .kotlin/
 # Go
 rootd/bin/
+# Generated debug-only emulator UI fixture (scripts/build-emufixture.sh)
+app/src/debug/assets/docker/rootd
+app/src/debug/assets/docker/ui-fixture
 # Python cache
 __pycache__/
 *.pyc

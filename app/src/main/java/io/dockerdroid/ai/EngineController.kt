@@ -43,6 +43,12 @@ object EngineController {
 
     @Volatile
     private var process: Process? = null
+
+    @Volatile
+    private var useAospSu: Boolean = false
+
+    @Volatile
+    private var directFixture: Boolean = false
     private var appContext: Context? = null
     private val lifecycleLock = Any()
 
@@ -96,6 +102,7 @@ object EngineController {
             var started: Process? = null
             try {
                 val paths = RuntimeInstaller.ensure(ctx)
+                directFixture = paths.uiFixture
                 killProcessLocked()
                 val handshakeFile = File(paths.dataDir, HANDSHAKE_NAME)
                 val pidFile = File(paths.dataDir, PID_NAME)
@@ -121,62 +128,91 @@ object EngineController {
                 // Quote every argument for the shell that su uses to run the
                 // command string.
                 val shellCommand = "exec " + rootdArgs.joinToString(" ") { shQuote(it) }
-                val pb = ProcessBuilder("su", "-c", shellCommand)
-                pb.redirectErrorStream(true)
-                val p = pb.start()
-                started = p
-                process = p
-
-                Thread({
-                    try {
-                        p.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                            lines.forEach { line ->
-                                lastLog = (lastLog + line + "\n").takeLast(6000)
-                                runCatching { logFile.appendText(line + "\n") }
-                            }
-                        }
-                    } catch (_: Throwable) {
-                    }
-                    val code = runCatching { p.waitFor() }.getOrDefault(-1)
-                    if (process === p) {
-                        process = null
-                        val current = status.value
-                        when {
-                            current is EngineStatus.Stopping || current is EngineStatus.Stopped -> {}
-                            // A graceful /v1/shutdown or external SIGTERM makes rootd
-                            // exit 0. Report Stopped instead of a misleading root error.
-                            code == 0 && current is EngineStatus.Running -> {
-                                setStatus(EngineStatus.Stopped)
-                            }
-                            else -> {
-                                val tail = lastLog.takeLast(1500)
-                                setStatus(EngineStatus.Error(startFailureMessage(code, tail)))
-                            }
-                        }
-                    }
-                }, "engine-monitor").start()
-
-                val deadline = System.currentTimeMillis() + START_TIMEOUT_MS
                 var handshake: Handshake? = null
-                while (System.currentTimeMillis() < deadline) {
-                    if (!p.isAlive) {
-                        // Let the log reader drain the final lines before reporting.
-                        runCatching { p.waitFor(150, TimeUnit.MILLISECONDS) }
-                        Thread.sleep(120)
-                        val tail = lastLog.takeLast(1500)
-                        val base = "rootd exited during startup with code ${runCatching { p.exitValue() }.getOrDefault(-1)}"
-                        throw IOException(if (tail.isBlank()) base else "$base\n$tail")
+                var attempt = 0
+                while (handshake == null) {
+                    val aospSu = useAospSu || attempt > 0
+                    if (attempt > 0) {
+                        if (process === started) process = null
+                        started = null
+                        lastLog = ""
+                        if (handshakeFile.exists()) handshakeFile.delete()
+                        if (pidFile.exists()) pidFile.delete()
                     }
-                    if (handshakeFile.exists()) {
-                        val parsed = runCatching { EngineApi.readHandshake(handshakeFile) }.getOrNull()
-                        if (parsed != null && parsed.pid > 0 && parsed.listenAddr.isNotBlank() && parsed.token.isNotBlank()) {
-                            handshake = parsed
-                            break
+                    // The debug-only emulator fixture is a normal app-uid
+                    // process and is launched directly; real builds go
+                    // through su to start the privileged rootd helper.
+                    val launch = if (directFixture) rootdArgs else suCommand(shellCommand, aospSu)
+                    val pb = ProcessBuilder(launch)
+                    pb.redirectErrorStream(true)
+                    val p = pb.start()
+                    started = p
+                    process = p
+
+                    Thread({
+                        try {
+                            p.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                                lines.forEach { line ->
+                                    lastLog = (lastLog + line + "\n").takeLast(6000)
+                                    runCatching { logFile.appendText(line + "\n") }
+                                }
+                            }
+                        } catch (_: Throwable) {
                         }
+                        val code = runCatching { p.waitFor() }.getOrDefault(-1)
+                        if (process === p) {
+                            process = null
+                            val current = status.value
+                            when {
+                                current is EngineStatus.Stopping || current is EngineStatus.Stopped -> {}
+                                // A graceful /v1/shutdown or external SIGTERM makes rootd
+                                // exit 0. Report Stopped instead of a misleading root error.
+                                code == 0 && current is EngineStatus.Running -> {
+                                    setStatus(EngineStatus.Stopped)
+                                }
+                                else -> {
+                                    val tail = lastLog.takeLast(1500)
+                                    setStatus(EngineStatus.Error(startFailureMessage(code, tail)))
+                                }
+                            }
+                        }
+                    }, "engine-monitor").start()
+
+                    val deadline = System.currentTimeMillis() + START_TIMEOUT_MS
+                    var retryWithAospSu = false
+                    while (System.currentTimeMillis() < deadline) {
+                        if (!p.isAlive) {
+                            // Let the log reader drain the final lines before reporting.
+                            runCatching { p.waitFor(150, TimeUnit.MILLISECONDS) }
+                            Thread.sleep(120)
+                            val tail = lastLog.takeLast(1500)
+                            // AOSP's built-in su takes [uid] first and rejects
+                            // the Magisk/KernelSU style `su -c CMD`; retry with
+                            // `su 0 sh -c CMD` on emulator images.
+                            if (!directFixture && !aospSu && isAospSuSyntaxError(tail)) {
+                                retryWithAospSu = true
+                                break
+                            }
+                            val base = "rootd exited during startup with code ${runCatching { p.exitValue() }.getOrDefault(-1)}"
+                            throw IOException(if (tail.isBlank()) base else "$base\n$tail")
+                        }
+                        if (handshakeFile.exists()) {
+                            val parsed = runCatching { EngineApi.readHandshake(handshakeFile) }.getOrNull()
+                            if (parsed != null && parsed.pid > 0 && parsed.listenAddr.isNotBlank() && parsed.token.isNotBlank()) {
+                                handshake = parsed
+                                break
+                            }
+                        }
+                        Thread.sleep(100)
                     }
-                    Thread.sleep(100)
-                }
-                if (handshake == null) {
+                    if (handshake != null) {
+                        useAospSu = aospSu
+                        break
+                    }
+                    if (retryWithAospSu) {
+                        attempt++
+                        continue
+                    }
                     throw IOException(
                         "Timed out after ${START_TIMEOUT_MS / 1000}s waiting for rootd to start dockerd. " +
                             "Grant superuser access to DockerDroid in your root manager and retry. " +
@@ -184,13 +220,15 @@ object EngineController {
                     )
                 }
                 // Verify the authenticated loopback API is actually reachable.
-                val api = EngineApi(handshake)
+                val activeHandshake = handshake
+                    ?: throw IOException("rootd did not write a handshake")
+                val api = EngineApi(activeHandshake)
                 val info = api.info()
                 if (info.architecture.isBlank() || !info.nativeDockerSupported) {
                     throw IOException("rootd returned unexpected diagnostics payload")
                 }
                 cachedInfo = info
-                setStatus(EngineStatus.Running(handshake))
+                setStatus(EngineStatus.Running(activeHandshake))
             } catch (t: Throwable) {
                 val activeHandshake = runCatching {
                     val paths = RuntimeInstaller.ensure(ctx)
@@ -201,7 +239,7 @@ object EngineController {
                     val paths = RuntimeInstaller.ensure(ctx)
                     readPidFile(File(paths.dataDir, PID_NAME)) ?: activeHandshake?.pid
                 }.getOrNull()
-                killRootd(started, activePid, activeHandshake)
+                killRootd(started, activePid, activeHandshake, directFixture)
                 if (started != null) started = null
                 val base = t.message ?: t.toString()
                 val message = if (base.contains("require", ignoreCase = true) ||
@@ -237,7 +275,7 @@ object EngineController {
             var pid = readPidFile(pidFile) ?: handshake?.pid
             if (handshake != null) {
                 runCatching { EngineApi(handshake).shutdown() }
-            } else if (pid != null && pid > 1) {
+            } else if (!directFixture && pid != null && pid > 1) {
                 suKill(pid, force = false)
             }
             val deadline = System.currentTimeMillis() +
@@ -247,21 +285,26 @@ object EngineController {
                 if (!hsFile.exists() && !pidFile.exists() && !processAlive) break
                 Thread.sleep(100)
             }
-            // If graceful shutdown did not complete, ask root to terminate rootd.
+            // If graceful shutdown did not complete, terminate rootd. The
+            // debug fixture is our own child process, so never invoke su for it.
             if (hsFile.exists() || pidFile.exists() || (process?.isAlive == true)) {
-                if (handshake == null && hsFile.exists()) {
-                    handshake = runCatching { EngineApi.readHandshake(hsFile) }.getOrNull()
-                }
-                if (pid == null) pid = readPidFile(pidFile) ?: handshake?.pid
-                if (pid != null && pid > 1 && pid != android.os.Process.myPid()) {
-                    suKill(pid, force = false)
-                    val waitUntil = System.currentTimeMillis() + 3_000
-                    while (System.currentTimeMillis() < waitUntil) {
-                        if (!hsFile.exists() && !pidFile.exists()) break
-                        Thread.sleep(100)
+                if (directFixture) {
+                    killProcessLocked()
+                } else {
+                    if (handshake == null && hsFile.exists()) {
+                        handshake = runCatching { EngineApi.readHandshake(hsFile) }.getOrNull()
                     }
-                    if (hsFile.exists() || pidFile.exists()) {
-                        suKill(pid, force = true)
+                    if (pid == null) pid = readPidFile(pidFile) ?: handshake?.pid
+                    if (pid != null && pid > 1 && pid != android.os.Process.myPid()) {
+                        suKill(pid, force = false)
+                        val waitUntil = System.currentTimeMillis() + 3_000
+                        while (System.currentTimeMillis() < waitUntil) {
+                            if (!hsFile.exists() && !pidFile.exists()) break
+                            Thread.sleep(100)
+                        }
+                        if (hsFile.exists() || pidFile.exists()) {
+                            suKill(pid, force = true)
+                        }
                     }
                 }
             }
@@ -305,9 +348,11 @@ object EngineController {
         file.readText().trim().toIntOrNull()?.takeIf { it > 1 }
     }.getOrNull()
 
-    private fun killRootd(p: Process?, pid: Int?, handshake: Handshake?) {
+    private fun killRootd(p: Process?, pid: Int?, handshake: Handshake?, fixtureMode: Boolean = false) {
         val targetPid = pid ?: handshake?.pid
-        if (targetPid != null && targetPid > 1 && targetPid != android.os.Process.myPid()) {
+        if (fixtureMode) {
+            if (handshake != null) runCatching { EngineApi(handshake).shutdown() }
+        } else if (targetPid != null && targetPid > 1 && targetPid != android.os.Process.myPid()) {
             suKill(targetPid, force = false)
             val waitUntil = System.currentTimeMillis() + 4_000
             while (System.currentTimeMillis() < waitUntil) {
@@ -333,8 +378,17 @@ object EngineController {
         }
     }
 
+    private fun suCommand(shellCommand: String, aospSu: Boolean = useAospSu): List<String> =
+        if (aospSu) listOf("su", "0", "sh", "-c", shellCommand)
+        else listOf("su", "-c", shellCommand)
+
+    private fun isAospSuSyntaxError(output: String): Boolean {
+        val text = output.lowercase()
+        return text.contains("invalid uid/gid '-c'") || text.contains("usage: su [uid")
+    }
+
     private fun isProcessAlive(pid: Int): Boolean = runCatching {
-        val proc = ProcessBuilder("su", "-c", "test -d /proc/$pid")
+        val proc = ProcessBuilder(suCommand("test -d /proc/$pid"))
             .redirectErrorStream(true)
             .start()
         val done = proc.waitFor(3, TimeUnit.SECONDS)
@@ -350,7 +404,7 @@ object EngineController {
         val signal = if (force) "KILL" else "TERM"
         val cmd = "kill -$signal $pid 2>/dev/null || true"
         runCatching {
-            val proc = ProcessBuilder("su", "-c", cmd)
+            val proc = ProcessBuilder(suCommand(cmd))
                 .redirectErrorStream(true)
                 .start()
             if (!proc.waitFor(5, TimeUnit.SECONDS)) proc.destroyForcibly()

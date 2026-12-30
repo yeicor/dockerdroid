@@ -17,7 +17,7 @@ No QEMU, emulation, or binary translation is involved.
 
 - Rooted ARM64 Android device (Android 8.0+, `minSdk 26`, `targetSdk 28`).
 - A supported root manager: Magisk, KernelSU, or APatch. APatch users must allowlist DockerDroid before starting the engine.
-- Build host: Linux, JDK 17+, Android SDK with platform `android-37.1` and build-tools, plus `bash`, `curl`, `tar`, `gzip`, `sha256sum`, `python3`, `patch`, `git`, and `file`.
+- Build host: Linux, JDK 17+, Android SDK with platform `android-37.1` and build-tools, plus `bash`, `curl`, `tar`, `gzip`, `sha256sum`, `python3`, `patch`, `git`, `file`, and Node.js (`node`/`npx`, used to transpile xterm.js for Android 9 WebView).
 - The full asset build also needs `aarch64-linux-gnu-gcc`, `make`, and `gperf`.
 
 ## Build

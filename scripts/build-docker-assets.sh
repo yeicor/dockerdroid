@@ -23,7 +23,7 @@ XTERM="$ROOT/app/src/main/assets/xterm"
 PATCHES="$ROOT/scripts/patches"
 mkdir -p "$CACHE" "$BUILD/bin" "$ASSETS" "$DOCKER_ASSETS/licenses" "$XTERM"
 
-for tool in curl tar gzip sha256sum python3 patch git file; do
+for tool in curl tar gzip sha256sum python3 patch git file node npx; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "error: required tool '$tool' not found in PATH" >&2
     exit 1
@@ -234,13 +234,21 @@ for name in dockerd containerd containerd-shim-runc-v2 runc docker docker-compos
 done
 
 # 7. xterm.js offline terminal assets.
+# The app supports Android 9 (API 28), whose WebView is Chrome 69. xterm 6
+# ships modern syntax, so transpile it down to Chrome 69 with a pinned esbuild
+# (the runtime globals/method shims live in terminal.html).
+ESBUILD_VERSION="${ESBUILD_VERSION:-0.28.2}"
 rm -rf "$BUILD/xterm"
 mkdir -p "$BUILD/xterm/xterm" "$BUILD/xterm/fit"
 tar -xzf "$XTERM_TGZ" -C "$BUILD/xterm/xterm" --strip-components=1
 tar -xzf "$FIT_TGZ" -C "$BUILD/xterm/fit" --strip-components=1
-install -m 0644 "$BUILD/xterm/xterm/lib/xterm.js" "$XTERM/xterm.js"
+npx --yes "esbuild@${ESBUILD_VERSION}" "$BUILD/xterm/xterm/lib/xterm.js" \
+  --bundle=false --minify --target=chrome69 --outfile="$BUILD/xterm/xterm.js"
+npx --yes "esbuild@${ESBUILD_VERSION}" "$BUILD/xterm/fit/lib/addon-fit.js" \
+  --bundle=false --minify --target=chrome69 --outfile="$BUILD/xterm/addon-fit.js"
+install -m 0644 "$BUILD/xterm/xterm.js" "$XTERM/xterm.js"
 install -m 0644 "$BUILD/xterm/xterm/css/xterm.css" "$XTERM/xterm.css"
-install -m 0644 "$BUILD/xterm/fit/lib/addon-fit.js" "$XTERM/addon-fit.js"
+install -m 0644 "$BUILD/xterm/addon-fit.js" "$XTERM/addon-fit.js"
 install -m 0644 "$BUILD/xterm/xterm/LICENSE" "$XTERM/LICENSE"
 install -m 0644 "$BUILD/xterm/fit/LICENSE" "$XTERM/LICENSE.addon-fit"
 

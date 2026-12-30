@@ -272,9 +272,17 @@ PY
           shot 15_rooted_shell
           tap_text "Keyboard"
           sleep 1
-          adb_cmd shell input text "echo ui-smoke"
+          # `input text` treats %s as a space; passing a literal space would be
+          # split by the device shell into extra arguments.
+          adb_cmd shell input text 'ls'
+          adb_cmd shell input keyevent 66
+          sleep 1
+          adb_cmd shell input text 'echo%sui-smoke'
           adb_cmd shell input keyevent 66
           sleep 2
+          # Hide the IME so the screenshot shows the terminal output cleanly.
+          adb_cmd shell input keyevent 4
+          sleep 1
           shot 16_rooted_shell_input
         fi
       fi

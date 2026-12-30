@@ -71,6 +71,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: rootd/go.mod
+          cache-dependency-path: rootd/go.sum
+
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -82,8 +87,10 @@ jobs:
         with:
           packages: platform-tools emulator system-images;android-28;google_apis;x86_64
 
-      - name: Build release APK
-        run: ./gradlew :app:assembleRelease --console=plain
+      - name: Build UI fixture and debug APK
+        run: |
+          ./scripts/build-emufixture.sh
+          ./gradlew :app:assembleDebug --console=plain
 
       - name: Run emulator UI smoke test
         run: |
@@ -100,7 +107,7 @@ jobs:
             ls -l /dev/kvm
           fi
           test -r /dev/kvm && test -w /dev/kvm
-          # The release APK is already built; reclaim preinstalled SDK components
+          # The debug APK is already built; reclaim preinstalled SDK components
           # so the emulator has room for its data partition.
           rm -rf "$SDK/ndk" "$SDK/sources" "$SDK/platforms" "$SDK/build-tools" \
             "$SDK/cmake" "$SDK/extras" "$SDK/skins"
@@ -115,8 +122,16 @@ jobs:
             -k "system-images;android-28;google_apis;x86_64" --force
           test -f "$ANDROID_AVD_HOME/dockerdroid-smoke.ini"
           AVD_CONFIG="$ANDROID_AVD_HOME/dockerdroid-smoke.avd/config.ini"
-          sed -i '/^disk\.dataPartition\.size=/d' "$AVD_CONFIG"
-          echo 'disk.dataPartition.size=2048M' >> "$AVD_CONFIG"
+          sed -i -e '/^disk\.dataPartition\.size=/d' \
+            -e '/^hw\.lcd\.width[[:space:]]*=/d' \
+            -e '/^hw\.lcd\.height[[:space:]]*=/d' \
+            -e '/^hw\.lcd\.density[[:space:]]*=/d' "$AVD_CONFIG"
+          {
+            echo 'disk.dataPartition.size=2048M'
+            echo 'hw.lcd.width=1080'
+            echo 'hw.lcd.height=2400'
+            echo 'hw.lcd.density=420'
+          } >> "$AVD_CONFIG"
           "$SDK/emulator/emulator" -avd dockerdroid-smoke \
             -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -memory 2048 -partition-size 2048 \
@@ -148,7 +163,8 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
-          SHOTS_DIR="$PWD/build/ui-smoke" ./scripts/ui-smoke.sh
+          SHOTS_DIR="$PWD/build/ui-smoke" ./scripts/ui-smoke.sh \
+            --rooted --apk app/build/outputs/apk/debug/app-debug.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()

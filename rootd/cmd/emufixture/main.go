@@ -1,0 +1,798 @@
+// Command emufixture is a test-only DockerDroid loopback API fixture used by
+// the hosted emulator UI smoke workflow. It serves deterministic, generic
+// container/image/compose/volume/network data and a simple interactive shell
+// WebSocket so the Android UI can be exercised and screenshotted without a
+// real rooted ARM64 Docker daemon. It is never bundled into the app.
+package main
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+type fixture struct {
+	token      string
+	listenAddr string
+	runtimeDir string
+	dataDir    string
+	handshake  string
+	pidFile    string
+	uid        int
+	mu         sync.Mutex
+	sessions   map[string]*session
+	seq        int
+	ws         websocket.Upgrader
+	shutdown   chan struct{}
+}
+
+type session struct {
+	id        string
+	container string
+	title     string
+	command   string
+	running   bool
+}
+
+func (s *session) view() map[string]any {
+	return map[string]any{
+		"id":          s.id,
+		"containerId": s.container,
+		"title":       s.title,
+		"command":     s.command,
+		"running":     s.running,
+		"exitCode":    0,
+	}
+}
+
+func main() {
+	var cfg struct {
+		appDir      string
+		handshake   string
+		pidFile     string
+		uid         int
+		dns         string
+		runtimePath string
+		workspace   string
+		packageName string
+	}
+	flag.StringVar(&cfg.appDir, "app-dir", "", "app private files directory")
+	flag.StringVar(&cfg.handshake, "handshake", "", "path to write the API handshake JSON")
+	flag.StringVar(&cfg.pidFile, "pid-file", "", "optional path to write the fixture PID")
+	flag.IntVar(&cfg.uid, "uid", -1, "Android app uid to own generated files")
+	flag.StringVar(&cfg.dns, "dns", "", "ignored")
+	flag.StringVar(&cfg.runtimePath, "runtime-dir", "", "runtime/data directory")
+	flag.StringVar(&cfg.workspace, "workspace", "", "workspace root")
+	flag.StringVar(&cfg.packageName, "package", "", "Android package name")
+	flag.Parse()
+	if cfg.handshake == "" {
+		fmt.Fprintln(os.Stderr, "usage: emufixture --handshake <engine.json> [--pid-file <file>] [--uid <uid>] [--runtime-dir <dir>]")
+		os.Exit(2)
+	}
+	runtimeDir := cfg.runtimePath
+	if runtimeDir == "" && cfg.appDir != "" {
+		runtimeDir = filepath.Join(cfg.appDir, "docker-engine")
+	}
+	if runtimeDir == "" {
+		runtimeDir = filepath.Dir(cfg.handshake)
+	}
+	dataDir := runtimeDir
+
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		log.Fatalf("listen: %v", err)
+	}
+	tokenBytes := make([]byte, 24)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		log.Fatalf("token: %v", err)
+	}
+	f := &fixture{
+		token:      hex.EncodeToString(tokenBytes),
+		listenAddr: ln.Addr().String(),
+		runtimeDir: runtimeDir,
+		dataDir:    dataDir,
+		handshake:  cfg.handshake,
+		pidFile:    cfg.pidFile,
+		uid:        cfg.uid,
+		sessions:   map[string]*session{},
+		ws: websocket.Upgrader{
+			CheckOrigin: func(r *http.Request) bool { return true },
+		},
+		shutdown: make(chan struct{}),
+	}
+	_ = os.MkdirAll(runtimeDir, 0o700)
+	_ = os.MkdirAll(filepath.Dir(cfg.handshake), 0o700)
+
+	if cfg.pidFile != "" {
+		if err := f.writeOwned(cfg.pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid()))); err != nil {
+			log.Printf("warning: write pid file: %v", err)
+		}
+		defer os.Remove(cfg.pidFile)
+	}
+	hs := map[string]any{
+		"version":    "Docker 29.10.2 · UI smoke fixture",
+		"apiVersion": "1.58",
+		"listenAddr": f.listenAddr,
+		"token":      f.token,
+		"unixSocket": filepath.Join(runtimeDir, "docker.sock"),
+		"dataDir":    dataDir,
+		"pid":        os.Getpid(),
+		"startedAt":  time.Now().UTC().Format(time.RFC3339),
+	}
+	raw, _ := json.MarshalIndent(hs, "", "  ")
+	_ = os.Remove(cfg.handshake)
+	if err := f.writeOwned(cfg.handshake, raw); err != nil {
+		log.Fatalf("write handshake: %v", err)
+	}
+	defer os.Remove(cfg.handshake)
+
+	mux := http.NewServeMux()
+	f.routes(mux)
+	srv := &http.Server{
+		Handler:           f.auth(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Printf("serve: %v", err)
+		}
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	select {
+	case sig := <-sigCh:
+		log.Printf("received %v, exiting", sig)
+	case <-f.shutdown:
+		log.Printf("shutdown requested, exiting")
+	}
+	_ = srv.Close()
+	_ = os.Remove(cfg.handshake)
+	_ = os.Remove(cfg.pidFile)
+	_ = os.Remove(filepath.Join(runtimeDir, "docker.sock"))
+}
+
+func (f *fixture) writeOwned(path string, data []byte) error {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return err
+	}
+	if f.uid >= 0 {
+		_ = os.Chown(path, f.uid, f.uid)
+	}
+	return nil
+}
+
+func (f *fixture) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ok := r.Header.Get("Authorization") == "Bearer "+f.token
+		if !ok && strings.HasSuffix(r.URL.Path, "/attach") && r.URL.Query().Get("token") == f.token {
+			ok = true
+		}
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeErr(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]any{"error": message})
+}
+
+func fakeID(prefix string) string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return prefix + hex.EncodeToString(b)
+}
+
+func (f *fixture) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/info", f.handleInfo)
+	mux.HandleFunc("GET /v1/system/df", f.handleSystemDf)
+	mux.HandleFunc("GET /v1/images", f.handleImages)
+	mux.HandleFunc("GET /v1/containers", f.handleContainers)
+	mux.HandleFunc("GET /v1/containers/{ref}", f.handleContainer)
+	mux.HandleFunc("GET /v1/containers/{ref}/logs", f.handleContainerLogs)
+	mux.HandleFunc("POST /v1/containers/{ref}/exec", f.handleExec)
+	mux.HandleFunc("GET /v1/compose/projects", f.handleCompose)
+	mux.HandleFunc("GET /v1/compose/projects/{name}", f.handleComposeGet)
+	mux.HandleFunc("GET /v1/compose/projects/{name}/logs", f.handleComposeLogs)
+	mux.HandleFunc("GET /v1/volumes", f.handleVolumes)
+	mux.HandleFunc("GET /v1/networks", f.handleNetworks)
+	mux.HandleFunc("GET /v1/auth", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"credentials": []any{}})
+	})
+	mux.HandleFunc("GET /v1/sessions", f.handleSessions)
+	mux.HandleFunc("DELETE /v1/sessions/{id}", f.handleSessionKill)
+	mux.HandleFunc("GET /v1/sessions/{id}/attach", f.handleAttach)
+	mux.HandleFunc("GET /v1/secure-session/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"configured":       false,
+			"enabled":          false,
+			"proxyPort":        18080,
+			"state":            "disabled",
+			"detail":           "Not configured.",
+			"containerRunning": false,
+			"updatedAt":        time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+	mux.HandleFunc("POST /v1/dns", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	})
+	mux.HandleFunc("POST /v1/shutdown", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "stopping"})
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			close(f.shutdown)
+		}()
+	})
+}
+
+func (f *fixture) shutdownChan() <-chan struct{} { return f.shutdown }
+
+func (f *fixture) handleInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":               "29.10.2 (UI fixture)",
+		"dataDir":               f.dataDir,
+		"runtimeDir":            f.runtimeDir,
+		"operatingSystem":       "Linux (Android emulator UI fixture)",
+		"architecture":          "arm64 (fixture)",
+		"nativeDockerSupported": true,
+		"nativeDockerReason":    "UI smoke fixture only: deterministic API responses for the hosted emulator screenshot workflow. No Docker Engine or ARM64 binaries run in this emulated environment.",
+		"hostNetworking":        false,
+		"emulation":             false,
+		"pidNamespace":          "fixture (no daemon running)",
+		"runningContainers":     3,
+		"stoppedContainers":     2,
+		"images":                5,
+		"volumes":               4,
+		"storageFreeBytes":      int64(24) * 1024 * 1024 * 1024,
+		"storageTotalBytes":     int64(128) * 1024 * 1024 * 1024,
+		"checks": []map[string]any{
+			{
+				"name":   "UI smoke fixture",
+				"ok":     true,
+				"detail": "Emulator-only fixture serving generic demo data; no Docker daemon runs here.",
+				"fix":    "",
+			},
+			{
+				"name":   "Fixture API",
+				"ok":     true,
+				"detail": "Deterministic authenticated loopback responses for UI tests and screenshots.",
+				"fix":    "",
+			},
+			{
+				"name":   "Fixture storage",
+				"ok":     true,
+				"detail": "Static usage values; no images or containers are stored.",
+				"fix":    "",
+			},
+			{
+				"name":   "Fixture terminal",
+				"ok":     true,
+				"detail": "WebSocket shell echoes a few demo commands; logs come from examples.",
+				"fix":    "",
+			},
+		},
+		"features": []string{
+			"generic demo data for UI smoke tests",
+			"no real Docker daemon in CI",
+			"shell/log WebSocket examples",
+		},
+	})
+}
+
+func (f *fixture) handleSystemDf(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"usage": map[string]any{
+			"layersSize":      int64(1100) * 1024 * 1024,
+			"images":          5,
+			"imageBytes":      int64(1400) * 1024 * 1024,
+			"containers":      5,
+			"containerBytes":  int64(180) * 1024 * 1024,
+			"volumes":         4,
+			"volumeBytes":     int64(620) * 1024 * 1024,
+			"buildCache":      12,
+			"buildCacheBytes": int64(430) * 1024 * 1024,
+		},
+	})
+}
+
+func image(id, tag string, size int64, created string) map[string]any {
+	return map[string]any{
+		"id":       id,
+		"repoTags": []string{tag},
+		"platform": map[string]any{"os": "linux", "architecture": "arm64"},
+		"size":     size,
+		"created":  created,
+		"source":   "registry",
+	}
+}
+
+func (f *fixture) handleImages(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"images": []map[string]any{
+		image("sha256:1111111111111111111111111111111111111111111111111111111111111111", "ghcr.io/example/web:2.4", 68*1024*1024, "2026-12-20T10:15:00Z"),
+		image("sha256:2222222222222222222222222222222222222222222222222222222222222222", "ghcr.io/example/api:2.4", 112*1024*1024, "2026-12-20T10:12:00Z"),
+		image("sha256:3333333333333333333333333333333333333333333333333333333333333333", "postgres:17-alpine", 276*1024*1024, "2026-12-18T08:40:00Z"),
+		image("sha256:4444444444444444444444444444444444444444444444444444444444444444", "redis:7-alpine", 42*1024*1024, "2026-12-18T08:38:00Z"),
+		image("sha256:5555555555555555555555555555555555555555555555555555555555555555", "alpine:3.20", 8*1024*1024, "2026-12-15T12:05:00Z"),
+	}})
+}
+
+func mount(kind, name, source, dest, mode string, rw bool) map[string]any {
+	return map[string]any{
+		"type":        kind,
+		"name":        name,
+		"source":      source,
+		"destination": dest,
+		"mode":        mode,
+		"rw":          rw,
+	}
+}
+
+func container(id, name, image, state, status string, exitCode int, created string, composeProject, composeService string, ports []string, mounts []map[string]any, networks map[string]string, entrypoint, cmd []string) map[string]any {
+	labels := map[string]string{}
+	if composeProject != "" {
+		labels["com.docker.compose.project"] = composeProject
+		labels["com.docker.compose.service"] = composeService
+	}
+	return map[string]any{
+		"id":             id,
+		"name":           name,
+		"image":          image,
+		"imageRef":       image,
+		"command":        strings.Join(append(append([]string{}, entrypoint...), cmd...), " "),
+		"cmd":            cmd,
+		"entrypoint":     entrypoint,
+		"state":          state,
+		"status":         status,
+		"exitCode":       exitCode,
+		"createdAt":      created,
+		"agent":          "",
+		"composeProject": composeProject,
+		"composeService": composeService,
+		"ports":          ports,
+		"mounts":         mounts,
+		"networks":       networks,
+		"labels":         labels,
+		"health":         "",
+		"restartCount":   0,
+		"restartPolicy":  "unless-stopped",
+		"createdBy":      "DockerDroid",
+		"startedAt":      "",
+		"finishedAt":     "",
+	}
+}
+
+const (
+	webID   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	apiID   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	dbID    = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	backupID = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	toolsID = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+)
+
+func (f *fixture) containers() []map[string]any {
+	return []map[string]any{
+		container(
+			webID, "web", "ghcr.io/example/web:2.4", "running", "Up 18 minutes", 0,
+			"2026-12-30T09:10:00Z", "demo-app", "web",
+			[]string{"8080->80/tcp"},
+			[]map[string]any{
+				mount("volume", "demo-app_uploads", "/var/lib/docker/volumes/demo-app_uploads/_data", "/var/www/uploads", "z", true),
+			},
+			map[string]string{"demo_default": "172.20.0.3"},
+			[]string{"/docker-entrypoint.sh"}, []string{"nginx", "-g", "daemon off;"},
+		),
+		container(
+			apiID, "api", "ghcr.io/example/api:2.4", "running", "Up 18 minutes", 0,
+			"2026-12-30T09:10:00Z", "demo-app", "api",
+			[]string{"3000->3000/tcp"},
+			nil,
+			map[string]string{"demo_default": "172.20.0.2"},
+			nil, []string{"node", "server.js"},
+		),
+		container(
+			dbID, "db", "postgres:17-alpine", "running", "Up 18 minutes", 0,
+			"2026-12-30T09:10:00Z", "demo-app", "db",
+			[]string{"5432/tcp"},
+			[]map[string]any{
+				mount("volume", "demo-app_pgdata", "/var/lib/docker/volumes/demo-app_pgdata/_data", "/var/lib/postgresql/data", "z", true),
+			},
+			map[string]string{"demo_default": "172.20.0.4"},
+			nil, []string{"postgres"},
+		),
+		container(
+			backupID, "backup", "alpine:3.20", "exited", "Exited (0) 2 hours ago", 0,
+			"2026-12-29T22:15:00Z", "", "",
+			nil,
+			[]map[string]any{
+				mount("volume", "backup-archive", "/var/lib/docker/volumes/backup-archive/_data", "/archive", "z", true),
+			},
+			map[string]string{"bridge": "172.17.0.2"},
+			nil, []string{"sh", "-c", "tar czf /archive/snapshot.tgz /data"},
+		),
+		container(
+			toolsID, "tools-runner", "alpine:3.20", "exited", "Exited (0) yesterday", 0,
+			"2026-12-29T18:00:00Z", "scratch", "runner",
+			nil,
+			[]map[string]any{
+				mount("volume", "scratch_work", "/var/lib/docker/volumes/scratch_work/_data", "/work", "z", true),
+			},
+			map[string]string{"scratch_default": "172.21.0.2"},
+			nil, []string{"sh", "-c", "echo hello"},
+		),
+	}
+}
+
+func (f *fixture) handleContainers(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"containers": f.containers()})
+}
+
+func (f *fixture) handleContainer(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	for _, c := range f.containers() {
+		if c["id"] == ref || c["name"] == ref {
+			writeJSON(w, http.StatusOK, map[string]any{"container": c})
+			return
+		}
+	}
+	writeErr(w, http.StatusNotFound, "container not found")
+}
+
+func (f *fixture) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	name := ref
+	for _, c := range f.containers() {
+		if c["id"] == ref || c["name"] == ref {
+			name = c["name"].(string)
+			break
+		}
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	var text string
+	switch name {
+	case "web":
+		text = "2026-12-30T09:10:01Z [web] starting nginx 1.27\n" +
+			"2026-12-30T09:10:01Z [web] listening on 0.0.0.0:80\n" +
+			"2026-12-30T09:11:12Z [web] GET /health 200 2ms\n" +
+			"2026-12-30T09:12:04Z [web] GET /api/status 200 8ms\n" +
+			"2026-12-30T09:13:40Z [web] GET /assets/app.css 200 1ms\n"
+	default:
+		text = fmt.Sprintf("2026-12-30T09:10:01Z [%s] container started\n2026-12-30T09:10:02Z [%s] ready\n", name, name)
+	}
+	if r.URL.Query().Get("timestamps") == "1" || r.URL.Query().Get("timestamps") == "true" {
+		// Lines already carry an RFC3339 prefix; the UI displays them as-is.
+	}
+	_, _ = w.Write([]byte(text))
+}
+
+func (f *fixture) handleCompose(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"projects": []map[string]any{
+		{
+			"name":       "demo-app",
+			"status":     "running",
+			"managed":    true,
+			"configFile": filepath.Join(f.runtimeDir, "compose", "demo-app.yaml"),
+			"running":    3,
+			"paused":     0,
+			"total":      3,
+			"services":   []string{"api", "db", "web"},
+			"updatedAt":  1767085800000,
+		},
+		{
+			"name":       "scratch",
+			"status":     "stopped",
+			"managed":    true,
+			"configFile": filepath.Join(f.runtimeDir, "compose", "scratch.yaml"),
+			"running":    0,
+			"paused":     0,
+			"total":      1,
+			"services":   []string{"runner"},
+			"updatedAt":  1767031200000,
+		},
+	}})
+}
+
+const demoCompose = `services:
+  web:
+    image: ghcr.io/example/web:2.4
+    ports:
+      - "8080:80"
+    volumes:
+      - uploads:/var/www/uploads
+    depends_on:
+      - api
+  api:
+    image: ghcr.io/example/api:2.4
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgres://app:app@db:5432/app
+    depends_on:
+      - db
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
+  uploads:
+`
+
+func (f *fixture) handleComposeGet(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	projects := []map[string]any{
+		{
+			"name": "demo-app", "status": "running", "managed": true,
+			"configFile": filepath.Join(f.runtimeDir, "compose", "demo-app.yaml"),
+			"running": 3, "paused": 0, "total": 3,
+			"services": []string{"api", "db", "web"}, "updatedAt": 1767085800000,
+		},
+	}
+	for _, p := range projects {
+		if p["name"] == name {
+			writeJSON(w, http.StatusOK, map[string]any{"project": p, "content": demoCompose})
+			return
+		}
+	}
+	writeErr(w, http.StatusNotFound, "compose project not found")
+}
+
+func (f *fixture) handleComposeLogs(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(fmt.Sprintf(
+		"2026-12-30T09:10:01Z [%s] project started\n"+
+			"2026-12-30T09:10:02Z [web] listening on 0.0.0.0:80\n"+
+			"2026-12-30T09:10:02Z [api] connected to database\n"+
+			"2026-12-30T09:10:03Z [db] database system is ready to accept connections\n",
+		name,
+	)))
+}
+
+func (f *fixture) handleVolumes(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"volumes": []map[string]any{
+		{
+			"name": "backup-archive", "driver": "local",
+			"mountpoint": "/var/lib/docker/volumes/backup-archive/_data",
+			"createdAt":  "2026-12-29T22:00:00Z",
+			"labels":     map[string]string{},
+			"options":    map[string]string{},
+			"scope":      "local", "project": "", "inUse": true,
+			"usedBy": []string{"backup"},
+		},
+		{
+			"name": "build-cache", "driver": "local",
+			"mountpoint": "/var/lib/docker/volumes/build-cache/_data",
+			"createdAt":  "2026-12-20T10:00:00Z",
+			"labels":     map[string]string{},
+			"options":    map[string]string{},
+			"scope":      "local", "project": "", "inUse": false,
+			"usedBy": []string{},
+		},
+		{
+			"name": "demo-app_pgdata", "driver": "local",
+			"mountpoint": "/var/lib/docker/volumes/demo-app_pgdata/_data",
+			"createdAt":  "2026-12-30T09:10:00Z",
+			"labels":     map[string]string{"com.docker.compose.project": "demo-app", "com.docker.compose.volume": "pgdata"},
+			"options":    map[string]string{},
+			"scope":      "local", "project": "demo-app", "inUse": true,
+			"usedBy": []string{"db"},
+		},
+		{
+			"name": "demo-app_uploads", "driver": "local",
+			"mountpoint": "/var/lib/docker/volumes/demo-app_uploads/_data",
+			"createdAt":  "2026-12-30T09:10:00Z",
+			"labels":     map[string]string{"com.docker.compose.project": "demo-app", "com.docker.compose.volume": "uploads"},
+			"options":    map[string]string{},
+			"scope":      "local", "project": "demo-app", "inUse": true,
+			"usedBy": []string{"web"},
+		},
+	}})
+}
+
+func (f *fixture) handleNetworks(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"networks": []map[string]any{
+		{
+			"id": fakeID("net-"), "name": "bridge", "driver": "bridge", "scope": "local",
+			"createdAt": "2026-12-20T10:00:00Z", "builtin": true,
+			"ipam": []map[string]any{{"subnet": "172.17.0.0/16", "gateway": "172.17.0.1"}},
+			"endpoints": []map[string]any{}, "usedBy": []string{}, "labels": map[string]string{}, "options": map[string]string{},
+		},
+		{
+			"id": fakeID("net-"), "name": "host", "driver": "host", "scope": "local",
+			"createdAt": "2026-12-20T10:00:00Z", "builtin": true,
+			"ipam": []map[string]any{}, "endpoints": []map[string]any{}, "usedBy": []string{},
+			"labels": map[string]string{}, "options": map[string]string{},
+		},
+		{
+			"id": fakeID("net-"), "name": "none", "driver": "null", "scope": "local",
+			"createdAt": "2026-12-20T10:00:00Z", "builtin": true,
+			"ipam": []map[string]any{}, "endpoints": []map[string]any{}, "usedBy": []string{},
+			"labels": map[string]string{}, "options": map[string]string{},
+		},
+		{
+			"id": fakeID("net-"), "name": "demo_default", "driver": "bridge", "scope": "local",
+			"createdAt": "2026-12-30T09:10:00Z", "attachable": true,
+			"ipam": []map[string]any{{"subnet": "172.20.0.0/16", "gateway": "172.20.0.1"}},
+			"endpoints": []map[string]any{
+				{"id": webID, "name": "web", "ipv4": "172.20.0.3"},
+				{"id": apiID, "name": "api", "ipv4": "172.20.0.2"},
+				{"id": dbID, "name": "db", "ipv4": "172.20.0.4"},
+			},
+			"usedBy": []string{"api", "db", "web"},
+			"labels": map[string]string{"com.docker.compose.project": "demo-app", "com.docker.compose.network": "default"},
+			"options": map[string]string{}, "project": "demo-app",
+		},
+		{
+			"id": fakeID("net-"), "name": "scratch_default", "driver": "bridge", "scope": "local",
+			"createdAt": "2026-12-29T18:00:00Z", "attachable": true,
+			"ipam": []map[string]any{{"subnet": "172.21.0.0/16", "gateway": "172.21.0.1"}},
+			"endpoints": []map[string]any{},
+			"usedBy": []string{},
+			"labels": map[string]string{"com.docker.compose.project": "scratch", "com.docker.compose.network": "default"},
+			"options": map[string]string{}, "project": "scratch",
+		},
+	}})
+}
+
+func (f *fixture) handleExec(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	var req struct {
+		Cmd  []string `json:"cmd"`
+		Tty  bool     `json:"tty"`
+		User string   `json:"user"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	title := strings.Join(req.Cmd, " ")
+	if title == "" {
+		title = "/bin/sh"
+	}
+	f.mu.Lock()
+	f.seq++
+	id := fmt.Sprintf("fixture-exec-%d", f.seq)
+	sess := &session{
+		id:        id,
+		container: ref,
+		title:     title,
+		command:   title,
+		running:   false,
+	}
+	f.sessions[id] = sess
+	f.mu.Unlock()
+	writeJSON(w, http.StatusCreated, map[string]any{"session": sess.view()})
+}
+
+func (f *fixture) handleSessions(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	out := make([]map[string]any, 0, len(f.sessions))
+	for _, s := range f.sessions {
+		out = append(out, s.view())
+	}
+	f.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
+}
+
+func (f *fixture) handleSessionKill(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	f.mu.Lock()
+	delete(f.sessions, id)
+	f.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"status": "killed"})
+}
+
+func (f *fixture) handleAttach(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	f.mu.Lock()
+	sess := f.sessions[id]
+	if sess != nil {
+		sess.running = true
+	}
+	f.mu.Unlock()
+	if sess == nil {
+		writeErr(w, http.StatusNotFound, "session not found")
+		return
+	}
+	conn, err := f.ws.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	defer func() {
+		f.mu.Lock()
+		sess.running = false
+		f.mu.Unlock()
+	}()
+	var writeMu sync.Mutex
+	send := func(v any) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return conn.WriteJSON(v)
+	}
+	sendData := func(text string) {
+		_ = send(map[string]any{"type": "data", "data": base64.StdEncoding.EncodeToString([]byte(text))})
+	}
+	containerName := "web"
+	for _, c := range f.containers() {
+		if c["id"] == sess.container || c["name"] == sess.container {
+			containerName = c["name"].(string)
+			break
+		}
+	}
+	prompt := fmt.Sprintf("\x1b[32mroot@%s\x1b[0m:/# ", containerName)
+	sendData("\x1b[90mDockerDroid demo shell\x1b[0m\r\n" + prompt)
+	var line strings.Builder
+	for {
+		var msg struct {
+			Type string `json:"type"`
+			Data string `json:"data"`
+			Cols int    `json:"cols"`
+			Rows int    `json:"rows"`
+		}
+		if err := conn.ReadJSON(&msg); err != nil {
+			return
+		}
+		if msg.Type != "input" || msg.Data == "" {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(msg.Data)
+		if err != nil {
+			continue
+		}
+		for _, ch := range string(raw) {
+			switch ch {
+			case '\r', '\n':
+				cmd := strings.TrimSpace(line.String())
+				line.Reset()
+				sendData("\r\n")
+				if cmd == "echo ui-smoke" {
+					sendData("ui-smoke\r\n")
+				} else if cmd == "ls" {
+					sendData("bin  etc  home  proc  tmp  usr  var\r\n")
+				} else if cmd != "" {
+					sendData(cmd + "\r\n")
+				}
+				sendData(prompt)
+			case 127, 8:
+				if line.Len() > 0 {
+					value := line.String()
+					line.Reset()
+					line.WriteString(value[:len(value)-1])
+					sendData("\b \b")
+				}
+			default:
+				if ch >= 32 {
+					line.WriteRune(ch)
+					sendData(string(ch))
+				}
+			}
+		}
+	}
+}

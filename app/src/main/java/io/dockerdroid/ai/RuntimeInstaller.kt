@@ -13,6 +13,8 @@ data class RuntimePaths(
     val assetsDir: File,
     val engineDir: File,
     val rootdBinary: File,
+    /** True only for debug builds carrying the emulator UI-smoke fixture. */
+    val uiFixture: Boolean = false,
 )
 
 /**
@@ -67,7 +69,8 @@ object RuntimeInstaller {
             @Suppress("DEPRECATION")
             pkgInfo.versionCode.toLong()
         }
-        val stamp = "${pkgInfo.lastUpdateTime}:$versionCode"
+        val uiFixture = hasAsset(ctx, "docker/ui-fixture")
+        val stamp = "${pkgInfo.lastUpdateTime}:$versionCode:${if (uiFixture) "fixture" else "real"}"
         val stampFile = File(runtimeDir, ".asset-stamp")
         val required = mutableListOf(rootdBinary)
         DOCKER_GZ_ASSETS.mapTo(required) { File(assetsDir, "$it.gz") }
@@ -75,7 +78,7 @@ object RuntimeInstaller {
             runCatching { stampFile.readText().trim() == stamp }.getOrDefault(false) &&
             required.all { it.exists() && it.length() > 0 }
         if (upToDate) {
-            return RuntimePaths(filesDir, dataDir, runtimeDir, assetsDir, engineDir, rootdBinary)
+            return RuntimePaths(filesDir, dataDir, runtimeDir, assetsDir, engineDir, rootdBinary, uiFixture)
         }
 
         // Remove leftovers from the superseded userspace engine build.
@@ -99,7 +102,14 @@ object RuntimeInstaller {
         }
         stampFile.writeText(stamp)
         chmod(stampFile, MODE_FILE)
-        return RuntimePaths(filesDir, dataDir, runtimeDir, assetsDir, engineDir, rootdBinary)
+        return RuntimePaths(filesDir, dataDir, runtimeDir, assetsDir, engineDir, rootdBinary, uiFixture)
+    }
+
+    private fun hasAsset(ctx: Context, asset: String): Boolean = try {
+        ctx.assets.open(asset).use { }
+        true
+    } catch (_: IOException) {
+        false
     }
 
     private fun copyOptional(ctx: Context, asset: String, dest: File) {

@@ -83,6 +83,59 @@
 </head>
 <body>
 <div id="terminal"></div>
+<script>
+// Minimal ES2017 runtime shims for Android 9 (API 28) WebView (Chrome 69).
+// The bundled xterm.js is transpiled to Chrome 69 syntax by
+// scripts/build-docker-assets.sh, but a few newer globals/methods remain.
+(function () {
+  if (typeof window.globalThis === "undefined") window.globalThis = window;
+  if (typeof window.WeakRef === "undefined") {
+    window.WeakRef = function (target) {
+      this.deref = function () { return target; };
+    };
+  }
+  if (typeof Promise.allSettled !== "function") {
+    Promise.allSettled = function (iterable) {
+      return Promise.all(Array.from(iterable, function (item) {
+        return Promise.resolve(item).then(
+          function (value) { return { status: "fulfilled", value: value }; },
+          function (reason) { return { status: "rejected", reason: reason }; }
+        );
+      }));
+    };
+  }
+  if (typeof window.queueMicrotask !== "function") {
+    window.queueMicrotask = function (callback) {
+      Promise.resolve().then(callback);
+    };
+  }
+  if (typeof Node.prototype.replaceChildren !== "function") {
+    Node.prototype.replaceChildren = function () {
+      while (this.firstChild) this.removeChild(this.firstChild);
+      for (var i = 0; i < arguments.length; i++) {
+        var node = arguments[i];
+        if (!(node instanceof Node)) node = document.createTextNode(String(node));
+        this.appendChild(node);
+      }
+    };
+  }
+  if (typeof String.prototype.matchAll !== "function") {
+    String.prototype.matchAll = function (regexp) {
+      var re = regexp instanceof RegExp ? regexp : new RegExp(regexp, "g");
+      if (!re.global) re = new RegExp(re.source, re.flags ? re.flags + "g" : "g");
+      var str = String(this);
+      var out = [];
+      var match;
+      re.lastIndex = 0;
+      while ((match = re.exec(str)) !== null) {
+        if (match[0] === "") re.lastIndex++;
+        out.push(match);
+      }
+      return out[Symbol.iterator]();
+    };
+  }
+})();
+</script>
 <script src="xterm/xterm.js"></script>
 <script src="xterm/addon-fit.js"></script>
 <script>
