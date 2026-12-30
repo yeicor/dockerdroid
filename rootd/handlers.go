@@ -114,50 +114,7 @@ func (b *bridge) handleInfo(w http.ResponseWriter, r *http.Request) {
 	if driver == "" {
 		driver = "overlay2"
 	}
-	checks := []map[string]any{
-		{
-			"name":   "Root Docker daemon",
-			"ok":     true,
-			"detail": fmt.Sprintf("Patched Moby dockerd %s running as root as a child of rootd (pid %d).", engineVersion, os.Getpid()),
-			"fix":    "",
-		},
-		{
-			"name":   "Docker Engine API",
-			"ok":     true,
-			"detail": fmt.Sprintf("Docker Engine API %s on %s; bridge guarded by a per-start bearer token on %s.", apiVersion, sockPath, b.addr),
-			"fix":    "",
-		},
-		{
-			"name":   "Storage driver",
-			"ok":     true,
-			"detail": fmt.Sprintf("%s on %s", driver, asString(info["DockerRootDir"])),
-			"fix":    "",
-		},
-		{
-			"name":   "Bridge networking & port publishing",
-			"ok":     true,
-			"detail": "docker0 bridge, MASQUERADE + Android policy routing by rootd; published ports use docker-proxy because Android iptables lacks addrtype (dockerd --iptables=false).",
-			"fix":    "",
-		},
-		{
-			"name":   "Docker CLI, Compose, Buildx and socket inside containers",
-			"ok":     true,
-			"detail": "Real docker CLI, Compose v5 and Buildx plugins plus /var/run/docker.sock are bind-mounted automatically by rootd.",
-			"fix":    "",
-		},
-		{
-			"name":   "PID/IPC namespace isolation",
-			"ok":     false,
-			"detail": "Stock LineageOS ARM64 has CONFIG_PID_NS/CONFIG_IPC_NS/CONFIG_SYSVIPC/CONFIG_POSIX_MQUEUE disabled. Patched dockerd omits PID and IPC namespaces, so containers share the host PID/IPC context.",
-			"fix":    "Requires a custom kernel to restore namespace isolation; Docker itself runs fine without them. Do not treat containers as a hostile-code sandbox.",
-		},
-		{
-			"name":   "Container seccomp profiles",
-			"ok":     false,
-			"detail": "Disabled with dockerd --seccomp-profile=unconfined. APatch/KernelPatch su clears the seccomp mode of app-spawned root processes but leaves the app's filter chain attached; installing any new OCI seccomp profile re-enables that stale filter and crashes runc init with SIGSYS on setgroups.",
-			"fix":    "Containers still use mount/UTS/net/cgroup namespaces and dropped capabilities, but they are not an untrusted-code sandbox. A custom kernel/root implementation that fully detaches seccomp filters would allow re-enabling profiles.",
-		},
-	}
+	checks := diagnosticChecks(engineVersion, apiVersion, driver, asString(info["DockerRootDir"]), b.addr, os.Getpid())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":               engineVersion,
 		"dataDir":               dataRoot,
@@ -189,6 +146,63 @@ func (b *bridge) handleInfo(w http.ResponseWriter, r *http.Request) {
 			"nested Docker via /var/run/docker.sock",
 		},
 	})
+}
+
+// diagnosticChecks builds the /v1/info diagnostic list. Stock-kernel
+// limitations that DockerDroid already works around are reported as warnings
+// (ok=false, severity=warn) so the UI can distinguish them from real failures.
+func diagnosticChecks(engineVersion, apiVersion, driver, rootDir, bridgeAddr string, pid int) []map[string]any {
+	return []map[string]any{
+		{
+			"name":     "Root Docker daemon",
+			"ok":       true,
+			"severity": "ok",
+			"detail":   fmt.Sprintf("Patched Moby dockerd %s running as root as a child of rootd (pid %d).", engineVersion, pid),
+			"fix":      "",
+		},
+		{
+			"name":     "Docker Engine API",
+			"ok":       true,
+			"severity": "ok",
+			"detail":   fmt.Sprintf("Docker Engine API %s on %s; bridge guarded by a per-start bearer token on %s.", apiVersion, sockPath, bridgeAddr),
+			"fix":      "",
+		},
+		{
+			"name":     "Storage driver",
+			"ok":       true,
+			"severity": "ok",
+			"detail":   fmt.Sprintf("%s on %s", driver, rootDir),
+			"fix":      "",
+		},
+		{
+			"name":     "Bridge networking & port publishing",
+			"ok":       true,
+			"severity": "ok",
+			"detail":   "docker0 bridge, MASQUERADE + Android policy routing by rootd; published ports use docker-proxy because Android iptables lacks addrtype (dockerd --iptables=false).",
+			"fix":      "",
+		},
+		{
+			"name":     "Docker CLI, Compose, Buildx and socket inside containers",
+			"ok":       true,
+			"severity": "ok",
+			"detail":   "Real docker CLI, Compose v5 and Buildx plugins plus /var/run/docker.sock are bind-mounted automatically by rootd.",
+			"fix":      "",
+		},
+		{
+			"name":     "PID/IPC namespace isolation",
+			"ok":       false,
+			"severity": "warn",
+			"detail":   "Stock LineageOS ARM64 has CONFIG_PID_NS/CONFIG_IPC_NS/CONFIG_SYSVIPC/CONFIG_POSIX_MQUEUE disabled. Patched dockerd omits PID and IPC namespaces, so containers share the host PID/IPC context. DockerDroid already works around this at the cost of less isolation.",
+			"fix":      "Requires a custom kernel to restore namespace isolation; Docker itself runs fine without them. Do not treat containers as a hostile-code sandbox.",
+		},
+		{
+			"name":     "Container seccomp profiles",
+			"ok":       false,
+			"severity": "warn",
+			"detail":   "Disabled with dockerd --seccomp-profile=unconfined. APatch/KernelPatch su clears the seccomp mode of app-spawned root processes but leaves the app's filter chain attached; installing any new OCI seccomp profile re-enables that stale filter and crashes runc init with SIGSYS on setgroups. DockerDroid already works around this at the cost of less isolation.",
+			"fix":      "Containers still use mount/UTS/net/cgroup namespaces and dropped capabilities, but they are not an untrusted-code sandbox. A custom kernel/root implementation that fully detaches seccomp filters would allow re-enabling profiles.",
+		},
+	}
 }
 
 func imagePath(ref string) string {

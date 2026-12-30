@@ -63,8 +63,17 @@ private fun diagnosticsReport(info: EngineInfo): String = buildString {
         "Storage: ${formatBytes(info.storageFreeBytes)} free of ${formatBytes(info.storageTotalBytes)}"
     )
     for (check in info.checks) {
-        appendLine("${if (check.ok) "[ok]" else "[fail]"} ${check.name}: ${check.detail}")
-        if (!check.ok && check.fix.isNotBlank()) appendLine("  fix: ${check.fix}")
+        val tag = when {
+            check.isFailure -> "[fail]"
+            check.isWarning -> "[warn]"
+            else -> "[ok]"
+        }
+        appendLine("$tag ${check.name}: ${check.detail}")
+        if (check.isFailure && check.fix.isNotBlank()) {
+            appendLine("  fix: ${check.fix}")
+        } else if (check.isWarning && check.fix.isNotBlank()) {
+            appendLine("  note: ${check.fix}")
+        }
     }
 }
 
@@ -551,16 +560,28 @@ fun DashboardScreen(
                     }
                 }
 
-                val failing = i.checks.filter { !it.ok }
+                val failures = i.checks.filter { it.isFailure }
+                val warnings = i.checks.filter { it.isWarning }
                 CollapsibleCard(
                     title = "Diagnostics",
-                    initiallyExpanded = failing.isNotEmpty(),
+                    initiallyExpanded = failures.isNotEmpty(),
                     trailing = {
                         if (i.checks.isNotEmpty()) {
-                            SmallTag(
-                                text = if (failing.isEmpty()) "${i.checks.size}/${i.checks.size}" else "${failing.size} failed",
-                                color = if (failing.isEmpty()) OkGreen else ErrRed,
-                            )
+                            val warningLabel =
+                                "${warnings.size} warning${if (warnings.size == 1) "" else "s"}"
+                            val label = when {
+                                failures.isNotEmpty() && warnings.isNotEmpty() ->
+                                    "${failures.size} failed · $warningLabel"
+                                failures.isNotEmpty() -> "${failures.size} failed"
+                                warnings.isNotEmpty() -> warningLabel
+                                else -> "${i.checks.size}/${i.checks.size}"
+                            }
+                            val color = when {
+                                failures.isNotEmpty() -> ErrRed
+                                warnings.isNotEmpty() -> WarnAmber
+                                else -> OkGreen
+                            }
+                            SmallTag(text = label, color = color)
                         }
                     },
                 ) {
@@ -584,12 +605,27 @@ fun DashboardScreen(
                             color = DimText,
                         )
                     }
-                    i.checks.sortedBy { if (it.ok) 1 else 0 }.forEach { check ->
+                    i.checks.sortedBy {
+                        when {
+                            it.isFailure -> 0
+                            it.isWarning -> 1
+                            else -> 2
+                        }
+                    }.forEach { check ->
+                        val color = when {
+                            check.isFailure -> ErrRed
+                            check.isWarning -> WarnAmber
+                            else -> OkGreen
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = if (check.ok) "✓" else "✗",
-                                    color = if (check.ok) OkGreen else ErrRed,
+                                    text = when {
+                                        check.isFailure -> "✗"
+                                        check.isWarning -> "!"
+                                        else -> "✓"
+                                    },
+                                    color = color,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                 )
@@ -604,13 +640,13 @@ fun DashboardScreen(
                                 text = check.detail,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp,
-                                maxLines = if (check.ok) 2 else 6,
+                                maxLines = if (check.isFailure || check.isWarning) 10 else 2,
                                 overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (!check.ok && check.fix.isNotBlank()) {
                                 Text(
-                                    text = "Fix: ${check.fix}",
+                                    text = (if (check.isWarning) "Note: " else "Fix: ") + check.fix,
                                     fontSize = 11.sp,
                                     lineHeight = 15.sp,
                                     color = WarnAmber,

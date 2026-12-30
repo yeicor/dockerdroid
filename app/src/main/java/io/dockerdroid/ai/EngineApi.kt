@@ -218,7 +218,11 @@ data class DiagnosticCheck(
     val ok: Boolean,
     val detail: String,
     val fix: String,
-)
+    val severity: String = if (ok) "ok" else "fail",
+) {
+    val isWarning: Boolean get() = severity.equals("warn", ignoreCase = true)
+    val isFailure: Boolean get() = !ok && !isWarning
+}
 
 data class DockerFileRoot(
     val id: String,
@@ -657,12 +661,14 @@ private fun parseInfo(o: JSONObject): EngineInfo {
     val ca = o.arrayVal("checks")
     for (i in 0 until ca.length()) {
         val c = ca.optJSONObject(i) ?: continue
+        val ok = c.boolVal("ok")
         checks.add(
             DiagnosticCheck(
                 name = c.str("name"),
-                ok = c.boolVal("ok"),
+                ok = ok,
                 detail = c.str("detail"),
                 fix = c.str("fix"),
+                severity = c.str("severity").ifBlank { if (ok) "ok" else "fail" },
             )
         )
     }

@@ -262,7 +262,9 @@ if [[ "$ROOTED" == "1" ]]; then
   # Recent Docker events activity card and full activity dialog.
   tap_text "Recent activity"
   assert_text "View all" 10
-  assert_text "start" 10
+  # Either loaded events ("N events" / event rows) or the empty state ("No events ...") is valid;
+  # an already-running engine may have no recent start event.
+  assert_text "event" 10 contains
   shot 10b_rooted_recent_activity
   tap_text "View all"
   assert_text "Activity" 10
