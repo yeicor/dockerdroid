@@ -250,6 +250,12 @@ fun DashboardScreen(
     var pruneVolumes by remember { mutableStateOf(false) }
     var systemPruneBusy by remember { mutableStateOf(false) }
     var systemPruneError by remember { mutableStateOf<String?>(null) }
+    var events by remember { mutableStateOf<List<DockerEvent>>(emptyList()) }
+    var eventsError by remember { mutableStateOf<String?>(null) }
+    var eventsLoading by remember { mutableStateOf(false) }
+    var eventsRefresh by remember { mutableStateOf(0) }
+    var activityWindowMinutes by remember { mutableStateOf(60) }
+    var showActivity by remember { mutableStateOf(false) }
 
     LaunchedEffect(status, usageRefresh) {
         val running = status as? EngineStatus.Running
@@ -292,6 +298,35 @@ fun DashboardScreen(
                 error = e.message ?: e.toString()
             }
             delay(3000)
+        }
+    }
+
+    LaunchedEffect(status, eventsRefresh, activityWindowMinutes) {
+        val running = status as? EngineStatus.Running
+        if (running == null) {
+            events = emptyList()
+            eventsError = null
+            eventsLoading = false
+            return@LaunchedEffect
+        }
+        val api = EngineApi(running.handshake)
+        eventsLoading = true
+        while (isActive) {
+            try {
+                val since = System.currentTimeMillis() / 1000L - activityWindowMinutes * 60L
+                val loaded = withContext(Dispatchers.IO) {
+                    api.events(sinceSeconds = since, limit = 200)
+                }
+                events = loaded
+                eventsError = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                eventsError = e.message ?: e.toString()
+            } finally {
+                eventsLoading = false
+            }
+            delay(5000)
         }
     }
 
@@ -417,6 +452,68 @@ fun DashboardScreen(
                     }
                 }
             }
+            CollapsibleCard(
+                title = "Recent activity",
+                trailing = {
+                    when {
+                        eventsError != null -> SmallTag("error", ErrRed)
+                        events.isNotEmpty() -> SmallTag(
+                            text = "${events.size} event${if (events.size == 1) "" else "s"}",
+                            color = AccentBlue,
+                        )
+                        else -> SmallTag("idle", DimText)
+                    }
+                },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompactAction(
+                        text = if (eventsLoading) "Refreshing…" else "Refresh",
+                        enabled = !eventsLoading,
+                        onClick = { eventsRefresh++ },
+                    )
+                    CompactAction(
+                        text = "View all",
+                        color = AccentBlue,
+                        onClick = { showActivity = true },
+                    )
+                    CompactAction(
+                        text = "Share",
+                        enabled = events.isNotEmpty(),
+                        onClick = {
+                            shareText(context, "Docker activity", dockerEventsReport(events))
+                        },
+                    )
+                }
+                if (eventsLoading && events.isEmpty()) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                eventsError?.let {
+                    NoticeBanner("Activity unavailable: $it", ErrRed)
+                }
+                if (events.isEmpty()) {
+                    Text(
+                        text = "No events in the last ${eventWindowLabel(activityWindowMinutes)}.",
+                        fontSize = 12.sp,
+                        color = DimText,
+                    )
+                } else {
+                    events.take(5).forEach { event -> DockerEventRow(event) }
+                    if (events.size > 5) {
+                        Text(
+                            text = "Showing 5 of ${events.size}. Use View all for filters and more.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
             info?.let { i ->
                 SectionCard("Overview") {
                     Row(
@@ -547,6 +644,18 @@ fun DashboardScreen(
                     )
                 }
             }
+        }
+
+        if (showActivity) {
+            DockerActivityDialog(
+                events = events,
+                loading = eventsLoading,
+                error = eventsError,
+                windowMinutes = activityWindowMinutes,
+                onWindowChange = { activityWindowMinutes = it },
+                onRefresh = { eventsRefresh++ },
+                onDismiss = { showActivity = false },
+            )
         }
 
         if (confirmRestart) {

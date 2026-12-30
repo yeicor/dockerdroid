@@ -259,6 +259,18 @@ if [[ "$ROOTED" == "1" ]]; then
   fi
   shot 10_rooted_engine_running
 
+  # Recent Docker events activity card and full activity dialog.
+  tap_text "Recent activity"
+  assert_text "View all" 10
+  assert_text "start" 10
+  shot 10b_rooted_recent_activity
+  tap_text "View all"
+  assert_text "Activity" 10
+  assert_text "Window" 10
+  shot 10c_rooted_activity_dialog
+  tap_text "Close"
+  assert_text "Engine" 10
+
   tap_text "Resources"
   assert_text "Resources" 10
   tap_text "Containers"

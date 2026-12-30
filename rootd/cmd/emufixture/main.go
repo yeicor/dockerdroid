@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -212,6 +213,7 @@ func fakeID(prefix string) string {
 func (f *fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/info", f.handleInfo)
 	mux.HandleFunc("GET /v1/system/df", f.handleSystemDf)
+	mux.HandleFunc("GET /v1/events", f.handleEvents)
 	mux.HandleFunc("GET /v1/images", f.handleImages)
 	mux.HandleFunc("GET /v1/containers", f.handleContainers)
 	mux.HandleFunc("GET /v1/containers/{ref}", f.handleContainer)
@@ -319,6 +321,110 @@ func (f *fixture) handleSystemDf(w http.ResponseWriter, r *http.Request) {
 			"buildCache":      12,
 			"buildCacheBytes": int64(430) * 1024 * 1024,
 		},
+	})
+}
+
+func fixtureEvent(
+	now time.Time,
+	ago time.Duration,
+	eventType, action, actorID, actorName, image string,
+	extra map[string]string,
+) map[string]any {
+	when := now.Add(-ago)
+	attrs := map[string]string{}
+	for key, value := range extra {
+		attrs[key] = value
+	}
+	if actorName != "" {
+		attrs["name"] = actorName
+	}
+	if image != "" {
+		attrs["image"] = image
+	}
+	return map[string]any{
+		"type":       eventType,
+		"action":     action,
+		"actorId":    actorID,
+		"actorName":  actorName,
+		"image":      image,
+		"scope":      "local",
+		"time":       when.Unix(),
+		"timeNano":   when.UnixNano(),
+		"attributes": attrs,
+	}
+}
+
+func fixtureDockerEvents(now time.Time) []map[string]any {
+	return []map[string]any{
+		fixtureEvent(now, 25*time.Second, "container", "start", webID, "web", "ghcr.io/example/web:2.4", map[string]string{
+			"com.docker.compose.project": "demo-app",
+			"com.docker.compose.service": "web",
+		}),
+		fixtureEvent(now, 28*time.Second, "container", "start", apiID, "api", "ghcr.io/example/api:2.4", map[string]string{
+			"com.docker.compose.project": "demo-app",
+			"com.docker.compose.service": "api",
+		}),
+		fixtureEvent(now, 31*time.Second, "container", "start", dbID, "db", "postgres:17-alpine", map[string]string{
+			"com.docker.compose.project": "demo-app",
+			"com.docker.compose.service": "db",
+		}),
+		fixtureEvent(now, 6*time.Minute, "network", "connect", "net-demo-default", "demo_default", "", map[string]string{
+			"container":                  "api",
+			"com.docker.compose.project": "demo-app",
+		}),
+		fixtureEvent(now, 14*time.Minute, "image", "pull", "sha256:333333333333", "postgres:17-alpine", "postgres:17-alpine", nil),
+		fixtureEvent(now, 21*time.Minute, "volume", "create", "vol-demo-pgdata", "demo-app_pgdata", "", map[string]string{
+			"com.docker.compose.project": "demo-app",
+		}),
+		fixtureEvent(now, 38*time.Minute, "container", "die", backupID, "backup", "alpine:3.20", map[string]string{
+			"exitCode": "0",
+		}),
+		fixtureEvent(now, 42*time.Minute, "container", "stop", backupID, "backup", "alpine:3.20", nil),
+		fixtureEvent(now, 47*time.Minute, "image", "tag", "sha256:111111111111", "ghcr.io/example/web:2.4", "ghcr.io/example/web:2.4", nil),
+		fixtureEvent(now, 3*time.Hour, "container", "create", toolsID, "tools-runner", "alpine:3.20", map[string]string{
+			"com.docker.compose.project": "scratch",
+			"com.docker.compose.service": "runner",
+		}),
+		fixtureEvent(now, 7*time.Hour, "image", "pull", "sha256:555555555555", "alpine:3.20", "alpine:3.20", nil),
+	}
+}
+
+func (f *fixture) handleEvents(w http.ResponseWriter, r *http.Request) {
+	const (
+		fixtureDefaultWindowSeconds = 2 * 60 * 60
+		fixtureDefaultLimit         = 150
+		fixtureMaxLimit             = 500
+	)
+	now := time.Now()
+	until := now.Unix()
+	since := until - fixtureDefaultWindowSeconds
+	q := r.URL.Query()
+	if raw := strings.TrimSpace(q.Get("since")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 0 {
+			since = n
+		}
+	}
+	limit := fixtureDefaultLimit
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= fixtureMaxLimit {
+			limit = n
+		}
+	}
+	all := fixtureDockerEvents(now)
+	out := make([]map[string]any, 0, len(all))
+	for _, event := range all {
+		ts, _ := event["time"].(int64)
+		if ts >= since && ts <= until {
+			out = append(out, event)
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"events": out,
+		"since":  since,
+		"until":  until,
 	})
 }
 

@@ -67,6 +67,7 @@ func (b *bridge) registerRoutes(mux *http.ServeMux) {
 	b.registerResourceRoutes(mux)
 	b.registerNetworkRoutes(mux)
 	b.registerSystemRoutes(mux)
+	b.registerEventRoutes(mux)
 	b.registerFileRoutes(mux)
 }
 

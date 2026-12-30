@@ -6,7 +6,7 @@ No QEMU, emulation, or binary translation is involved.
 
 ## Features
 
-- **Docker Engine** — real `dockerd` on `linux/arm64`, managed by a foreground service.
+- **Docker Engine** — real `dockerd` on `linux/arm64`, managed by a foreground service, with recent Docker activity/events, disk usage, pruning and diagnostics.
 - **Resources** — images (pull, build, save/load tar, push), containers (shell, one-off exec, files, changes, export, logs, monitor, state filters and bulk actions), Compose projects (with bulk actions), volumes, and networks (including static IPv4) in one tab, plus an in-app Docker file browser with edit/upload/export support.
 - **Assistant** — optional OpenCode, Codex, or Claude container with workspace access and full Docker access; resource cards can open an assistant with the selected resource's context, and OpenCode includes old-session cleanup that keeps credentials under `/root`.
 - **Terminal** — tabbed WebSocket PTY shells and live streaming container/Compose logs in xterm.js, with touch/mouse controls, pause/resume tail, timestamps, scrollback, fullscreen, and adjustable font size.

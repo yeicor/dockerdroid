@@ -761,6 +761,13 @@ class EngineApi(val handshake: Handshake) {
         )
     }
 
+    fun events(sinceSeconds: Long = 0L, limit: Int = 150): List<DockerEvent> {
+        val q = StringBuilder("?limit=${limit.coerceIn(1, 500)}")
+        if (sinceSeconds > 0L) q.append("&since=$sinceSeconds")
+        val resp = JSONObject(request("GET", "/v1/events$q", timeoutMs = 15_000))
+        return parseDockerEvents(resp)
+    }
+
     fun pruneBuildCache(all: Boolean = false, keepStorageBytes: Long = 0L): BuildPruneResult {
         val body = JSONObject().put("all", all)
         if (keepStorageBytes > 0) body.put("keepStorageBytes", keepStorageBytes)
