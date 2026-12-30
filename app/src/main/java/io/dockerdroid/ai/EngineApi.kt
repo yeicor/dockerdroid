@@ -112,6 +112,15 @@ data class ContainerInfo(
     val extraHosts: List<String> = emptyList(),
     val dns: List<String> = emptyList(),
     val sysctls: Map<String, String> = emptyMap(),
+    val tmpfs: Map<String, String> = emptyMap(),
+    val devices: List<String> = emptyList(),
+    val securityOpt: List<String> = emptyList(),
+    val ipcMode: String = "",
+    val pidMode: String = "",
+    val utsMode: String = "",
+    val shmSizeBytes: Long = 0,
+    val stopSignal: String = "",
+    val stopTimeout: Int = 0,
     val entrypoint: List<String> = emptyList(),
     val cmd: List<String> = emptyList(),
 ) {
@@ -150,6 +159,19 @@ data class ImagePushResult(
 data class ImageLoadResult(
     val output: String,
     val loaded: List<String>,
+)
+
+data class ImageImportResult(
+    val image: ImageInfo,
+    val output: String,
+)
+
+data class ImageSearchResult(
+    val name: String,
+    val description: String,
+    val starCount: Long,
+    val isOfficial: Boolean,
+    val isAutomated: Boolean,
 )
 
 data class ContainerChange(
@@ -393,13 +415,20 @@ private fun parseHandshake(text: String): Handshake {
 }
 
 private fun parseImage(o: JSONObject): ImageInfo {
-    val p = o.optJSONObject("platform")
-    val os = p?.str("os", "linux") ?: "linux"
-    val arch = p?.str("architecture", "") ?: ""
+    val rawPlatform = o.opt("platform")
+    val platformText = when (rawPlatform) {
+        is String -> rawPlatform.trim()
+        is JSONObject -> {
+            val osName = rawPlatform.str("os", "linux")
+            val arch = rawPlatform.str("architecture")
+            if (arch.isBlank()) osName else "$osName/$arch"
+        }
+        else -> ""
+    }
     return ImageInfo(
         id = o.str("id"),
         repoTags = o.arrayVal("repoTags").strings(),
-        platform = if (arch.isNullOrBlank()) os else "$os/$arch",
+        platform = platformText.ifBlank { "linux" },
         size = o.longVal("size"),
         created = o.str("created"),
         source = o.str("source"),
@@ -500,6 +529,15 @@ private fun parseContainer(o: JSONObject): ContainerInfo {
         extraHosts = o.arrayVal("extraHosts").strings(),
         dns = o.arrayVal("dns").strings(),
         sysctls = parseStringMap(o.optJSONObject("sysctls")),
+        tmpfs = parseStringMap(o.optJSONObject("tmpfs")),
+        devices = o.arrayVal("devices").strings(),
+        securityOpt = o.arrayVal("securityOpt").strings(),
+        ipcMode = o.str("ipcMode"),
+        pidMode = o.str("pidMode"),
+        utsMode = o.str("utsMode"),
+        shmSizeBytes = o.longVal("shmSizeBytes"),
+        stopSignal = o.str("stopSignal"),
+        stopTimeout = o.optInt("stopTimeout", 0),
         entrypoint = entry?.strings().orEmpty(),
         cmd = cmd?.strings().orEmpty(),
     )
@@ -930,6 +968,66 @@ class EngineApi(val handshake: Handshake) {
         return parseImage(resp.getJSONObject("image"))
     }
 
+    fun searchImages(term: String, limit: Int = 25): List<ImageSearchResult> {
+        val resp = JSONObject(
+            request(
+                "GET",
+                "/v1/images/search?term=${seg(term)}&limit=${limit.coerceIn(1, 100)}",
+                timeoutMs = 45_000,
+            )
+        )
+        val arr = resp.arrayVal("results")
+        val out = ArrayList<ImageSearchResult>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val name = item.str("name")
+            if (name.isBlank()) continue
+            out.add(
+                ImageSearchResult(
+                    name = name,
+                    description = item.str("description"),
+                    starCount = item.longVal("starCount"),
+                    isOfficial = item.boolVal("isOfficial"),
+                    isAutomated = item.boolVal("isAutomated"),
+                )
+            )
+        }
+        return out
+    }
+
+    fun importImage(
+        repo: String,
+        tag: String = "latest",
+        message: String = "",
+        input: java.io.InputStream,
+    ): ImageImportResult {
+        val query = buildString {
+            append("/v1/images/import?repo=${seg(repo)}&tag=${seg(tag)}")
+            if (message.isNotBlank()) append("&message=${seg(message)}")
+        }
+        val conn = open(query, "POST", 900_000)
+        conn.setRequestProperty("Content-Type", "application/x-tar")
+        conn.setRequestProperty("Accept", "application/json")
+        try {
+            conn.doOutput = true
+            conn.setChunkedStreamingMode(64 * 1024)
+            conn.outputStream.use { out -> input.copyTo(out, 64 * 1024) }
+            val o = JSONObject(finish(conn))
+            return ImageImportResult(
+                image = parseImage(o.getJSONObject("image")),
+                output = o.str("output"),
+            )
+        } catch (e: EngineApiException) {
+            throw e
+        } catch (e: IOException) {
+            try {
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+            throw e
+        }
+    }
+
     fun buildImage(
         tags: List<String>,
         context: String = "/workspace",
@@ -939,6 +1037,7 @@ class EngineApi(val handshake: Handshake) {
         noCache: Boolean = false,
         pull: Boolean = false,
         load: Boolean = true,
+        labels: Map<String, String> = emptyMap(),
     ): String {
         val body = JSONObject()
             .put("context", context)
@@ -952,6 +1051,11 @@ class EngineApi(val handshake: Handshake) {
             val args = JSONObject()
             for ((key, value) in buildArgs) args.put(key, value)
             body.put("buildArgs", args)
+        }
+        if (labels.isNotEmpty()) {
+            val labelObj = JSONObject()
+            for ((key, value) in labels) labelObj.put(key, value)
+            body.put("labels", labelObj)
         }
         val resp = JSONObject(request("POST", "/v1/images/build", body, timeoutMs = 1_200_000))
         return resp.str("output")
@@ -1199,6 +1303,21 @@ class EngineApi(val handshake: Handshake) {
             request("POST", "/v1/compose/projects/${seg(name)}/down", body, timeoutMs = 600_000)
         ).str("output")
     }
+
+    fun composeValidate(name: String): String =
+        JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/validate", JSONObject(), timeoutMs = 120_000)
+        ).str("output")
+
+    fun composeValidateContent(content: String): String =
+        JSONObject(
+            request(
+                "POST",
+                "/v1/compose/validate",
+                JSONObject().put("content", content),
+                timeoutMs = 120_000,
+            )
+        ).str("output")
 
     fun composeRestart(name: String): String =
         JSONObject(

@@ -127,6 +127,9 @@ class AssistantUpdatesTest {
     @Test
     fun injectsPromptIntoProviderCommands() {
         val opencode = AssistantPresets.forProvider(AssistantProvider.OPENCODE)!!
+        assertEquals(AppPrefs.DEFAULT_OPENCODE_IMAGE, opencode.defaultImage)
+        assertTrue(opencode.defaultImage.startsWith("ghcr.io/anomalyco/opencode:"))
+        assertFalse(opencode.defaultImage.endsWith(":latest"))
         assertEquals(listOf("opencode"), assistantTuiCommand(opencode, null))
         assertEquals(listOf("opencode"), assistantTuiCommand(opencode, "  "))
         assertEquals(
@@ -135,9 +138,11 @@ class AssistantUpdatesTest {
         )
 
         val codex = AssistantPresets.forProvider(AssistantProvider.CODEX)!!
+        assertTrue(codex.defaultImage.endsWith(":latest"))
         assertEquals(listOf("codex", "--", "Review"), assistantTuiCommand(codex, "Review"))
 
         val claude = AssistantPresets.forProvider(AssistantProvider.CLAUDE)!!
+        assertEquals("node:latest", claude.defaultImage)
         assertTrue(claude.tuiCmd.last() == "claude")
         assertEquals(
             claude.tuiCmd + listOf("--", "Review"),

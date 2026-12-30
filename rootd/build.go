@@ -40,6 +40,7 @@ type buildImageRequest struct {
 	Dockerfile string            `json:"dockerfile"`
 	Tags       []string          `json:"tags"`
 	BuildArgs  map[string]string `json:"buildArgs,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
 	Target     string            `json:"target,omitempty"`
 	NoCache    bool              `json:"noCache,omitempty"`
 	Pull       bool              `json:"pull,omitempty"`
@@ -115,6 +116,20 @@ func normalizeBuildRequest(req *buildImageRequest) error {
 	}
 	req.BuildArgs = args
 
+	if len(req.Labels) > maxBuildArgs {
+		return fmt.Errorf("too many build labels (max %d)", maxBuildArgs)
+	}
+	labels, err := normalizeKeyValues(req.Labels)
+	if err != nil {
+		return fmt.Errorf("build label: %w", err)
+	}
+	for key, value := range labels {
+		if strings.ContainsRune(value, 0) || len(value) > maxBuildArgValueLen {
+			return fmt.Errorf("invalid value for build label %s", key)
+		}
+	}
+	req.Labels = labels
+
 	target := strings.TrimSpace(req.Target)
 	if len(target) > maxBuildTargetLen || (target != "" && !buildTargetRe.MatchString(target)) {
 		return fmt.Errorf("invalid build target: %s", target)
@@ -185,6 +200,14 @@ func buildxArgs(req buildImageRequest, dockerfileRel string) []string {
 	sort.Strings(keys)
 	for _, key := range keys {
 		args = append(args, "--build-arg", key+"="+req.BuildArgs[key])
+	}
+	labelKeys := make([]string, 0, len(req.Labels))
+	for key := range req.Labels {
+		labelKeys = append(labelKeys, key)
+	}
+	sort.Strings(labelKeys)
+	for _, key := range labelKeys {
+		args = append(args, "--label", key+"="+req.Labels[key])
 	}
 	if req.Target != "" {
 		args = append(args, "--target", req.Target)

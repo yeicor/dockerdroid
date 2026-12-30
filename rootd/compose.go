@@ -49,6 +49,7 @@ func (b *bridge) registerComposeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/compose/projects", b.handleComposeList)
 	mux.HandleFunc("GET /v1/compose/projects/{name}", b.handleComposeGet)
 	mux.HandleFunc("PUT /v1/compose/projects/{name}", b.handleComposeSave)
+	mux.HandleFunc("POST /v1/compose/validate", b.handleComposeValidateContent)
 	mux.HandleFunc("DELETE /v1/compose/projects/{name}", b.handleComposeDelete)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/up", b.handleComposeUp)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/down", b.handleComposeDown)
@@ -58,6 +59,7 @@ func (b *bridge) registerComposeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/compose/projects/{name}/unpause", b.handleComposeUnpause)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/pull", b.handleComposePull)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/scale", b.handleComposeScale)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/validate", b.handleComposeValidate)
 	mux.HandleFunc("GET /v1/compose/projects/{name}/logs", b.handleComposeLogs)
 }
 
@@ -837,6 +839,97 @@ func (b *bridge) handleComposeScale(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"output": out, "service": service, "replicas": replicas})
+}
+
+func (b *bridge) handleComposeValidateContent(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Content string `json:"content"`
+		Yaml    string `json:"yaml"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	content := req.Content
+	if content == "" {
+		content = req.Yaml
+	}
+	if strings.TrimSpace(content) == "" {
+		writeErr(w, http.StatusBadRequest, "compose file is required")
+		return
+	}
+	if strings.ContainsRune(content, 0) {
+		writeErr(w, http.StatusBadRequest, "compose file contains invalid characters")
+		return
+	}
+	if len(content) > maxComposeFileBytes {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("compose file exceeds %d KiB", maxComposeFileBytes/1024))
+		return
+	}
+	if err := os.MkdirAll(composeDir, 0o700); err != nil {
+		writeFileErr(w, err)
+		return
+	}
+	_ = os.Chmod(composeDir, 0o700)
+	tmp, err := os.CreateTemp(composeDir, ".validate-*.yaml")
+	if err != nil {
+		writeFileErr(w, err)
+		return
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.WriteString(content); err != nil {
+		_ = tmp.Close()
+		writeFileErr(w, err)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		writeFileErr(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	out, err := b.runCompose(ctx, "validate", tmpName, "config", "--quiet")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(out) == "" {
+		out = "Compose file is valid."
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out, "valid": true})
+}
+
+func (b *bridge) handleComposeValidate(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	if file == "" {
+		writeErr(w, http.StatusBadRequest, "compose file not found for this project")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	out, err := b.runCompose(ctx, name, file, "config", "--quiet")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(out) == "" {
+		out = "Compose file is valid."
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out, "valid": true})
 }
 
 func (b *bridge) handleComposeLogs(w http.ResponseWriter, r *http.Request) {

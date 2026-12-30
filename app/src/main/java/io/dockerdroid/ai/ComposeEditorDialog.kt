@@ -123,7 +123,9 @@ fun ComposeEditorDialog(
     var content by remember { mutableStateOf(state.content) }
     var startAfterSave by remember { mutableStateOf(!state.editing) }
     var busy by remember { mutableStateOf(false) }
+    var validateBusy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var validationNotice by remember { mutableStateOf<String?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
     val normalizedName = name.trim()
     val nameValid = composeNameRegex.matches(normalizedName)
@@ -132,7 +134,7 @@ fun ComposeEditorDialog(
     val contentTooLarge = byteCount > MAX_COMPOSE_BYTES
 
     fun requestDismiss() {
-        if (busy) return
+        if (busy || validateBusy) return
         if (name != state.name || content != state.content) {
             confirmDiscard = true
         } else {
@@ -149,6 +151,7 @@ fun ComposeEditorDialog(
                         projectNameFromFileName(displayNameForUri(context, uri))
                     }
                     content = text
+                    validationNotice = null
                     if (!state.editing && name.isBlank() && importedName.isNotBlank()) {
                         name = importedName
                     }
@@ -201,8 +204,32 @@ fun ComposeEditorDialog(
                         )
                     }
                     CompactAction(
+                        text = if (validateBusy) "Validating…" else "Validate",
+                        enabled = !busy && !validateBusy && content.isNotBlank() && !contentTooLarge,
+                        color = AccentBlue,
+                        onClick = {
+                            scope.launch {
+                                validateBusy = true
+                                error = null
+                                validationNotice = null
+                                try {
+                                    val output = withContext(Dispatchers.IO) {
+                                        api.composeValidateContent(content)
+                                    }
+                                    validationNotice = output.ifBlank { "Compose file is valid." }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    error = e.message ?: e.toString()
+                                } finally {
+                                    validateBusy = false
+                                }
+                            }
+                        },
+                    )
+                    CompactAction(
                         text = "Import",
-                        enabled = !busy,
+                        enabled = !busy && !validateBusy,
                         color = AccentBlue,
                         onClick = { importLauncher.launch(arrayOf("*/*")) },
                     )
@@ -238,18 +265,22 @@ fun ComposeEditorDialog(
                         composeTemplates.forEach { (label, yaml) ->
                             CompactAction(
                                 text = label,
-                                enabled = !busy,
+                                enabled = !busy && !validateBusy,
                                 color = AccentBlue,
-                                onClick = { content = yaml },
+                                onClick = {
+                                    content = yaml
+                                    validationNotice = null
+                                },
                             )
                         }
                     }
                 }
 
-                if (busy) {
+                if (busy || validateBusy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 error?.let { NoticeBanner(it, ErrRed) }
+                validationNotice?.let { NoticeBanner(it, OkGreen) }
 
                 Surface(
                     modifier = Modifier
@@ -278,8 +309,11 @@ fun ComposeEditorDialog(
                         ) {
                             BasicTextField(
                                 value = content,
-                                onValueChange = { content = it },
-                                enabled = !busy,
+                                onValueChange = {
+                                    content = it
+                                    validationNotice = null
+                                },
+                                enabled = !busy && !validateBusy,
                                 textStyle = TextStyle(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
@@ -323,10 +357,10 @@ fun ComposeEditorDialog(
                     )
                     OutlinedButton(
                         onClick = { requestDismiss() },
-                        enabled = !busy,
+                        enabled = !busy && !validateBusy,
                     ) { Text("Cancel", fontSize = 12.sp) }
                     Button(
-                        enabled = !busy && normalizedName.isNotEmpty() && nameValid &&
+                        enabled = !busy && !validateBusy && normalizedName.isNotEmpty() && nameValid &&
                             content.isNotBlank() && !contentTooLarge,
                         onClick = {
                             scope.launch {

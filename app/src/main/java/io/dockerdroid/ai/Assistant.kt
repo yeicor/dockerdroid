@@ -84,8 +84,7 @@ object AssistantPresets {
         )
         AssistantProvider.CLAUDE -> AssistantPreset(
             provider = provider,
-            // renovate: datasource=docker depName=node
-            defaultImage = "node:22-bookworm-slim",
+            defaultImage = AppPrefs.DEFAULT_CLAUDE_IMAGE,
             defaultName = "claude",
             volumeName = "claude-root",
             defaultWorkspaceName = "claude",

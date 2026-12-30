@@ -425,6 +425,15 @@ type createContainerRequest struct {
 	ExtraHosts         []string          `json:"extraHosts"`
 	Dns                []string          `json:"dns"`
 	Sysctls            map[string]string `json:"sysctls"`
+	Tmpfs              map[string]string `json:"tmpfs"`
+	Devices            []string          `json:"devices"`
+	SecurityOpt        []string          `json:"securityOpt"`
+	IpcMode            string            `json:"ipcMode"`
+	PidMode            string            `json:"pidMode"`
+	UtsMode            string            `json:"utsMode"`
+	ShmSizeBytes       int64             `json:"shmSizeBytes"`
+	StopSignal         string            `json:"stopSignal"`
+	StopTimeout        int               `json:"stopTimeout"`
 }
 
 var capabilityRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
@@ -622,6 +631,49 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "sysctls: "+err.Error())
 		return
 	}
+	tmpfs, err := normalizeTmpfs(req.Tmpfs)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "tmpfs: "+err.Error())
+		return
+	}
+	devices, err := normalizeDevices(req.Devices)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "devices: "+err.Error())
+		return
+	}
+	securityOpts, err := normalizeSecurityOpts(req.SecurityOpt)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "securityOpt: "+err.Error())
+		return
+	}
+	ipcMode, err := normalizeNamespaceMode("ipcMode", req.IpcMode)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	pidMode, err := normalizeNamespaceMode("pidMode", req.PidMode)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	utsMode, err := normalizeNamespaceMode("utsMode", req.UtsMode)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	stopSignal, err := normalizeStopSignal(req.StopSignal)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.ShmSizeBytes < 0 {
+		writeErr(w, http.StatusBadRequest, "shared memory size cannot be negative")
+		return
+	}
+	if req.StopTimeout < 0 || req.StopTimeout > 86400 {
+		writeErr(w, http.StatusBadRequest, "stop timeout must be between 0 and 86400 seconds")
+		return
+	}
 	if req.MemoryBytes < 0 {
 		writeErr(w, http.StatusBadRequest, "memory limit cannot be negative")
 		return
@@ -722,6 +774,27 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if len(sysctls) > 0 {
 		hostConfig["Sysctls"] = sysctls
 	}
+	if len(tmpfs) > 0 {
+		hostConfig["Tmpfs"] = tmpfs
+	}
+	if len(devices) > 0 {
+		hostConfig["Devices"] = devices
+	}
+	if len(securityOpts) > 0 {
+		hostConfig["SecurityOpt"] = securityOpts
+	}
+	if ipcMode != "" {
+		hostConfig["IpcMode"] = ipcMode
+	}
+	if pidMode != "" {
+		hostConfig["PidMode"] = pidMode
+	}
+	if utsMode != "" {
+		hostConfig["UTSMode"] = utsMode
+	}
+	if req.ShmSizeBytes > 0 {
+		hostConfig["ShmSize"] = req.ShmSizeBytes
+	}
 	body := map[string]any{
 		"Image":      req.Image,
 		"Tty":        req.Tty,
@@ -729,6 +802,12 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		"Env":        env,
 		"Labels":     labels,
 		"HostConfig": hostConfig,
+	}
+	if stopSignal != "" {
+		body["StopSignal"] = stopSignal
+	}
+	if req.StopTimeout > 0 {
+		body["StopTimeout"] = req.StopTimeout
 	}
 	if len(exposedPorts) > 0 {
 		body["ExposedPorts"] = exposedPorts
@@ -1112,6 +1191,50 @@ type execRequest struct {
 	User      string   `json:"user"`
 }
 
+func normalizeExecRequest(req *execRequest) error {
+	if len(req.Cmd) == 0 {
+		return errors.New("cmd is required")
+	}
+	if len(req.Cmd) > maxExecRunArgs {
+		return fmt.Errorf("too many command arguments (max %d)", maxExecRunArgs)
+	}
+	for i, arg := range req.Cmd {
+		if strings.ContainsRune(arg, 0) || len(arg) > maxExecArgLen {
+			return fmt.Errorf("invalid command argument %d", i)
+		}
+	}
+	req.Workdir = strings.TrimSpace(req.Workdir)
+	if req.Workdir != "" {
+		if len(req.Workdir) > 1024 || strings.ContainsAny(req.Workdir, "\x00\r\n") ||
+			!strings.HasPrefix(req.Workdir, "/") {
+			return errors.New("workdir must be an absolute path")
+		}
+	}
+	req.User = strings.TrimSpace(req.User)
+	if strings.ContainsAny(req.User, "\x00\r\n") || len(req.User) > 128 {
+		return errors.New("invalid user")
+	}
+	if len(req.Env) > maxExecEnvEntries {
+		return fmt.Errorf("too many environment entries (max %d)", maxExecEnvEntries)
+	}
+	env := make([]string, 0, len(req.Env))
+	for _, raw := range req.Env {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		if strings.ContainsAny(entry, "\x00\r\n") || len(entry) > maxExecArgLen {
+			return errors.New("invalid environment entry")
+		}
+		if eq := strings.IndexByte(entry, '='); eq <= 0 {
+			return fmt.Errorf("environment entry must be KEY=VALUE: %s", entry)
+		}
+		env = append(env, entry)
+	}
+	req.Env = env
+	return nil
+}
+
 func (b *bridge) handleContainerExec(w http.ResponseWriter, r *http.Request) {
 	ref := r.PathValue("ref")
 	var req execRequest
@@ -1121,6 +1244,10 @@ func (b *bridge) handleContainerExec(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Cmd) == 0 {
 		writeErr(w, http.StatusBadRequest, "cmd is required")
+		return
+	}
+	if err := normalizeExecRequest(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	body := map[string]any{

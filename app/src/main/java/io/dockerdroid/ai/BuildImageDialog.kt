@@ -61,6 +61,7 @@ fun BuildImageDialog(
     var dockerfile by remember { mutableStateOf("Dockerfile") }
     var tagsText by remember { mutableStateOf("") }
     var argsText by remember { mutableStateOf("") }
+    var labelsText by remember { mutableStateOf("") }
     var target by remember { mutableStateOf("") }
     var noCache by remember { mutableStateOf(false) }
     var pull by remember { mutableStateOf(false) }
@@ -87,6 +88,12 @@ fun BuildImageDialog(
             error = e.message ?: "Invalid build args"
             return
         }
+        val buildLabels = try {
+            parseKeyValueLines(labelsText, "Build labels")
+        } catch (e: IllegalArgumentException) {
+            error = e.message ?: "Invalid build labels"
+            return
+        }
         scope.launch {
             busy = true
             error = null
@@ -98,6 +105,7 @@ fun BuildImageDialog(
                         context = contextPath,
                         dockerfile = dockerfilePath,
                         buildArgs = buildArgs,
+                        labels = buildLabels,
                         target = target.trim(),
                         noCache = noCache,
                         pull = pull,
@@ -161,6 +169,14 @@ fun BuildImageDialog(
                     onValueChange = { argsText = it },
                     label = { Text("Build args") },
                     placeholder = { Text("KEY=value (one per line)") },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = labelsText,
+                    onValueChange = { labelsText = it },
+                    label = { Text("Labels") },
+                    placeholder = { Text("org.opencontainers.image.title=My app (one per line)") },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                 )

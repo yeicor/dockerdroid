@@ -22,6 +22,70 @@ fun parseKeyValueLines(text: String, fieldName: String = "field"): Map<String, S
 }
 
 /**
+ * Parses newline-separated tmpfs mounts in `path[=options]` form. Paths must be
+ * absolute; empty lines are ignored.
+ */
+fun parseTmpfsLines(text: String): Map<String, String> {
+    val out = LinkedHashMap<String, String>()
+    text.lines().forEachIndexed { index, rawLine ->
+        val line = rawLine.trim()
+        if (line.isEmpty()) return@forEachIndexed
+        val sep = line.indexOf('=')
+        val path = (if (sep >= 0) line.substring(0, sep) else line).trim()
+        val options = if (sep >= 0) line.substring(sep + 1).trim() else ""
+        if (!path.startsWith("/") || path.any { it.isWhitespace() }) {
+            throw IllegalArgumentException("Tmpfs line ${index + 1} must be an absolute path")
+        }
+        out[path] = options
+    }
+    return out
+}
+
+/**
+ * Parses newline-separated KEY=VALUE environment entries into the string list
+ * expected by Docker exec APIs.
+ */
+fun parseEnvLines(text: String, fieldName: String = "Environment"): List<String> =
+    parseKeyValueLines(text, fieldName).map { (key, value) -> "$key=$value" }
+
+data class ShellExecOptions(
+    val command: List<String>,
+    val workdir: String,
+    val user: String,
+    val env: List<String>,
+)
+
+/**
+ * Validates the interactive shell/exec form. Commands support quoting; working
+ * directory must be absolute when provided; environment lines use KEY=VALUE.
+ */
+fun parseShellExecOptions(
+    commandText: String,
+    workdir: String = "",
+    user: String = "",
+    envText: String = "",
+): ShellExecOptions {
+    val command = splitCommandTokens(commandText.trim())
+    if (command.isEmpty()) {
+        throw IllegalArgumentException("Command is required")
+    }
+    val normalizedWorkdir = workdir.trim()
+    if (normalizedWorkdir.isNotEmpty() && !normalizedWorkdir.startsWith("/")) {
+        throw IllegalArgumentException("Working directory must be an absolute path")
+    }
+    val normalizedUser = user.trim()
+    if (normalizedUser.any { it == '\n' || it == '\r' || it == '\u0000' }) {
+        throw IllegalArgumentException("Invalid user")
+    }
+    return ShellExecOptions(
+        command = command,
+        workdir = normalizedWorkdir,
+        user = normalizedUser,
+        env = parseEnvLines(envText, "Environment"),
+    )
+}
+
+/**
  * Splits a command string into argv tokens, honoring single quotes, double
  * quotes and backslash escapes. Used for container commands/entrypoints so
  * exec-form commands work on distroless images without forcing a shell.
@@ -255,6 +319,15 @@ data class ContainerCreatePrefill(
     val extraHosts: String,
     val dns: String,
     val sysctls: String,
+    val tmpfs: String = "",
+    val devices: String = "",
+    val securityOpt: String = "",
+    val ipcMode: String = "",
+    val pidMode: String = "",
+    val utsMode: String = "",
+    val shmMb: String = "",
+    val stopSignal: String = "",
+    val stopTimeout: String = "",
     val readOnly: Boolean,
     val autoRemove: Boolean,
     val privileged: Boolean,
@@ -267,8 +340,11 @@ data class ContainerCreatePrefill(
         get() = hostname.isNotBlank() || user.isNotBlank() || labels.isNotBlank() ||
             memoryMb.isNotBlank() || cpuCores.isNotBlank() || capAdd.isNotBlank() ||
             capDrop.isNotBlank() || pidsLimit.isNotBlank() || extraHosts.isNotBlank() ||
-            dns.isNotBlank() || sysctls.isNotBlank() || readOnly || autoRemove ||
-            privileged || initProcess
+            dns.isNotBlank() || sysctls.isNotBlank() || tmpfs.isNotBlank() ||
+            devices.isNotBlank() || securityOpt.isNotBlank() || ipcMode.isNotBlank() ||
+            pidMode.isNotBlank() || utsMode.isNotBlank() || shmMb.isNotBlank() ||
+            stopSignal.isNotBlank() || stopTimeout.isNotBlank() || readOnly ||
+            autoRemove || privileged || initProcess
 }
 
 /**
@@ -295,6 +371,9 @@ fun containerCreatePrefill(c: ContainerInfo): ContainerCreatePrefill {
         .filterNot { it.key.startsWith("com.docker.compose.") }
         .joinToString("\n") { "${it.key}=${it.value}" }
     val sysctls = c.sysctls.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" }
+    val tmpfs = c.tmpfs.toSortedMap().entries.joinToString("\n") { (path, opts) ->
+        if (opts.isBlank()) path else "$path=$opts"
+    }
 
     val policyRaw = c.restartPolicy.substringBefore(":").trim()
     val restartPolicy = when (policyRaw) {
@@ -335,6 +414,19 @@ fun containerCreatePrefill(c: ContainerInfo): ContainerCreatePrefill {
         extraHosts = c.extraHosts.joinToString("\n"),
         dns = c.dns.joinToString(", "),
         sysctls = sysctls,
+        tmpfs = tmpfs,
+        devices = c.devices.joinToString("\n"),
+        securityOpt = c.securityOpt.joinToString("\n"),
+        ipcMode = c.ipcMode,
+        pidMode = c.pidMode,
+        utsMode = c.utsMode,
+        shmMb = if (c.shmSizeBytes > 0) {
+            ((c.shmSizeBytes + 1024 * 1024 - 1) / (1024 * 1024)).toString()
+        } else {
+            ""
+        },
+        stopSignal = c.stopSignal,
+        stopTimeout = if (c.stopTimeout > 0) c.stopTimeout.toString() else "",
         readOnly = c.readOnlyRootfs,
         autoRemove = c.autoRemove,
         privileged = c.privileged,

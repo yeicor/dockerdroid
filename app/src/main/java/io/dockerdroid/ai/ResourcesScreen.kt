@@ -1,5 +1,6 @@
 package io.dockerdroid.ai
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -140,6 +141,9 @@ fun ResourcesScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var showBuild by remember { mutableStateOf(false) }
     var showPrune by remember { mutableStateOf(false) }
+    var showImageSearch by remember { mutableStateOf(false) }
+    var pendingImageImportUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingImageImportName by remember { mutableStateOf("rootfs.tar") }
     var imageTransferBusy by remember { mutableStateOf(false) }
     var pendingImageSave by remember { mutableStateOf<ImageInfo?>(null) }
     var imageDetailsFor by remember { mutableStateOf<ImageInfo?>(null) }
@@ -183,6 +187,7 @@ fun ResourcesScreen(
     var detailVolume by remember { mutableStateOf<VolumeInfo?>(null) }
     var detailNetwork by remember { mutableStateOf<NetworkInfo?>(null) }
     var detailProjectName by remember { mutableStateOf<String?>(null) }
+    var shellFor by remember { mutableStateOf<ContainerInfo?>(null) }
 
     LaunchedEffect(assistantProvider) {
         pullRef = AppPrefs.assistantImage(context, assistantProvider)
@@ -331,6 +336,14 @@ fun ResourcesScreen(
         }
     }
 
+    val importImageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        pendingImageImportUri = uri
+        pendingImageImportName = displayNameForUri(context, uri) ?: "rootfs.tar"
+    }
+
     val saveImageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/x-tar")
     ) { uri ->
@@ -395,33 +408,7 @@ fun ResourcesScreen(
 
     fun openShell(c: ContainerInfo) {
         if (api == null) return
-        scope.launch {
-            busyId = c.id
-            error = null
-            try {
-                val session = withContext(Dispatchers.IO) {
-                    api.exec(
-                        containerId = c.id,
-                        cmd = listOf("/bin/sh"),
-                        tty = true,
-                        openStdin = true,
-                        workdir = "/",
-                    )
-                }
-                TerminalController.open(
-                    wsUrl = api.buildSessionWebSocketUrl(session.id),
-                    label = "shell · ${c.name}",
-                    sessionId = session.id,
-                )
-                onOpenTerminal()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = e.message ?: e.toString()
-            } finally {
-                busyId = null
-            }
-        }
+        shellFor = c
     }
 
     fun runContainerAction(c: ContainerInfo, block: suspend (EngineApi) -> Unit) {
@@ -658,87 +645,6 @@ fun ResourcesScreen(
                 SmallTag(countLabel, AccentBlue)
             }
         }
-        if (api != null) {
-            AdaptiveActions(
-                actions = buildList {
-                    add(
-                        ActionItem(
-                            label = "📂 Files",
-                            enabled = busyId == null && busyProject == null &&
-                                busyVolume == null && busyNetwork == null,
-                            onClick = { openDockerFiles(context) },
-                        )
-                    )
-                    when (section) {
-                        ResourceSection.Images -> {
-                            add(ActionItem(label = "Prune", onClick = { showPrune = true }))
-                            add(ActionItem(label = "Build", onClick = { showBuild = true }))
-                        }
-                        ResourceSection.Containers -> {
-                            add(
-                                ActionItem(
-                                    label = "Prune",
-                                    enabled = busyId == null &&
-                                        containers.any { it.state != "running" },
-                                    onClick = { confirmPruneContainers = true },
-                                )
-                            )
-                            add(
-                                ActionItem(
-                                    label = "New",
-                                    primary = true,
-                                    onClick = {
-                                        createSeed = ""
-                                        createFrom = null
-                                        showCreate = true
-                                    },
-                                )
-                            )
-                        }
-                        ResourceSection.Compose -> add(
-                            ActionItem(
-                                label = "New",
-                                primary = true,
-                                onClick = { editorState = ComposeEditorState("", "", editing = false) },
-                            )
-                        )
-                        ResourceSection.Volumes -> {
-                            add(
-                                ActionItem(
-                                    label = "New",
-                                    primary = true,
-                                    onClick = { showCreateVolume = true },
-                                )
-                            )
-                            add(
-                                ActionItem(
-                                    label = "Prune",
-                                    enabled = busyVolume == null && volumes.any { !it.inUse },
-                                    onClick = { confirmPruneVolumes = true },
-                                )
-                            )
-                        }
-                        ResourceSection.Networks -> {
-                            add(
-                                ActionItem(
-                                    label = "New",
-                                    primary = true,
-                                    onClick = { showCreateNetwork = true },
-                                )
-                            )
-                            add(
-                                ActionItem(
-                                    label = "Prune",
-                                    enabled = busyNetwork == null &&
-                                        networks.any { !it.builtin && it.usedBy.isEmpty() },
-                                    onClick = { confirmPruneNetworks = true },
-                                )
-                            )
-                        }
-                    }
-                },
-            )
-        }
         (loadError ?: error)?.let { NoticeBanner(it, ErrRed) }
         message?.let { NoticeBanner(it, OkGreen) }
         if (api == null) {
@@ -807,30 +713,106 @@ fun ResourcesScreen(
             }
         }
 
-        OutlinedTextField(
-            value = filterQuery,
-            onValueChange = { filterQuery = it },
-            singleLine = true,
-            placeholder = {
-                Text(
-                    text = section.filterHint,
-                    fontSize = 12.sp,
-                )
-            },
-            textStyle = TextStyle(fontSize = 13.sp),
-            shape = MaterialTheme.shapes.small,
-            trailingIcon = if (filterQuery.isNotEmpty()) {
-                {
-                    TextButton(
-                        onClick = { filterQuery = "" },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) { Text("Clear", fontSize = 11.sp) }
-                }
-            } else {
-                null
-            },
+        Row(
             modifier = Modifier.fillMaxWidth(),
-        )
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = section.filterHint,
+                        fontSize = 12.sp,
+                    )
+                },
+                textStyle = TextStyle(fontSize = 13.sp),
+                shape = MaterialTheme.shapes.small,
+                trailingIcon = if (filterQuery.isNotEmpty()) {
+                    {
+                        TextButton(
+                            onClick = { filterQuery = "" },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) { Text("Clear", fontSize = 11.sp) }
+                    }
+                } else {
+                    null
+                },
+                modifier = Modifier.weight(1f),
+            )
+            when (section) {
+                ResourceSection.Images -> {
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_build,
+                        contentDescription = "Build image",
+                        color = AccentBlue,
+                        onClick = { showBuild = true },
+                    )
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_prune,
+                        contentDescription = "Prune images",
+                        onClick = { showPrune = true },
+                    )
+                }
+                ResourceSection.Containers -> {
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_add,
+                        contentDescription = "New container",
+                        color = AccentBlue,
+                        onClick = {
+                            createSeed = ""
+                            createFrom = null
+                            showCreate = true
+                        },
+                    )
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_prune,
+                        contentDescription = "Prune containers",
+                        enabled = busyId == null && containers.any { it.state != "running" },
+                        onClick = { confirmPruneContainers = true },
+                    )
+                }
+                ResourceSection.Compose -> {
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_add,
+                        contentDescription = "New compose project",
+                        color = AccentBlue,
+                        onClick = { editorState = ComposeEditorState("", "", editing = false) },
+                    )
+                }
+                ResourceSection.Volumes -> {
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_add,
+                        contentDescription = "New volume",
+                        color = AccentBlue,
+                        onClick = { showCreateVolume = true },
+                    )
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_prune,
+                        contentDescription = "Prune volumes",
+                        enabled = busyVolume == null && volumes.any { !it.inUse },
+                        onClick = { confirmPruneVolumes = true },
+                    )
+                }
+                ResourceSection.Networks -> {
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_add,
+                        contentDescription = "New network",
+                        color = AccentBlue,
+                        onClick = { showCreateNetwork = true },
+                    )
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_prune,
+                        contentDescription = "Prune networks",
+                        enabled = busyNetwork == null &&
+                            networks.any { !it.builtin && it.usedBy.isEmpty() },
+                        onClick = { confirmPruneNetworks = true },
+                    )
+                }
+            }
+        }
 
         if (section == ResourceSection.Containers && containers.isNotEmpty()) {
             OverflowRow(spacing = 6.dp) {
@@ -1004,6 +986,12 @@ fun ResourcesScreen(
                             onClick = { doPull() },
                         ),
                         ActionItem(
+                            label = "Search Hub",
+                            color = AccentBlue,
+                            enabled = !pulling && !imageTransferBusy,
+                            onClick = { showImageSearch = true },
+                        ),
+                        ActionItem(
                             label = if (assistantProvider == AssistantProvider.NONE) "OpenCode image"
                             else "${assistantProvider.label} image",
                             enabled = !pulling && !imageTransferBusy,
@@ -1015,6 +1003,16 @@ fun ResourcesScreen(
                             enabled = !pulling && !imageTransferBusy,
                             onClick = {
                                 loadImageLauncher.launch(
+                                    arrayOf("application/x-tar", "application/octet-stream", "*/*")
+                                )
+                            },
+                        ),
+                        ActionItem(
+                            label = "Import rootfs",
+                            color = AccentBlue,
+                            enabled = !pulling && !imageTransferBusy,
+                            onClick = {
+                                importImageLauncher.launch(
                                     arrayOf("application/x-tar", "application/octet-stream", "*/*")
                                 )
                             },
@@ -2016,6 +2014,20 @@ fun ResourcesScreen(
         }
     }
 
+    shellFor?.let { target ->
+        if (api != null) {
+            ContainerShellDialog(
+                api = api,
+                container = target,
+                onDismiss = { shellFor = null },
+                onOpened = {
+                    shellFor = null
+                    onOpenTerminal()
+                },
+            )
+        }
+    }
+
     if (showBuild && api != null) {
         BuildImageDialog(
             api = api,
@@ -2052,6 +2064,21 @@ fun ResourcesScreen(
                 api = api,
                 image = img,
                 onDismiss = { imageDetailsFor = null },
+                onRun = {
+                    imageDetailsFor = null
+                    createSeed = img.repoTags.firstOrNull() ?: img.id
+                    createFrom = null
+                    showCreate = true
+                },
+                onTag = {
+                    imageDetailsFor = null
+                    tagForImage = img
+                },
+                onRemove = {
+                    imageDetailsFor = null
+                    pendingImageForce = false
+                    pendingImageRemove = img
+                },
                 onAssistant = if (assistantReady) {
                     {
                         imageDetailsFor = null
@@ -3019,6 +3046,15 @@ private fun CreateContainerDialog(
     var extraHosts by remember(prefill) { mutableStateOf(prefill?.extraHosts.orEmpty()) }
     var dns by remember(prefill) { mutableStateOf(prefill?.dns.orEmpty()) }
     var sysctls by remember(prefill) { mutableStateOf(prefill?.sysctls.orEmpty()) }
+    var tmpfs by remember(prefill) { mutableStateOf(prefill?.tmpfs.orEmpty()) }
+    var devices by remember(prefill) { mutableStateOf(prefill?.devices.orEmpty()) }
+    var securityOpt by remember(prefill) { mutableStateOf(prefill?.securityOpt.orEmpty()) }
+    var ipcMode by remember(prefill) { mutableStateOf(prefill?.ipcMode.orEmpty()) }
+    var pidMode by remember(prefill) { mutableStateOf(prefill?.pidMode.orEmpty()) }
+    var utsMode by remember(prefill) { mutableStateOf(prefill?.utsMode.orEmpty()) }
+    var shmMb by remember(prefill) { mutableStateOf(prefill?.shmMb.orEmpty()) }
+    var stopSignal by remember(prefill) { mutableStateOf(prefill?.stopSignal.orEmpty()) }
+    var stopTimeout by remember(prefill) { mutableStateOf(prefill?.stopTimeout.orEmpty()) }
     var readOnly by remember(prefill) { mutableStateOf(prefill?.readOnly ?: false) }
     var autoRemove by remember(prefill) { mutableStateOf(prefill?.autoRemove ?: false) }
     var privileged by remember(prefill) { mutableStateOf(prefill?.privileged ?: false) }
@@ -3276,6 +3312,80 @@ private fun CreateContainerDialog(
                         placeholder = { Text("net.ipv4.ip_forward=1") },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        value = tmpfs,
+                        onValueChange = { tmpfs = it },
+                        label = { Text("Tmpfs mounts (path[=options] per line)") },
+                        placeholder = { Text("/tmp=size=64m,rw") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = devices,
+                        onValueChange = { devices = it },
+                        label = { Text("Devices (host:container[:rwm] per line)") },
+                        placeholder = { Text("/dev/ttyUSB0:/dev/ttyUSB0:rw") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = securityOpt,
+                        onValueChange = { securityOpt = it },
+                        label = { Text("Security options (comma or newline separated)") },
+                        placeholder = { Text("no-new-privileges:true") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = ipcMode,
+                        onValueChange = { ipcMode = it },
+                        label = { Text("IPC mode (optional)") },
+                        placeholder = { Text("host, private, shareable, container:name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = pidMode,
+                        onValueChange = { pidMode = it },
+                        label = { Text("PID mode (optional)") },
+                        placeholder = { Text("host, container:name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = utsMode,
+                        onValueChange = { utsMode = it },
+                        label = { Text("UTS mode (optional)") },
+                        placeholder = { Text("host") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = shmMb,
+                        onValueChange = { shmMb = it.filter(Char::isDigit).take(7) },
+                        label = { Text("Shared memory MB (optional)") },
+                        placeholder = { Text("64") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = stopSignal,
+                            onValueChange = { stopSignal = it },
+                            label = { Text("Stop signal") },
+                            placeholder = { Text("SIGTERM") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = stopTimeout,
+                            onValueChange = { stopTimeout = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Stop timeout s") },
+                            placeholder = { Text("10") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = pullIfMissing, onCheckedChange = { pullIfMissing = it })
                         Text("Pull image if missing", fontSize = 13.sp)
@@ -3364,6 +3474,18 @@ private fun CreateContainerDialog(
                             if (dnsServers.isNotEmpty()) req.put("dns", JSONArray(dnsServers))
                             val sysctlMap = parseKeyValueLines(sysctls, "Sysctls")
                             if (sysctlMap.isNotEmpty()) req.put("sysctls", JSONObject(sysctlMap))
+                            val tmpfsMap = parseTmpfsLines(tmpfs)
+                            if (tmpfsMap.isNotEmpty()) req.put("tmpfs", JSONObject(tmpfsMap))
+                            val deviceList = parseStringList(devices)
+                            if (deviceList.isNotEmpty()) req.put("devices", JSONArray(deviceList))
+                            val securityList = parseStringList(securityOpt)
+                            if (securityList.isNotEmpty()) req.put("securityOpt", JSONArray(securityList))
+                            if (ipcMode.isNotBlank()) req.put("ipcMode", ipcMode.trim())
+                            if (pidMode.isNotBlank()) req.put("pidMode", pidMode.trim())
+                            if (utsMode.isNotBlank()) req.put("utsMode", utsMode.trim())
+                            shmMb.toLongOrNull()?.let { if (it > 0) req.put("shmSizeBytes", it * 1024 * 1024) }
+                            if (stopSignal.isNotBlank()) req.put("stopSignal", stopSignal.trim())
+                            stopTimeout.toIntOrNull()?.let { if (it > 0) req.put("stopTimeout", it) }
                             val bindList = binds.lines().map { it.trim() }.filter { it.isNotEmpty() }
                             if (bindList.isNotEmpty()) req.put("binds", JSONArray(bindList))
                             val portList = ports.lines().map { it.trim() }.filter { it.isNotEmpty() }

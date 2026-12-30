@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -42,9 +43,11 @@ type imageDetail struct {
 func (b *bridge) registerImageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/images/inspect", b.handleImageInspect)
 	mux.HandleFunc("GET /v1/images/history", b.handleImageHistory)
+	mux.HandleFunc("GET /v1/images/search", b.handleImageSearch)
 	mux.HandleFunc("POST /v1/images/tag", b.handleImageTag)
 	mux.HandleFunc("GET /v1/images/save", b.handleImageSave)
 	mux.HandleFunc("POST /v1/images/load", b.handleImagesLoad)
+	mux.HandleFunc("POST /v1/images/import", b.handleImagesImport)
 	mux.HandleFunc("POST /v1/images/prune", b.handleImagePrune)
 	mux.HandleFunc("POST /v1/images/push", b.handleImagesPush)
 }
@@ -159,6 +162,137 @@ func (b *bridge) handleImagesLoad(w http.ResponseWriter, r *http.Request) {
 		"output": output,
 		"loaded": loaded,
 	})
+}
+
+func (b *bridge) handleImagesImport(w http.ResponseWriter, r *http.Request) {
+	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
+	tag := strings.TrimSpace(r.URL.Query().Get("tag"))
+	if tag == "" {
+		tag = "latest"
+	}
+	repo, tag, err := splitImageTagTarget(repo + ":" + tag)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	message := strings.TrimSpace(r.URL.Query().Get("message"))
+	if len(message) > 1024 || strings.ContainsRune(message, 0) {
+		writeErr(w, http.StatusBadRequest, "invalid import message")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+	q := url.Values{}
+	q.Set("fromSrc", "-")
+	q.Set("repo", repo)
+	q.Set("tag", tag)
+	if message != "" {
+		q.Set("message", message)
+	}
+	body := http.MaxBytesReader(w, r.Body, maxImageLoadBytes)
+	resp, err := b.d.doRaw(ctx, "POST", "/images/create?"+q.Encode(), body, map[string]string{
+		"Content-Type": "application/x-tar",
+	})
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+		writeDockerErr(w, &dockerStatusError{Status: resp.StatusCode, Message: dockerErrorMessage(data, resp.StatusCode)})
+		return
+	}
+	output, _, err := parseImageLoadStream(resp.Body)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	ref := repo + ":" + tag
+	writeJSON(w, http.StatusOK, map[string]any{
+		"image":  b.imageInfo(ref),
+		"output": output,
+		"status": "imported",
+	})
+}
+
+func mapImageSearchResult(raw map[string]any) map[string]any {
+	name := asString(raw["name"])
+	if name == "" {
+		name = asString(raw["Name"])
+	}
+	description := asString(raw["description"])
+	if description == "" {
+		description = asString(raw["Description"])
+	}
+	return map[string]any{
+		"name":        name,
+		"description": description,
+		"starCount":   int64(asNum(raw["starCount"])),
+		"isOfficial":  asBool(raw["isOfficial"]),
+		"isAutomated": asBool(raw["isAutomated"]),
+	}
+}
+
+func (b *bridge) handleImageSearch(w http.ResponseWriter, r *http.Request) {
+	term := strings.TrimSpace(r.URL.Query().Get("term"))
+	if term == "" {
+		writeErr(w, http.StatusBadRequest, "search term is required")
+		return
+	}
+	if len(term) > 256 || strings.ContainsAny(term, "\x00\r\n") {
+		writeErr(w, http.StatusBadRequest, "invalid search term")
+		return
+	}
+	limit := 25
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			limit = parsed
+		}
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	q := url.Values{}
+	q.Set("term", term)
+	q.Set("limit", strconv.Itoa(limit))
+	headers := map[string]string{}
+	if auth := b.auth.headerFor("docker.io"); auth != "" {
+		headers["X-Registry-Auth"] = auth
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	resp, err := b.d.doRaw(ctx, "GET", "/images/search?"+q.Encode(), nil, headers)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		writeDockerErr(w, &dockerStatusError{Status: resp.StatusCode, Message: dockerErrorMessage(data, resp.StatusCode)})
+		return
+	}
+	var raw []map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		writeErr(w, http.StatusInternalServerError, "decode Docker search response: "+err.Error())
+		return
+	}
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		mapped := mapImageSearchResult(item)
+		if mapped["name"] != "" {
+			out = append(out, mapped)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": out})
 }
 
 func mapImageHistoryEntry(raw map[string]any) map[string]any {

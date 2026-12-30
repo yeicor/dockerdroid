@@ -955,6 +955,40 @@ fun ContainerDetailDialog(
                         mono = true,
                     )
                 }
+                if (target.tmpfs.isNotEmpty()) {
+                    DetailLine(
+                        "Tmpfs",
+                        target.tmpfs.toSortedMap().entries.joinToString("\n") { (path, opts) ->
+                            if (opts.isBlank()) path else "$path=$opts"
+                        },
+                        mono = true,
+                    )
+                }
+                if (target.devices.isNotEmpty()) {
+                    DetailLine("Devices", target.devices.joinToString("\n"), mono = true)
+                }
+                if (target.securityOpt.isNotEmpty()) {
+                    DetailLine("Security options", target.securityOpt.joinToString("\n"), mono = true)
+                }
+                if (target.shmSizeBytes > 0) {
+                    DetailLine("Shared memory", formatBytes(target.shmSizeBytes))
+                }
+                if (target.stopSignal.isNotBlank() || target.stopTimeout > 0) {
+                    DetailLine(
+                        "Stop behavior",
+                        buildList {
+                            if (target.stopSignal.isNotBlank()) add("signal ${target.stopSignal}")
+                            if (target.stopTimeout > 0) add("timeout ${target.stopTimeout}s")
+                        }.joinToString(" · "),
+                        mono = true,
+                    )
+                }
+                val namespaceModes = buildList {
+                    if (target.ipcMode.isNotBlank()) add("IPC ${target.ipcMode}")
+                    if (target.pidMode.isNotBlank()) add("PID ${target.pidMode}")
+                    if (target.utsMode.isNotBlank()) add("UTS ${target.utsMode}")
+                }
+                if (namespaceModes.isNotEmpty()) DetailLine("Namespaces", namespaceModes.joinToString("\n"), mono = true)
                 if (target.networks.isNotEmpty()) {
                     DetailLine(
                         "Networks",
@@ -1351,6 +1385,7 @@ fun ComposeProjectDetailDialog(
     var scaleService by remember(project.name) { mutableStateOf("") }
     var scaleReplicas by remember(project.name) { mutableStateOf("1") }
     var portChooserFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
+    var execFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
 
     LaunchedEffect(project.name) {
         try {
@@ -1619,6 +1654,16 @@ fun ComposeProjectDetailDialog(
                         enabled = configText.isNotBlank() && busy == null,
                         onClick = { onOpenEditor(configText) },
                     ))
+                    add(ActionItem(
+                        label = "Validate",
+                        color = AccentBlue,
+                        enabled = project.configFile.isNotBlank() && busy == null,
+                        onClick = {
+                            runProjectAction("validate", "Compose file is valid.") {
+                                api.composeValidate(project.name)
+                            }
+                        },
+                    ))
                                     },
                 )
                 if (showConfig && configText.isNotBlank()) {
@@ -1811,6 +1856,12 @@ fun ComposeProjectDetailDialog(
                                         enabled = busy == null,
                                         onClick = { onOpenShell(c) },
                                     ))
+                                    add(ActionItem(
+                                        label = "Exec",
+                                        color = AccentBlue,
+                                        enabled = busy == null,
+                                        onClick = { execFor = c },
+                                    ))
                                 }
                                 add(ActionItem(
                                     label = "Details",
@@ -1834,6 +1885,14 @@ fun ComposeProjectDetailDialog(
             containerName = chooser.name,
             ports = openablePublishedPorts(chooser.ports),
             onDismiss = { portChooserFor = null },
+        )
+    }
+
+    execFor?.let { target ->
+        RunContainerCommandDialog(
+            api = api,
+            container = target,
+            onDismiss = { execFor = null },
         )
     }
 

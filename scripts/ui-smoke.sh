@@ -321,7 +321,7 @@ if [[ "$ROOTED" == "1" ]]; then
   if dump_ui && coords="$(find_node "Logs")" && [[ -n "$coords" ]]; then
     # shellcheck disable=SC2086
     adb_cmd shell input tap $coords
-    assert_text "Live" 20 contains
+    assert_text "Copy all" 20 contains
     shot 12_rooted_live_logs
     tap_text "Terminal"
     assert_text "Terminal" 10

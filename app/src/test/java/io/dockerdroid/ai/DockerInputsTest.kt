@@ -41,6 +41,43 @@ class DockerInputsTest {
     }
 
     @Test
+    fun parsesTmpfsLines() {
+        assertEquals(
+            mapOf("/tmp" to "size=64m,rw", "/run" to ""),
+            parseTmpfsLines("/tmp=size=64m,rw\n\n/run\n"),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            parseTmpfsLines("relative/path")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseTmpfsLines("/bad path")
+        }
+    }
+
+    @Test
+    fun parsesShellExecOptions() {
+        val options = parseShellExecOptions(
+            commandText = """/bin/sh -c "echo hi"""",
+            workdir = " /app ",
+            user = " 1000:1000 ",
+            envText = "A=1\nB=two words\n",
+        )
+        assertEquals(listOf("/bin/sh", "-c", "echo hi"), options.command)
+        assertEquals("/app", options.workdir)
+        assertEquals("1000:1000", options.user)
+        assertEquals(listOf("A=1", "B=two words"), options.env)
+        assertThrows(IllegalArgumentException::class.java) {
+            parseShellExecOptions("  ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseShellExecOptions("/bin/sh", workdir = "relative")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseShellExecOptions("/bin/sh", envText = "NOEQUALS")
+        }
+    }
+
+    @Test
     fun validatesIpv4Addresses() {
         assertEquals(true, isValidIpv4Address("172.20.0.9"))
         assertEquals(true, isValidIpv4Address(" 10.0.0.1 "))
@@ -128,6 +165,15 @@ class DockerInputsTest {
             extraHosts = listOf("api.local:10.0.0.5"),
             dns = listOf("1.1.1.1", "8.8.8.8"),
             sysctls = mapOf("net.ipv4.ip_forward" to "1"),
+            tmpfs = mapOf("/tmp" to "size=64m", "/run" to ""),
+            devices = listOf("/dev/ttyUSB0:/dev/ttyUSB0:rw"),
+            securityOpt = listOf("no-new-privileges:true"),
+            ipcMode = "host",
+            pidMode = "container:web_1",
+            utsMode = "host",
+            shmSizeBytes = 64L * 1024 * 1024,
+            stopSignal = "SIGTERM",
+            stopTimeout = 15,
             entrypoint = listOf("/docker-entrypoint.sh"),
             cmd = listOf("nginx", "-g", "daemon off;"),
         )
@@ -151,6 +197,15 @@ class DockerInputsTest {
         assertEquals("api.local:10.0.0.5", p.extraHosts)
         assertEquals("1.1.1.1, 8.8.8.8", p.dns)
         assertEquals("net.ipv4.ip_forward=1", p.sysctls)
+        assertEquals("/run\n/tmp=size=64m", p.tmpfs)
+        assertEquals("/dev/ttyUSB0:/dev/ttyUSB0:rw", p.devices)
+        assertEquals("no-new-privileges:true", p.securityOpt)
+        assertEquals("host", p.ipcMode)
+        assertEquals("container:web_1", p.pidMode)
+        assertEquals("host", p.utsMode)
+        assertEquals("64", p.shmMb)
+        assertEquals("SIGTERM", p.stopSignal)
+        assertEquals("15", p.stopTimeout)
         assertEquals(true, p.readOnly)
         assertEquals(true, p.initProcess)
         assertEquals("demo_default", p.networkMode)

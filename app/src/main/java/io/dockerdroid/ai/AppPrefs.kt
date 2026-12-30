@@ -10,6 +10,10 @@ object AppPrefs {
     const val LEGACY_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:latest"
     const val DEFAULT_OPENCODE_NAME = "opencode"
 
+    // renovate: datasource=docker depName=node
+    const val DEFAULT_CLAUDE_IMAGE = "node:latest"
+    const val LEGACY_CLAUDE_IMAGE = "node:22-bookworm-slim"
+
     private const val PREFS = "dockerdroid_settings"
 
     private fun prefs(ctx: Context) =
@@ -50,6 +54,7 @@ object AppPrefs {
     fun assistantImage(ctx: Context, provider: AssistantProvider = assistantProvider(ctx)): String {
         if (provider == AssistantProvider.NONE) return assistantImage(ctx, AssistantProvider.OPENCODE)
         if (provider == AssistantProvider.OPENCODE) return openCodeImage(ctx)
+        if (provider == AssistantProvider.CLAUDE) return claudeImage(ctx)
         val preset = AssistantPresets.forProvider(provider) ?: return ""
         return prefs(ctx).getString(assistantKey(provider, "image"), null)?.trim()?.takeIf { it.isNotEmpty() }
             ?: preset.defaultImage
@@ -79,6 +84,18 @@ object AppPrefs {
         return stored
     }
     fun setOpenCodeImage(ctx: Context, value: String) = prefs(ctx).edit().putString("opencode_image", value.trim()).apply()
+
+    fun claudeImage(ctx: Context): String {
+        val p = prefs(ctx)
+        val stored = p.getString(assistantKey(AssistantProvider.CLAUDE, "image"), null)?.trim()
+        if (stored.isNullOrEmpty() || stored == LEGACY_CLAUDE_IMAGE) {
+            if (stored == LEGACY_CLAUDE_IMAGE) {
+                p.edit().putString(assistantKey(AssistantProvider.CLAUDE, "image"), DEFAULT_CLAUDE_IMAGE).apply()
+            }
+            return DEFAULT_CLAUDE_IMAGE
+        }
+        return stored
+    }
 
     fun openCodeName(ctx: Context): String =
         prefs(ctx).getString("opencode_name", null) ?: DEFAULT_OPENCODE_NAME

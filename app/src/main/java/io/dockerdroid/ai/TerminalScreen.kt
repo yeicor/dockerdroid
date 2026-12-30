@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -219,9 +222,6 @@ fun TerminalScreen(active: Boolean = true) {
         }
     }
 
-    val activeStatus = activeTab?.status ?: "No terminal session"
-    val connectionColor = tabStatusColor(activeStatus)
-
     Column(modifier = Modifier.fillMaxSize()) {
         if (!fullscreen) {
             Column(
@@ -235,124 +235,97 @@ fun TerminalScreen(active: Boolean = true) {
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = activeTab?.label ?: "Terminal",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    if (tabs.isNotEmpty()) {
+                        OverflowRow(
+                            modifier = Modifier.weight(1f),
+                            spacing = 5.dp,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(connectionColor),
-                            )
-                            Text(
-                                text = activeStatus,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    CompactAction(
-                        text = "+ Shell",
-                        color = AccentBlue,
-                        onClick = { showNewShell = true },
-                    )
-                    CompactAction(
-                        text = "⛶ Fullscreen",
-                        onClick = { TerminalController.setFullscreen(true) },
-                    )
-                }
-                if (tabs.isNotEmpty()) {
-                    OverflowRow(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        spacing = 5.dp,
-                    ) {
-                        tabs.forEach { tab ->
-                            val selected = tab.id == activeTab?.id
-                            val dotColor = tabStatusColor(tab.status)
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                            tabs.forEach { tab ->
+                                val selected = tab.id == activeTab?.id
+                                val dotColor = tabStatusColor(tab.status)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer
                                     } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                        MaterialTheme.colorScheme.surfaceVariant
                                     },
-                                ),
-                                modifier = Modifier.height(30.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clickable { TerminalController.selectTab(tab.id) }
-                                            .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                        },
+                                    ),
+                                    modifier = Modifier.height(30.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clickable { TerminalController.selectTab(tab.id) }
+                                                .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor),
+                                            )
+                                            Text(
+                                                text = tab.label,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 128.dp),
+                                            )
+                                        }
                                         Box(
                                             modifier = Modifier
-                                                .size(5.dp)
-                                                .clip(CircleShape)
-                                                .background(dotColor),
-                                        )
-                                        Text(
-                                            text = tab.label,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.widthIn(max = 128.dp),
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clickable { TerminalController.closeTab(tab.id) }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = "×",
-                                            fontSize = 14.sp,
-                                            lineHeight = 14.sp,
-                                            color = if (selected) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                        )
+                                                .clickable { TerminalController.closeTab(tab.id) }
+                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "×",
+                                                fontSize = 14.sp,
+                                                lineHeight = 14.sp,
+                                                color = if (selected) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_add,
+                        contentDescription = "+ Shell",
+                        color = AccentBlue,
+                        onClick = { showNewShell = true },
+                    )
+                    CompactIconAction(
+                        iconRes = R.drawable.ic_action_fullscreen,
+                        contentDescription = "Fullscreen",
+                        enabled = activeTab != null,
+                        onClick = { TerminalController.setFullscreen(true) },
+                    )
                 }
                 OverflowRow(
                     modifier = Modifier.padding(horizontal = 10.dp),
@@ -613,7 +586,7 @@ fun TerminalScreen(active: Boolean = true) {
                     }
                 }
             }
-            if (fullscreen && activeTab != null) {
+            if (fullscreen) {
                 Surface(
                     onClick = { TerminalController.setFullscreen(false) },
                     shape = RoundedCornerShape(50),
@@ -787,6 +760,157 @@ private fun LogTabPoller(tab: TerminalTab, api: EngineApi?, webView: WebView?) {
 }
 
 @Composable
+private fun ShellExecFields(
+    command: String,
+    onCommandChange: (String) -> Unit,
+    workdir: String,
+    onWorkdirChange: (String) -> Unit,
+    user: String,
+    onUserChange: (String) -> Unit,
+    envText: String,
+    onEnvChange: (String) -> Unit,
+    enabled: Boolean,
+) {
+    OutlinedTextField(
+        value = command,
+        onValueChange = onCommandChange,
+        label = { Text("Command", fontSize = 12.sp) },
+        placeholder = { Text("/bin/sh", fontSize = 12.sp) },
+        singleLine = true,
+        enabled = enabled,
+        textStyle = TextStyle(fontSize = 13.sp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        OutlinedTextField(
+            value = workdir,
+            onValueChange = onWorkdirChange,
+            label = { Text("Working dir", fontSize = 12.sp) },
+            placeholder = { Text("Image default", fontSize = 11.sp) },
+            singleLine = true,
+            enabled = enabled,
+            textStyle = TextStyle(fontSize = 13.sp),
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+            value = user,
+            onValueChange = onUserChange,
+            label = { Text("User", fontSize = 12.sp) },
+            placeholder = { Text("Image default", fontSize = 11.sp) },
+            singleLine = true,
+            enabled = enabled,
+            textStyle = TextStyle(fontSize = 13.sp),
+            modifier = Modifier.weight(1f),
+        )
+    }
+    OutlinedTextField(
+        value = envText,
+        onValueChange = onEnvChange,
+        label = { Text("Environment (KEY=VALUE per line)", fontSize = 12.sp) },
+        placeholder = { Text("TERM=xterm-256color", fontSize = 11.sp) },
+        enabled = enabled,
+        textStyle = TextStyle(fontSize = 12.sp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+fun ContainerShellDialog(
+    api: EngineApi,
+    container: ContainerInfo,
+    onDismiss: () -> Unit,
+    onOpened: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var command by remember(container.id) { mutableStateOf("/bin/sh") }
+    var workdir by remember(container.id) { mutableStateOf("") }
+    var user by remember(container.id) { mutableStateOf("") }
+    var envText by remember(container.id) { mutableStateOf("") }
+    var opening by remember(container.id) { mutableStateOf(false) }
+    var error by remember(container.id) { mutableStateOf<String?>(null) }
+
+    CompactDialog(
+        onDismissRequest = { if (!opening) onDismiss() },
+        title = { Text("Shell · ${container.name}", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    "Runs an interactive command in ${container.name}. Defaults to /bin/sh in the image's working directory.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (opening) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                error?.let { NoticeBanner(it, ErrRed) }
+                ShellExecFields(
+                    command = command,
+                    onCommandChange = { command = it },
+                    workdir = workdir,
+                    onWorkdirChange = { workdir = it },
+                    user = user,
+                    onUserChange = { user = it },
+                    envText = envText,
+                    onEnvChange = { envText = it },
+                    enabled = !opening,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !opening,
+                onClick = {
+                    val options = try {
+                        parseShellExecOptions(command, workdir, user, envText)
+                    } catch (e: IllegalArgumentException) {
+                        error = e.message ?: "Invalid shell options"
+                        return@TextButton
+                    }
+                    scope.launch {
+                        opening = true
+                        error = null
+                        try {
+                            val session = withContext(Dispatchers.IO) {
+                                api.exec(
+                                    containerId = container.id,
+                                    cmd = options.command,
+                                    tty = true,
+                                    openStdin = true,
+                                    workdir = options.workdir,
+                                    env = options.env,
+                                    user = options.user,
+                                )
+                            }
+                            TerminalController.open(
+                                wsUrl = api.buildSessionWebSocketUrl(session.id),
+                                label = "shell · ${container.name}",
+                                sessionId = session.id,
+                            )
+                            onOpened()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            opening = false
+                        }
+                    }
+                },
+            ) { Text(if (opening) "Opening…" else "Open shell") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !opening) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
 private fun NewShellDialog(
     api: EngineApi?,
     onDismiss: () -> Unit,
@@ -797,6 +921,10 @@ private fun NewShellDialog(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var opening by remember { mutableStateOf<String?>(null) }
+    var command by remember { mutableStateOf("/bin/sh") }
+    var workdir by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var envText by remember { mutableStateOf("") }
 
     LaunchedEffect(api?.handshake?.token) {
         loading = true
@@ -823,9 +951,14 @@ private fun NewShellDialog(
         onDismissRequest = { if (opening == null) onDismiss() },
         title = { Text("New shell tab", style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 540.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
-                    "Opens /bin/sh in a running container.",
+                    "Runs an interactive command in a running container (default /bin/sh).",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -833,6 +966,17 @@ private fun NewShellDialog(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 error?.let { NoticeBanner(it, ErrRed) }
+                ShellExecFields(
+                    command = command,
+                    onCommandChange = { command = it },
+                    workdir = workdir,
+                    onWorkdirChange = { workdir = it },
+                    user = user,
+                    onUserChange = { user = it },
+                    envText = envText,
+                    onEnvChange = { envText = it },
+                    enabled = opening == null,
+                )
                 if (!loading && error == null && containers.isEmpty()) {
                     Text(
                         "No running containers.",
@@ -842,9 +986,6 @@ private fun NewShellDialog(
                 }
                 if (containers.isNotEmpty()) {
                     Column(
-                        modifier = Modifier
-                            .heightIn(max = 320.dp)
-                            .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         containers.forEach { container ->
@@ -878,6 +1019,12 @@ private fun NewShellDialog(
                                     enabled = opening == null && api != null,
                                     onClick = {
                                         if (api == null) return@CompactAction
+                                        val options = try {
+                                            parseShellExecOptions(command, workdir, user, envText)
+                                        } catch (e: IllegalArgumentException) {
+                                            error = e.message ?: "Invalid shell options"
+                                            return@CompactAction
+                                        }
                                         scope.launch {
                                             opening = container.id
                                             error = null
@@ -885,10 +1032,12 @@ private fun NewShellDialog(
                                                 val session = withContext(Dispatchers.IO) {
                                                     api.exec(
                                                         containerId = container.id,
-                                                        cmd = listOf("/bin/sh"),
+                                                        cmd = options.command,
                                                         tty = true,
                                                         openStdin = true,
-                                                        workdir = "/",
+                                                        workdir = options.workdir,
+                                                        env = options.env,
+                                                        user = options.user,
                                                     )
                                                 }
                                                 TerminalController.open(

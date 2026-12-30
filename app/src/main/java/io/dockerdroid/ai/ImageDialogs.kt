@@ -1,12 +1,15 @@
 package io.dockerdroid.ai
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -15,6 +18,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -273,6 +279,9 @@ fun ImageDetailsDialog(
     api: EngineApi,
     image: ImageInfo,
     onDismiss: () -> Unit,
+    onRun: (() -> Unit)? = null,
+    onTag: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
     onAssistant: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -356,6 +365,20 @@ fun ImageDetailsDialog(
                                 copyTextToClipboard(context, "Image inspect", imageDetailText(d))
                             },
                         ))
+                        if (onRun != null) {
+                            add(ActionItem(
+                                label = "Run",
+                                color = OkGreen,
+                                onClick = onRun,
+                            ))
+                        }
+                        if (onTag != null) {
+                            add(ActionItem(
+                                label = "Tag",
+                                color = AccentBlue,
+                                onClick = onTag,
+                            ))
+                        }
                         add(ActionItem(
                             label = if (showHistory) "Hide history" else "History",
                             enabled = !historyBusy,
@@ -400,6 +423,13 @@ fun ImageDetailsDialog(
                                 label = "Assistant",
                                 color = AccentBlue,
                                 onClick = onAssistant,
+                            ))
+                        }
+                        if (onRemove != null) {
+                            add(ActionItem(
+                                label = "Remove",
+                                color = ErrRed,
+                                onClick = onRemove,
                             ))
                         }
                                             },
@@ -455,4 +485,316 @@ fun ImageDetailsDialog(
             onDismiss = { showPush = false },
         )
     }
+}
+
+@Composable
+fun ImageSearchDialog(
+    api: EngineApi,
+    initialQuery: String = "",
+    onDismiss: () -> Unit,
+    onPulled: (String) -> Unit,
+    onRun: ((String) -> Unit)? = null,
+) {
+    val scope = rememberCoroutineScope()
+    var term by remember(initialQuery) { mutableStateOf(initialQuery.trim()) }
+    var searching by remember { mutableStateOf(false) }
+    var pullingName by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var results by remember { mutableStateOf<List<ImageSearchResult>>(emptyList()) }
+    var hasSearched by remember { mutableStateOf(false) }
+
+    fun runSearch() {
+        val query = term.trim()
+        if (query.isEmpty()) {
+            error = "Enter a Docker Hub search term"
+            return
+        }
+        scope.launch {
+            searching = true
+            error = null
+            notice = null
+            try {
+                results = withContext(Dispatchers.IO) { api.searchImages(query) }
+                hasSearched = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                searching = false
+            }
+        }
+    }
+
+    fun pullResult(result: ImageSearchResult, runAfter: Boolean) {
+        scope.launch {
+            pullingName = result.name
+            error = null
+            notice = null
+            try {
+                withContext(Dispatchers.IO) { api.pullImage(result.name) }
+                val ref = result.name
+                onPulled(ref)
+                if (runAfter && onRun != null) {
+                    onDismiss()
+                    onRun(ref)
+                } else {
+                    notice = "Pulled $ref:latest"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            } finally {
+                pullingName = null
+            }
+        }
+    }
+
+    CompactDialog(
+        onDismissRequest = { if (!searching && pullingName == null) onDismiss() },
+        title = { Text("Search Docker Hub", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = term,
+                    onValueChange = { term = it },
+                    label = { Text("Search term") },
+                    placeholder = { Text("alpine, postgres, nginx") },
+                    singleLine = true,
+                    enabled = !searching && pullingName == null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                AdaptiveActions(
+                    actions = listOf(
+                        ActionItem(
+                            label = if (searching) "Searching…" else "Search",
+                            primary = true,
+                            enabled = !searching && pullingName == null && term.isNotBlank(),
+                            onClick = { runSearch() },
+                        ),
+                    ),
+                )
+                if (searching || pullingName != null) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                error?.let { NoticeBanner(it, ErrRed) }
+                notice?.let { NoticeBanner(it, OkGreen) }
+                Text(
+                    "Results are official Docker Hub images and community repositories. Pulls stay native linux/arm64.",
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (hasSearched && results.isEmpty() && !searching) {
+                    Text(
+                        "No repositories found.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (results.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        results.forEach { result ->
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = result.name,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (result.isOfficial) {
+                                            SmallTag("Official", AccentBlue)
+                                        } else if (result.isAutomated) {
+                                            SmallTag("Automated", OkGreen)
+                                        }
+                                    }
+                                    if (result.description.isNotBlank()) {
+                                        Text(
+                                            text = result.description,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = if (result.starCount > 0) "★ ${result.starCount}" else "",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        CompactAction(
+                                            text = if (pullingName == result.name) "Pulling…" else "Pull",
+                                            color = OkGreen,
+                                            enabled = pullingName == null && !searching,
+                                            onClick = { pullResult(result, runAfter = false) },
+                                        )
+                                        if (onRun != null) {
+                                            CompactAction(
+                                                text = "Pull & run",
+                                                color = AccentBlue,
+                                                enabled = pullingName == null && !searching,
+                                                onClick = { pullResult(result, runAfter = true) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !searching && pullingName == null,
+            ) { Text("Close") }
+        },
+    )
+}
+
+@Composable
+fun ImageImportDialog(
+    api: EngineApi,
+    archiveName: String,
+    uri: Uri,
+    onDismiss: () -> Unit,
+    onImported: (ImageImportResult) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var repo by remember { mutableStateOf("") }
+    var tag by remember { mutableStateOf("latest") }
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val trimmedRepo = repo.trim()
+    val trimmedTag = tag.trim().ifBlank { "latest" }
+    val repoValid = trimmedRepo.isNotEmpty() &&
+        trimmedRepo.none { it.isWhitespace() } &&
+        !trimmedRepo.contains('@')
+    val tagValid = trimmedTag.isNotEmpty() && trimmedTag.none { it.isWhitespace() } && !trimmedTag.contains(':')
+
+    CompactDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Import rootfs tar", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    "Creates a native linux/arm64 image from the selected rootfs tar archive.",
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+                Text(
+                    text = "Archive: $archiveName",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                OutlinedTextField(
+                    value = repo,
+                    onValueChange = { repo = it },
+                    label = { Text("Repository") },
+                    placeholder = { Text("my-rootfs") },
+                    singleLine = true,
+                    enabled = !busy,
+                    isError = repo.isNotBlank() && !repoValid,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = tag,
+                    onValueChange = { tag = it },
+                    label = { Text("Tag") },
+                    placeholder = { Text("latest") },
+                    singleLine = true,
+                    enabled = !busy,
+                    isError = !tagValid,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = message,
+                    onValueChange = { message = it },
+                    label = { Text("Message (optional)") },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                error?.let { NoticeBanner(it, ErrRed) }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !busy && repoValid && tagValid,
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        error = null
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                val input = context.contentResolver.openInputStream(uri)
+                                    ?: throw IllegalStateException("Could not open the selected archive")
+                                input.use {
+                                    api.importImage(
+                                        repo = trimmedRepo,
+                                        tag = trimmedTag,
+                                        message = message.trim(),
+                                        input = it,
+                                    )
+                                }
+                            }
+                            onImported(result)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(if (busy) "Importing…" else "Import") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+        },
+    )
 }
