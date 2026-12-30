@@ -3,21 +3,18 @@ package io.dockerdroid.ai
 import android.app.NotificationManager
 import android.content.Context
 import android.os.PowerManager
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -89,7 +86,6 @@ fun SettingsScreen(
     var autoStart by remember { mutableStateOf(AppPrefs.autoStart(context)) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var logText by remember { mutableStateOf(EngineController.lastLog) }
     var busy by remember { mutableStateOf(false) }
     var confirmRestart by remember { mutableStateOf(false) }
 
@@ -537,64 +533,54 @@ fun SettingsScreen(
         }
 
         CollapsibleCard(
-            title = "Engine log",
+            title = "Engine details",
             trailing = {
                 SmallTag(
-                    text = if (logText.isBlank()) "Empty" else "${logText.lines().size} lines",
-                    color = if (logText.isBlank()) DimText else AccentBlue,
+                    text = if (running != null) "Running" else "Stopped",
+                    color = if (running != null) OkGreen else DimText,
                 )
             },
         ) {
-            ActionBar(
-                actions = listOf(
-                    ActionItem(
-                        label = "Live log",
-                        color = AccentBlue,
-                        onClick = {
-                            TerminalController.openLogs(
-                                TerminalLogSource(
-                                    kind = TerminalLogKind.ENGINE,
-                                    ref = "engine",
-                                    title = "Engine",
-                                    running = running != null,
-                                )
-                            )
-                            onOpenTerminal()
-                        },
-                    ),
-                    ActionItem(
-                        label = "Reload",
-                        onClick = { logText = EngineController.lastLog },
-                    ),
-                    ActionItem(
-                        label = "Copy",
-                        onClick = { copyTextToClipboard(context, "DockerDroid engine log", logText) },
-                    ),
-                    ActionItem(
-                        label = "Share",
-                        onClick = { shareText(context, "DockerDroid engine log", logText) },
-                    ),
-                ),
-            )
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            val handshake = running?.handshake
+            if (handshake != null) {
+                KV("Version", handshake.version)
+                KV("API version", handshake.apiVersion)
+                KV("Unix socket", handshake.unixSocket)
+                KV("Data dir", handshake.dataDir)
+                KV("PID", handshake.pid.toString())
+            } else {
                 Text(
-                    text = logText.ifBlank { "(no engine output captured yet)" },
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 190.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(8.dp),
+                    "Start the engine to view engine details.",
+                    fontSize = 12.sp,
+                    color = DimText,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Live log", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Open the ANSI-colored engine log in the terminal.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                ActionButton(
+                    text = "Open",
+                    onClick = {
+                        TerminalController.openLogs(
+                            TerminalLogSource(
+                                kind = TerminalLogKind.ENGINE,
+                                ref = "engine",
+                                title = "Engine",
+                                running = running != null,
+                            )
+                        )
+                        onOpenTerminal()
+                    },
                 )
             }
         }

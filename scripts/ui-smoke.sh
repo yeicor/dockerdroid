@@ -256,10 +256,10 @@ assert_text "Resources" 10
 shot 01_engine
 tap_text "Settings"
 assert_text "Settings" 10
-reveal_text "Engine log" contains
-tap_text "Engine log" 10 contains
+reveal_text "Engine details" contains
+tap_text "Engine details" 10 contains
 assert_text "Live log" 10
-tap_text "Live log"
+tap_text "Open"
 assert_text "logs · Engine" 30
 assert_text "Copy all" 10
 assert_text "Share" 10
@@ -304,9 +304,9 @@ fi
 shot 04_terminal
 tap_text "Settings"
 assert_text "Settings" 10
-reveal_text "Engine log" contains
-tap_text "Engine log" 10 contains
-tap_text "Live log"
+reveal_text "Engine details" contains
+tap_text "Engine details" 10 contains
+tap_text "Open"
 assert_text "logs · Engine" 30
 assert_text "A-" 10
 assert_text "A+" 10

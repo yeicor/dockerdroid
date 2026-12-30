@@ -686,15 +686,6 @@ fun DashboardScreen(
                         }
                     }
                 }
-
-                val h = status.handshake
-                CollapsibleCard("Engine details") {
-                    KV("Version", h.version)
-                    KV("API version", h.apiVersion)
-                    KV("Unix socket", h.unixSocket)
-                    KV("Data dir", h.dataDir)
-                    KV("PID", h.pid.toString())
-                }
             }
         }
 
