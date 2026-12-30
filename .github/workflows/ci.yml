@@ -90,6 +90,14 @@ jobs:
           set -euo pipefail
           ls -l /dev/kvm || true
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          df -h /
+          # The release APK is already built; reclaim preinstalled SDK components
+          # so the emulator has room for its data partition.
+          rm -rf "$SDK/ndk" "$SDK/sources" "$SDK/platforms" "$SDK/build-tools" \
+            "$SDK/cmake" "$SDK/extras" "$SDK/skins"
+          find "$SDK/system-images" -mindepth 1 -maxdepth 1 \
+            ! -name 'android-28' -exec rm -rf {} + 2>/dev/null || true
+          df -h /
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME" "$PWD/build"
           echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
@@ -97,6 +105,9 @@ jobs:
             -p "$ANDROID_AVD_HOME/dockerdroid-smoke.avd" \
             -k "system-images;android-28;google_apis;x86_64" --force
           test -f "$ANDROID_AVD_HOME/dockerdroid-smoke.ini"
+          AVD_CONFIG="$ANDROID_AVD_HOME/dockerdroid-smoke.avd/config.ini"
+          sed -i '/^disk\.dataPartition\.size=/d' "$AVD_CONFIG"
+          echo 'disk.dataPartition.size=2048M' >> "$AVD_CONFIG"
           "$SDK/emulator/emulator" -avd dockerdroid-smoke \
             -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -memory 2048 -partition-size 2048 \
