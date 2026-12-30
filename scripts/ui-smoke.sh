@@ -47,11 +47,48 @@ trap 'rm -f "$TMP_XML"' EXIT
 
 adb_cmd() { "${ADB[@]}" "$@"; }
 
+# Hosted emulator runs can briefly show an ANR dialog for System UI while the
+# app itself is already responding. Prefer "Wait" so the smoke test can keep
+# going instead of treating the modal dialog as a missing screen.
+anr_wait_coords() {
+  python3 - "$TMP_XML" <<'PY'
+import re
+import sys
+from xml.etree import ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(0)
+texts = [node.attrib.get("text", "") for node in root.iter("node") if node.attrib.get("text")]
+if not any("isn't responding" in text or "keeps stopping" in text for text in texts):
+    sys.exit(0)
+for node in root.iter("node"):
+    text = node.attrib.get("text", "")
+    resource_id = node.attrib.get("resource-id", "")
+    if text != "Wait" and resource_id != "android:id/aerr_wait":
+        continue
+    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
+    if match:
+        x1, y1, x2, y2 = map(int, match.groups())
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+}
+
 dump_ui() {
-  for _ in 1 2 3; do
+  for attempt in 1 2 3 4 5; do
     if timeout 25 "${ADB[@]}" shell uiautomator dump /sdcard/dockerdroid-ui.xml >/dev/null 2>&1 &&
       timeout 10 "${ADB[@]}" exec-out cat /sdcard/dockerdroid-ui.xml >"$TMP_XML" 2>/dev/null &&
       [[ -s "$TMP_XML" ]]; then
+      local coords
+      coords="$(anr_wait_coords)"
+      if [[ -n "$coords" ]] && ((attempt < 5)); then
+        # shellcheck disable=SC2086
+        adb_cmd shell input tap $coords
+        sleep 2
+        continue
+      fi
       return 0
     fi
     sleep 1
