@@ -174,11 +174,15 @@ echo "==> resources sections"
 tap_text "Resources"
 assert_text "Resources" 10
 shot 02_resources_containers
-for section in Images Containers Compose Volumes Networks; do
-  tap_text "$section"
-  sleep 1
-  shot "03_resources_${section,,}"
-done
+if wait_for_text "Images" 3; then
+  for section in Images Containers Compose Volumes Networks; do
+    tap_text "$section"
+    sleep 1
+    shot "03_resources_${section,,}"
+  done
+else
+  echo "==> resource sections unavailable (engine not running); skipping"
+fi
 
 echo "==> terminal toolbar and font controls"
 tap_text "Terminal"
