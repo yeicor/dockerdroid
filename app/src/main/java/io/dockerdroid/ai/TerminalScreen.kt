@@ -132,6 +132,7 @@ fun TerminalScreen(active: Boolean = true) {
     }
 
     var pageReady by remember { mutableStateOf(false) }
+    var mountWebView by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var openedTabIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var hasSelection by remember { mutableStateOf(false) }
@@ -154,6 +155,13 @@ fun TerminalScreen(active: Boolean = true) {
 
     LaunchedEffect(activeTabId) {
         hasSelection = false
+    }
+
+    LaunchedEffect(Unit) {
+        // Paint the tab strip/toolbar first; cold WebView creation can stall
+        // the main thread on software-rendered emulators.
+        delay(48)
+        mountWebView = true
     }
 
     fun copyClipboardText(text: String) {
@@ -429,7 +437,7 @@ fun TerminalScreen(active: Boolean = true) {
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(
+            if (mountWebView) AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
                     WebView(ctx).apply {
