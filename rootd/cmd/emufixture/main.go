@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -234,6 +235,8 @@ func (f *fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/compose/projects/{name}", f.handleComposeGet)
 	mux.HandleFunc("GET /v1/compose/projects/{name}/logs", f.handleComposeLogs)
 	mux.HandleFunc("GET /v1/volumes", f.handleVolumes)
+	mux.HandleFunc("GET /v1/volumes/{name}/archive", f.handleVolumeArchiveGet)
+	mux.HandleFunc("PUT /v1/volumes/{name}/archive", f.handleVolumeArchivePut)
 	mux.HandleFunc("GET /v1/networks", f.handleNetworks)
 	f.registerFileRoutes(mux)
 	mux.HandleFunc("GET /v1/auth", func(w http.ResponseWriter, r *http.Request) {
@@ -836,6 +839,147 @@ func (f *fixture) handleVolumes(w http.ResponseWriter, r *http.Request) {
 			"usedBy": []string{"web"},
 		},
 	}})
+}
+
+func fixtureVolumeExists(name string) bool {
+	switch name {
+	case "backup-archive", "build-cache", "demo-app_pgdata", "demo-app_uploads":
+		return true
+	default:
+		return false
+	}
+}
+
+func fixtureVolumeArchiveName(name string) string {
+	var b strings.Builder
+	for _, ch := range name {
+		switch {
+		case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9', ch == '.', ch == '-', ch == '_':
+			b.WriteRune(ch)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	base := strings.Trim(b.String(), "._-")
+	if base == "" {
+		base = "archive"
+	}
+	return "volume-" + base + ".tar"
+}
+
+func (f *fixture) handleVolumeArchiveGet(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !fixtureVolumeExists(name) {
+		writeErr(w, http.StatusNotFound, "volume not found")
+		return
+	}
+	prefix := "/volumes/" + name
+	now := time.Unix(1767085800, 0)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	f.mu.Lock()
+	paths := make([]string, 0)
+	for p := range f.files {
+		if strings.HasPrefix(p, prefix+"/") {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		item := f.files[p]
+		rel := strings.TrimPrefix(p, prefix+"/")
+		header := &tar.Header{
+			Name:    rel,
+			Mode:    0o644,
+			ModTime: now,
+		}
+		if item.isDir {
+			header.Name += "/"
+			header.Mode = 0o755
+			header.Typeflag = tar.TypeDir
+		} else {
+			header.Size = int64(len(item.data))
+		}
+		if err := tw.WriteHeader(header); err != nil {
+			f.mu.Unlock()
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !item.isDir {
+			if _, err := tw.Write(item.data); err != nil {
+				f.mu.Unlock()
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+	}
+	f.mu.Unlock()
+	if err := tw.Close(); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fixtureVolumeArchiveName(name)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+func (f *fixture) handleVolumeArchivePut(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !fixtureVolumeExists(name) {
+		writeErr(w, http.StatusNotFound, "volume not found")
+		return
+	}
+	body := http.MaxBytesReader(w, r.Body, 4<<30)
+	defer body.Close()
+	tr := tar.NewReader(body)
+	prefix := "/volumes/" + name
+	count := 0
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "read archive: "+err.Error())
+			return
+		}
+		rel := path.Clean("/" + header.Name)
+		rel = strings.TrimPrefix(rel, "/")
+		if rel == "" || rel == "." || strings.HasPrefix(rel, "../") || strings.Contains("/"+rel+"/", "/../") {
+			writeErr(w, http.StatusBadRequest, "invalid archive entry")
+			return
+		}
+		target := prefix + "/" + rel
+		switch header.Typeflag {
+		case tar.TypeDir:
+			f.files[target] = &fixtureFile{isDir: true, mtime: time.Now().UnixMilli()}
+		case tar.TypeReg:
+			data, err := io.ReadAll(io.LimitReader(tr, header.Size+1))
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			parent := path.Dir(target)
+			for parent != "/" && parent != "" {
+				if _, ok := f.files[parent]; !ok {
+					f.files[parent] = &fixtureFile{isDir: true, mtime: time.Now().UnixMilli()}
+				}
+				parent = path.Dir(parent)
+			}
+			f.files[target] = &fixtureFile{data: data, mtime: time.Now().UnixMilli()}
+		default:
+			continue
+		}
+		count++
+	}
+	if count == 0 {
+		writeErr(w, http.StatusBadRequest, "archive contains no files")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (f *fixture) handleNetworks(w http.ResponseWriter, r *http.Request) {

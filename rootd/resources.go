@@ -26,6 +26,8 @@ func (b *bridge) registerResourceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/volumes", b.handleVolumesList)
 	mux.HandleFunc("POST /v1/volumes", b.handleVolumeCreate)
 	mux.HandleFunc("DELETE /v1/volumes/{name}", b.handleVolumeRemove)
+	mux.HandleFunc("GET /v1/volumes/{name}/archive", b.handleVolumeArchiveGet)
+	mux.HandleFunc("PUT /v1/volumes/{name}/archive", b.handleVolumeArchivePut)
 	mux.HandleFunc("POST /v1/volumes/prune", b.handleVolumesPrune)
 }
 
