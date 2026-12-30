@@ -7,9 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,12 +14,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,7 +53,6 @@ private fun isBatteryUnrestricted(context: Context): Boolean =
     (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
         ?.isIgnoringBatteryOptimizations(context.packageName) ?: true
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
     val context = LocalContext.current
@@ -141,8 +135,9 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
-        SectionCard(
+        CollapsibleCard(
             title = "Engine",
+            initiallyExpanded = true,
             trailing = { StatusPill(status) },
         ) {
             Row(
@@ -165,71 +160,42 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                     },
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Button(
-                    onClick = { EngineService.start(context) },
-                    enabled = status is EngineStatus.Stopped || status is EngineStatus.Error,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                ) {
-                    Text(
-                        text = if (status is EngineStatus.Error) "Retry" else "Start",
-                        maxLines = 1,
-                    )
-                }
-                OutlinedButton(
-                    onClick = { confirmRestart = true },
-                    enabled = status is EngineStatus.Running,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                ) {
-                    Text("Restart", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = { EngineController.requestStopConfirmation() },
-                    enabled = status is EngineStatus.Running || status is EngineStatus.Starting,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (status is EngineStatus.Running || status is EngineStatus.Starting) {
-                            ErrRed.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        },
+            AdaptiveActions(
+                actions = listOf(
+                    ActionItem(
+                        label = if (status is EngineStatus.Error) "Retry" else "Start",
+                        enabled = status is EngineStatus.Stopped || status is EngineStatus.Error,
+                        primary = true,
+                        onClick = { EngineService.start(context) },
                     ),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = if (status is EngineStatus.Running || status is EngineStatus.Starting) {
-                            ErrRed
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        },
+                    ActionItem(
+                        label = "Restart",
+                        enabled = status is EngineStatus.Running,
+                        onClick = { confirmRestart = true },
                     ),
-                ) {
-                    Text("Stop", maxLines = 1)
-                }
-            }
-            if (confirmRestart) {
-                ConfirmActionDialog(
-                    title = "Restart engine?",
-                    message = "Stops running containers, then restarts dockerd and rootd. Containers with a restart policy will start again.",
-                    confirmLabel = "Restart",
-                    onDismiss = { confirmRestart = false },
-                    onConfirm = {
-                        confirmRestart = false
-                        EngineService.restart(context)
-                    },
-                )
-            }
+                    ActionItem(
+                        label = "Stop",
+                        enabled = status is EngineStatus.Running || status is EngineStatus.Starting,
+                        color = ErrRed,
+                        onClick = { EngineController.requestStopConfirmation() },
+                    ),
+                ),
+                maxPerRow = 3,
+            )
             if (status is EngineStatus.Error) {
                 NoticeBanner(status.message.ifBlank { "Docker did not start." }, ErrRed)
             }
         }
 
-        SectionCard("Workspace") {
+        CollapsibleCard(
+            title = "Workspace",
+            trailing = {
+                SmallTag(
+                    text = if (workspaceRoot.isBlank()) "Unset" else "Configured",
+                    color = if (workspaceRoot.isBlank()) DimText else AccentBlue,
+                )
+            },
+        ) {
             OutlinedTextField(
                 value = workspaceRoot,
                 onValueChange = { workspaceRoot = it },
@@ -237,39 +203,42 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            FlowRow(
+            ActionButton(
+                text = "Save workspace",
+                enabled = !busy,
+                primary = true,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        val path = workspaceRoot.trim()
-                        if (path.isEmpty() || !path.startsWith("/")) {
-                            error = "Workspace root must be an absolute path"
+                onClick = {
+                    val path = workspaceRoot.trim()
+                    if (path.isEmpty() || !path.startsWith("/")) {
+                        error = "Workspace root must be an absolute path"
+                    } else {
+                        val dir = File(path)
+                        if (!dir.exists() && !dir.mkdirs()) {
+                            error = "Could not create $path"
+                        } else if (!dir.isDirectory) {
+                            error = "$path is not a directory"
                         } else {
-                            val dir = File(path)
-                            if (!dir.exists() && !dir.mkdirs()) {
-                                error = "Could not create $path"
-                            } else if (!dir.isDirectory) {
-                                error = "$path is not a directory"
-                            } else {
-                                workspaceRoot = dir.absolutePath
-                                AppPrefs.setWorkspaceRoot(context, workspaceRoot)
-                                message = "Saved workspace root"
-                                error = null
-                            }
+                            workspaceRoot = dir.absolutePath
+                            AppPrefs.setWorkspaceRoot(context, workspaceRoot)
+                            message = "Saved workspace root"
+                            error = null
                         }
-                    },
-                ) { Text("Save") }
-                CompactAction(
+                    }
+                },
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ActionButton(
                     text = "Storage permission",
+                    modifier = Modifier.weight(1f),
                     onClick = { activity.requestStoragePermissions() },
                 )
-                CompactAction(
+                ActionButton(
                     text = "All-files access",
+                    modifier = Modifier.weight(1f),
                     onClick = { activity.openAllFilesAccessSettings() },
                 )
             }
@@ -282,38 +251,40 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             )
         }
 
-        SectionCard("System") {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Button(onClick = { activity.openDockerFiles() }) { Text("Browse files") }
-                CompactAction(
-                    text = "Pin widget",
-                    onClick = { activity.pinEngineWidget() },
+        CollapsibleCard(
+            title = "System",
+            trailing = {
+                SmallTag(
+                    text = if (notificationsOn && batteryOk) "OK" else "Check",
+                    color = if (notificationsOn && batteryOk) OkGreen else WarnAmber,
                 )
-            }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                CompactAction(
-                    text = "Notifications",
-                    onClick = { activity.openNotificationSettings() },
-                )
-                CompactAction(
-                    text = "Battery",
-                    onClick = { activity.openBatterySettings() },
-                )
-                CompactAction(
-                    text = "App info",
-                    onClick = { activity.openAppInfo() },
-                )
-            }
+            },
+        ) {
+            AdaptiveActions(
+                actions = listOf(
+                    ActionItem(
+                        label = "Browse files",
+                        onClick = { activity.openDockerFiles() },
+                    ),
+                    ActionItem(
+                        label = "Pin widget",
+                        onClick = { activity.pinEngineWidget() },
+                    ),
+                    ActionItem(
+                        label = "Notifications",
+                        onClick = { activity.openNotificationSettings() },
+                    ),
+                    ActionItem(
+                        label = "Battery",
+                        onClick = { activity.openBatterySettings() },
+                    ),
+                    ActionItem(
+                        label = "App info",
+                        onClick = { activity.openAppInfo() },
+                    ),
+                ),
+                maxPerRow = 3,
+            )
             Text(
                 "${if (notificationsOn) "Notifications on" else "Notifications off"} · " +
                     if (batteryOk) "Battery unrestricted" else "Battery optimized",
@@ -322,7 +293,10 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             )
         }
 
-        CollapsibleCard("Native integrations", initiallyExpanded = false) {
+        CollapsibleCard(
+            title = "Native integrations",
+            trailing = { SmallTag("Built-in", DimText) },
+        ) {
             Text(
                 "Files provider: volumes, running containers and workspace on demand.",
                 fontSize = 12.sp,
@@ -355,7 +329,15 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             )
         }
 
-        CollapsibleCard("DNS", initiallyExpanded = false) {
+        CollapsibleCard(
+            title = "DNS",
+            trailing = {
+                SmallTag(
+                    text = if (dns.isBlank()) "System" else "Custom",
+                    color = if (dns.isBlank()) DimText else AccentBlue,
+                )
+            },
+        ) {
             OutlinedTextField(
                 value = dns,
                 onValueChange = { dns = it },
@@ -364,47 +346,59 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    enabled = !busy,
-                    onClick = {
-                        val servers = dns.split(',', ' ', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
-                        if (servers.isEmpty()) {
-                            error = "Enter at least one DNS server"
-                        } else {
-                            AppPrefs.setDns(context, servers.joinToString(","))
-                            if (running != null) {
-                                scope.launch {
-                                    busy = true
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            EngineApi(running.handshake).setDns(servers)
-                                        }
-                                        message = "DNS applied to new containers"
-                                        error = null
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        error = e.message ?: e.toString()
-                                    } finally {
-                                        busy = false
+            ActionButton(
+                text = "Apply DNS",
+                enabled = !busy,
+                primary = true,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    val servers = dns.split(',', ' ', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                    if (servers.isEmpty()) {
+                        error = "Enter at least one DNS server"
+                    } else {
+                        AppPrefs.setDns(context, servers.joinToString(","))
+                        if (running != null) {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        EngineApi(running.handshake).setDns(servers)
                                     }
+                                    message = "DNS applied to new containers"
+                                    error = null
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    error = e.message ?: e.toString()
+                                } finally {
+                                    busy = false
                                 }
-                            } else {
-                                message = "Saved DNS for next engine start"
-                                error = null
                             }
+                        } else {
+                            message = "Saved DNS for next engine start"
+                            error = null
                         }
-                    },
-                ) { Text("Apply") }
-                Text("Empty = system DNS", fontSize = 11.sp, color = DimText)
-            }
+                    }
+                },
+            )
+            Text("Empty = system DNS", fontSize = 11.sp, color = DimText)
         }
 
-        CollapsibleCard("Registry auth", initiallyExpanded = false) {
+        CollapsibleCard(
+            title = "Registry auth",
+            trailing = {
+                val tag = when {
+                    running == null -> "Engine off"
+                    authLoading -> "Loading…"
+                    authCredentials.isEmpty() -> "None"
+                    else -> "${authCredentials.size} saved"
+                }
+                SmallTag(
+                    text = tag,
+                    color = if (authCredentials.isNotEmpty()) AccentBlue else DimText,
+                )
+            },
+        ) {
             OutlinedTextField(
                 value = registry,
                 onValueChange = { registry = it },
@@ -428,8 +422,11 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Button(
+            ActionButton(
+                text = "Save credentials",
                 enabled = !busy,
+                primary = true,
+                modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     if (running == null) {
                         error = "Start the engine before changing registry credentials"
@@ -461,7 +458,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                         }
                     }
                 },
-            ) { Text("Save credentials") }
+            )
             Text(
                 "Saved credentials (secrets hidden)",
                 fontSize = 11.sp,
@@ -507,7 +504,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        CompactAction(
+                        ActionButton(
                             text = "Remove",
                             color = ErrRed,
                             enabled = !busy,
@@ -537,38 +534,61 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             }
         }
 
-        CollapsibleCard("Engine log", initiallyExpanded = false) {
-            FlowRow(
+        CollapsibleCard(
+            title = "Engine log",
+            trailing = {
+                SmallTag(
+                    text = if (logText.isBlank()) "Empty" else "${logText.lines().size} lines",
+                    color = if (logText.isBlank()) DimText else AccentBlue,
+                )
+            },
+        ) {
+            AdaptiveActions(
+                actions = listOf(
+                    ActionItem(
+                        label = "Reload",
+                        onClick = { logText = EngineController.lastLog },
+                    ),
+                    ActionItem(
+                        label = "Copy",
+                        onClick = { copyTextToClipboard(context, "DockerDroid engine log", logText) },
+                    ),
+                    ActionItem(
+                        label = "Share",
+                        onClick = { shareText(context, "DockerDroid engine log", logText) },
+                    ),
+                ),
+                maxPerRow = 3,
+            )
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                ),
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                CompactAction(
-                    text = "Reload",
-                    onClick = { logText = EngineController.lastLog },
-                )
-                CompactAction(
-                    text = "Copy",
-                    onClick = { copyTextToClipboard(context, "DockerDroid engine log", logText) },
-                )
-                CompactAction(
-                    text = "Share",
-                    onClick = { shareText(context, "DockerDroid engine log", logText) },
+                Text(
+                    text = logText.ifBlank { "(no engine output captured yet)" },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    lineHeight = 15.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 190.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(8.dp),
                 )
             }
-            Text(
-                text = logText.ifBlank { "(no engine output captured yet)" },
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.5.sp,
-                lineHeight = 15.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 190.dp)
-                    .verticalScroll(rememberScrollState()),
-            )
         }
 
-        CollapsibleCard("About", initiallyExpanded = false) {
+        CollapsibleCard(
+            title = "About",
+            trailing = {
+                SmallTag("v${versionName.ifBlank { "?" }}", DimText)
+            },
+        ) {
             Text(
                 "Bundled userspace: patched Moby dockerd, containerd, runc, Docker CLI/Compose, docker-proxy, docker-init and rootd. Docker binaries and engine data live under app-private filesDir/docker-engine; xterm.js (MIT) and bundled assets live in the same app-private storage. Legacy /data/local/tmp/dockerdroid data is migrated on first start.",
                 fontSize = 12.sp,
@@ -597,5 +617,18 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 },
             )
         }
+    }
+
+    if (confirmRestart) {
+        ConfirmActionDialog(
+            title = "Restart engine?",
+            message = "Stops running containers, then restarts dockerd and rootd. Containers with a restart policy will start again.",
+            confirmLabel = "Restart",
+            onDismiss = { confirmRestart = false },
+            onConfirm = {
+                confirmRestart = false
+                EngineService.restart(context)
+            },
+        )
     }
 }

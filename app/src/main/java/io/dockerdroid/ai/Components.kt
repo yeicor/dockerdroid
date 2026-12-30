@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -293,6 +295,111 @@ fun CompactAction(
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         )
+    }
+}
+
+data class ActionItem(
+    val label: String,
+    val onClick: () -> Unit,
+    val enabled: Boolean = true,
+    val color: Color? = null,
+    val primary: Boolean = false,
+)
+
+/**
+ * Shared action button matching the compact Material 3 look used across the
+ * dense tool screens. Height and typography stay identical whether the button
+ * is filled or outlined, so mixed action rows line up cleanly.
+ */
+@Composable
+fun ActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    color: Color? = null,
+    primary: Boolean = false,
+) {
+    val contentColor = color ?: MaterialTheme.colorScheme.onSurface
+    if (primary) {
+        Button(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier.height(36.dp),
+            shape = MaterialTheme.shapes.small,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+        ) {
+            Text(
+                text = text,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier.height(36.dp),
+            shape = MaterialTheme.shapes.small,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            border = BorderStroke(
+                1.dp,
+                if (enabled) {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                },
+            ),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = contentColor,
+                disabledContentColor = contentColor.copy(alpha = 0.38f),
+            ),
+        ) {
+            Text(
+                text = text,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Full-width adaptive action grid: rows up to [maxPerRow] stretch their buttons
+ * to fill the available width; longer lists wrap into balanced full-width rows.
+ */
+@Composable
+fun AdaptiveActions(
+    actions: List<ActionItem>,
+    modifier: Modifier = Modifier,
+    maxPerRow: Int = 3,
+) {
+    if (actions.isEmpty()) return
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        actions.chunked(maxPerRow).forEach { rowActions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                rowActions.forEach { action ->
+                    ActionButton(
+                        text = action.label,
+                        onClick = action.onClick,
+                        enabled = action.enabled,
+                        color = action.color,
+                        primary = action.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
     }
 }
 

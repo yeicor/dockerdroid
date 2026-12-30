@@ -602,44 +602,53 @@ fun ResourcesScreen(
                 }
                 when (section) {
                     ResourceSection.Images -> if (api != null) {
-                        CompactAction("Prune", onClick = { showPrune = true })
-                        CompactAction("Build", onClick = { showBuild = true })
+                        ActionButton("Prune", onClick = { showPrune = true })
+                        ActionButton("Build", onClick = { showBuild = true })
                     }
                     ResourceSection.Containers -> {
-                        CompactAction(
+                        ActionButton(
                             text = "Prune",
                             enabled = api != null && busyId == null &&
                                 containers.any { it.state != "running" },
                             onClick = { confirmPruneContainers = true },
                         )
-                        Button(
+                        ActionButton(
+                            text = "New",
+                            primary = true,
                             onClick = {
                                 createSeed = ""
                                 showCreate = true
                             },
                             enabled = api != null,
-                        ) { Text("New") }
+                        )
                     }
-                    ResourceSection.Compose -> Button(
+                    ResourceSection.Compose -> ActionButton(
+                        text = "New",
+                        primary = true,
                         onClick = { editorState = ComposeEditorState("", "", editing = false) },
                         enabled = api != null,
-                    ) { Text("New") }
+                    )
                     ResourceSection.Volumes -> {
-                        Button(onClick = { showCreateVolume = true }, enabled = api != null) {
-                            Text("New")
-                        }
-                        CompactAction(
+                        ActionButton(
+                            text = "New",
+                            primary = true,
+                            onClick = { showCreateVolume = true },
+                            enabled = api != null,
+                        )
+                        ActionButton(
                             text = "Prune",
                             enabled = api != null && busyVolume == null && volumes.any { !it.inUse },
                             onClick = { confirmPruneVolumes = true },
                         )
                     }
                     ResourceSection.Networks -> {
-                        Button(
+                        ActionButton(
+                            text = "New",
+                            primary = true,
                             onClick = { showCreateNetwork = true },
                             enabled = api != null,
-                        ) { Text("New") }
-                        CompactAction(
+                        )
+                        ActionButton(
                             text = "Prune",
                             enabled = api != null && busyNetwork == null &&
                                 networks.any { !it.builtin && it.usedBy.isEmpty() },
@@ -731,33 +740,31 @@ fun ResourcesScreen(
         if (section == ResourceSection.Containers && containers.isNotEmpty()) {
             val pausable = filteredContainers.filter { it.isRunning }
             val unpausable = filteredContainers.filter { it.isPaused }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                CompactAction(
-                    text = "Pause all (${pausable.size})",
-                    color = WarnAmber,
-                    enabled = busyId == null && pausable.isNotEmpty(),
-                    onClick = {
-                        runBulkContainerAction("Paused", pausable) { engine, c ->
-                            engine.pauseContainer(c.id)
-                        }
-                    },
-                )
-                CompactAction(
-                    text = "Unpause all (${unpausable.size})",
-                    color = OkGreen,
-                    enabled = busyId == null && unpausable.isNotEmpty(),
-                    onClick = {
-                        runBulkContainerAction("Unpaused", unpausable) { engine, c ->
-                            engine.unpauseContainer(c.id)
-                        }
-                    },
-                )
-            }
+            AdaptiveActions(
+                actions = listOf(
+                    ActionItem(
+                        label = "Pause all (${pausable.size})",
+                        color = WarnAmber,
+                        enabled = busyId == null && pausable.isNotEmpty(),
+                        onClick = {
+                            runBulkContainerAction("Paused", pausable) { engine, c ->
+                                engine.pauseContainer(c.id)
+                            }
+                        },
+                    ),
+                    ActionItem(
+                        label = "Unpause all (${unpausable.size})",
+                        color = OkGreen,
+                        enabled = busyId == null && unpausable.isNotEmpty(),
+                        onClick = {
+                            runBulkContainerAction("Unpaused", unpausable) { engine, c ->
+                                engine.unpauseContainer(c.id)
+                            }
+                        },
+                    ),
+                ),
+                maxPerRow = 2,
+            )
             if (busyId == "*") {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
@@ -766,33 +773,31 @@ fun ResourcesScreen(
         if (section == ResourceSection.Compose && projects.isNotEmpty()) {
             val pausableProjects = filteredProjects.filter { it.running > 0 }
             val unpausableProjects = filteredProjects.filter { it.paused > 0 }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                CompactAction(
-                    text = "Pause all (${pausableProjects.size})",
-                    color = WarnAmber,
-                    enabled = busyProject == null && pausableProjects.isNotEmpty(),
-                    onClick = {
-                        runBulkComposeAction("Paused", pausableProjects) { engine, project ->
-                            engine.composePause(project.name)
-                        }
-                    },
-                )
-                CompactAction(
-                    text = "Unpause all (${unpausableProjects.size})",
-                    color = OkGreen,
-                    enabled = busyProject == null && unpausableProjects.isNotEmpty(),
-                    onClick = {
-                        runBulkComposeAction("Unpaused", unpausableProjects) { engine, project ->
-                            engine.composeUnpause(project.name)
-                        }
-                    },
-                )
-            }
+            AdaptiveActions(
+                actions = listOf(
+                    ActionItem(
+                        label = "Pause all (${pausableProjects.size})",
+                        color = WarnAmber,
+                        enabled = busyProject == null && pausableProjects.isNotEmpty(),
+                        onClick = {
+                            runBulkComposeAction("Paused", pausableProjects) { engine, project ->
+                                engine.composePause(project.name)
+                            }
+                        },
+                    ),
+                    ActionItem(
+                        label = "Unpause all (${unpausableProjects.size})",
+                        color = OkGreen,
+                        enabled = busyProject == null && unpausableProjects.isNotEmpty(),
+                        onClick = {
+                            runBulkComposeAction("Unpaused", unpausableProjects) { engine, project ->
+                                engine.composeUnpause(project.name)
+                            }
+                        },
+                    ),
+                ),
+                maxPerRow = 2,
+            )
             if (busyProject == "*") {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
@@ -812,31 +817,33 @@ fun ResourcesScreen(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Button(onClick = { doPull() }, enabled = !pulling && !imageTransferBusy) {
-                        Text(if (pulling) "Pulling…" else "Pull")
-                    }
-                    CompactAction(
-                        text = if (assistantProvider == AssistantProvider.NONE) "OpenCode image"
-                        else "${assistantProvider.label} image",
-                        onClick = { pullRef = AppPrefs.assistantImage(context, assistantProvider) },
-                        enabled = !pulling && !imageTransferBusy,
-                    )
-                    CompactAction(
-                        text = "Load tar",
-                        color = AccentBlue,
-                        enabled = !pulling && !imageTransferBusy,
-                        onClick = {
-                            loadImageLauncher.launch(
-                                arrayOf("application/x-tar", "application/octet-stream", "*/*")
-                            )
-                        },
-                    )
-                }
+                AdaptiveActions(
+                    actions = listOf(
+                        ActionItem(
+                            label = if (pulling) "Pulling…" else "Pull",
+                            primary = true,
+                            enabled = !pulling && !imageTransferBusy,
+                            onClick = { doPull() },
+                        ),
+                        ActionItem(
+                            label = if (assistantProvider == AssistantProvider.NONE) "OpenCode image"
+                            else "${assistantProvider.label} image",
+                            enabled = !pulling && !imageTransferBusy,
+                            onClick = { pullRef = AppPrefs.assistantImage(context, assistantProvider) },
+                        ),
+                        ActionItem(
+                            label = "Load tar",
+                            color = AccentBlue,
+                            enabled = !pulling && !imageTransferBusy,
+                            onClick = {
+                                loadImageLauncher.launch(
+                                    arrayOf("application/x-tar", "application/octet-stream", "*/*")
+                                )
+                            },
+                        ),
+                    ),
+                    maxPerRow = 3,
+                )
                 if (pulling || imageTransferBusy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
