@@ -4,8 +4,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -192,7 +190,6 @@ fun PruneImagesDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PushImageDialog(
     api: EngineApi,
@@ -351,19 +348,16 @@ fun ImageDetailsDialog(
                 if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 error?.let { NoticeBanner(it, ErrRed) }
                 detail?.let { d ->
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        CompactAction(
-                            text = "Copy",
+                    AdaptiveActions(
+                        actions = buildList {
+                        add(ActionItem(
+                            label = "Copy",
                             onClick = {
                                 copyTextToClipboard(context, "Image inspect", imageDetailText(d))
                             },
-                        )
-                        CompactAction(
-                            text = if (showHistory) "Hide history" else "History",
+                        ))
+                        add(ActionItem(
+                            label = if (showHistory) "Hide history" else "History",
                             enabled = !historyBusy,
                             onClick = {
                                 if (showHistory) {
@@ -387,28 +381,29 @@ fun ImageDetailsDialog(
                                     }
                                 }
                             },
-                        )
+                        ))
                         if (image.repoTags.isNotEmpty()) {
-                            CompactAction(
-                                text = "Push",
+                            add(ActionItem(
+                                label = "Push",
                                 color = WarnAmber,
                                 onClick = { showPush = true },
-                            )
+                            ))
                         }
-                        CompactAction(
-                            text = if (saveBusy) "Saving…" else "Save tar",
+                        add(ActionItem(
+                            label = if (saveBusy) "Saving…" else "Save tar",
                             color = AccentBlue,
                             enabled = !saveBusy,
                             onClick = { saveLauncher.launch(archiveFileName("image", ref)) },
-                        )
+                        ))
                         if (onAssistant != null) {
-                            CompactAction(
-                                text = "Assistant",
+                            add(ActionItem(
+                                label = "Assistant",
                                 color = AccentBlue,
                                 onClick = onAssistant,
-                            )
+                            ))
                         }
-                    }
+                                            },
+                    )
                     if (saveBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     saveError?.let { NoticeBanner(it, ErrRed) }
                     saveNotice?.let { NoticeBanner(it, OkGreen) }

@@ -127,7 +127,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ScreenHeader("Settings")
+        ScreenHeader("⚙️ Settings")
 
         message?.let { NoticeBanner(it, OkGreen) }
         error?.let { NoticeBanner(it, ErrRed) }
@@ -136,7 +136,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "Engine",
+            title = "🐳 Engine",
             initiallyExpanded = true,
             trailing = { StatusPill(status) },
         ) {
@@ -188,7 +188,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "Workspace",
+            title = "📁 Workspace",
             trailing = {
                 SmallTag(
                     text = if (workspaceRoot.isBlank()) "Unset" else "Configured",
@@ -227,21 +227,18 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                     }
                 },
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ActionButton(
-                    text = "Storage permission",
-                    modifier = Modifier.weight(1f),
-                    onClick = { activity.requestStoragePermissions() },
-                )
-                ActionButton(
-                    text = "All-files access",
-                    modifier = Modifier.weight(1f),
-                    onClick = { activity.openAllFilesAccessSettings() },
-                )
-            }
+            ActionStrip(
+                actions = listOf(
+                    ActionItem(
+                        label = "Storage permission",
+                        onClick = { activity.requestStoragePermissions() },
+                    ),
+                    ActionItem(
+                        label = "All-files access",
+                        onClick = { activity.openAllFilesAccessSettings() },
+                    ),
+                ),
+            )
             Text(
                 "Saved: ${AppPrefs.workspaceRoot(context)}",
                 fontSize = 11.sp,
@@ -252,7 +249,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "System",
+            title = "📱 System",
             trailing = {
                 SmallTag(
                     text = if (notificationsOn && batteryOk) "OK" else "Check",
@@ -263,8 +260,8 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             AdaptiveActions(
                 actions = listOf(
                     ActionItem(
-                        label = "Browse files",
-                        onClick = { AppNavigation.requestDockerFiles() },
+                        label = "📂 Browse files",
+                        onClick = { openDockerFiles(context) },
                     ),
                     ActionItem(
                         label = "Pin widget",
@@ -288,17 +285,17 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
             Text(
                 "${if (notificationsOn) "Notifications on" else "Notifications off"} · " +
                     if (batteryOk) "Battery unrestricted" else "Battery optimized",
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = if (notificationsOn && batteryOk) DimText else WarnAmber,
             )
         }
 
         CollapsibleCard(
-            title = "Native integrations",
+            title = "🔌 Native integrations",
             trailing = { SmallTag("Built-in", DimText) },
         ) {
             Text(
-                "Files provider: volumes, running containers and workspace on demand.",
+                "Files provider: browse volumes, running containers and workspace with Android Files (SAF). /compose stays in the Compose editor.",
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -330,7 +327,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "DNS",
+            title = "🌐 DNS",
             trailing = {
                 SmallTag(
                     text = if (dns.isBlank()) "System" else "Custom",
@@ -385,7 +382,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "Registry auth",
+            title = "🔐 Registry auth",
             trailing = {
                 val tag = when {
                     running == null -> "Engine off"
@@ -535,7 +532,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "Engine log",
+            title = "📜 Engine log",
             trailing = {
                 SmallTag(
                     text = if (logText.isBlank()) "Empty" else "${logText.lines().size} lines",
@@ -572,8 +569,8 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
                 Text(
                     text = logText.ifBlank { "(no engine output captured yet)" },
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 10.5.sp,
-                    lineHeight = 15.sp,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 190.dp)
@@ -584,7 +581,7 @@ fun SettingsScreen(status: EngineStatus, activity: MainActivity) {
         }
 
         CollapsibleCard(
-            title = "About",
+            title = "ℹ️ About",
             trailing = {
                 SmallTag("v${versionName.ifBlank { "?" }}", DimText)
             },

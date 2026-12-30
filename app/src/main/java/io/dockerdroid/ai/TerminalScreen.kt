@@ -16,7 +16,6 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -281,13 +280,9 @@ fun TerminalScreen(active: Boolean = true) {
                     )
                 }
                 if (tabs.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    OverflowRow(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        spacing = 5.dp,
                     ) {
                         tabs.forEach { tab ->
                             val selected = tab.id == activeTab?.id
@@ -359,13 +354,9 @@ fun TerminalScreen(active: Boolean = true) {
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                OverflowRow(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    spacing = 6.dp,
                 ) {
                     CompactAction(
                         text = "A-",
@@ -644,13 +635,9 @@ fun TerminalScreen(active: Boolean = true) {
         }
 
         if (!fullscreen && activeTab?.kind == TerminalTabKind.SHELL) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            OverflowRow(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                spacing = 5.dp,
             ) {
                 TerminalChip("Ctrl", active = modCtrl) {
                     val next = !modCtrl

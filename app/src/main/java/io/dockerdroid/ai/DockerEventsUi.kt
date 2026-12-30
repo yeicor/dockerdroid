@@ -1,7 +1,6 @@
 package io.dockerdroid.ai
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +60,14 @@ private fun eventTypeBucket(type: String): String = when (type.lowercase(Locale.
     else -> "other"
 }
 
+private fun eventTypeEmoji(type: String): String = when (type.lowercase(Locale.ROOT)) {
+    "container" -> "📦"
+    "image" -> "🖼"
+    "volume" -> "💽"
+    "network" -> "🌐"
+    else -> "⚙"
+}
+
 @Composable
 fun DockerEventRow(
     event: DockerEvent,
@@ -101,15 +108,15 @@ fun DockerEventRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = event.typeLabel,
-                    fontSize = 10.sp,
+                    text = "${eventTypeEmoji(event.type)} ${event.typeLabel}",
+                    fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
                     text = formatDockerEventTime(event.timestampMillis),
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
@@ -126,8 +133,8 @@ fun DockerEventRow(
             if (detail.isNotBlank()) {
                 Text(
                     text = detail,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -180,7 +187,7 @@ fun DockerActivityDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Activity",
+                    text = "🕒 Activity",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
@@ -198,75 +205,59 @@ fun DockerActivityDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CompactAction(
-                        text = if (loading) "Refreshing…" else "Refresh",
-                        onClick = onRefresh,
-                        enabled = !loading,
-                    )
-                    CompactAction(
-                        text = "Copy",
-                        color = AccentBlue,
-                        enabled = filtered.isNotEmpty(),
-                        onClick = {
-                            copyTextToClipboard(
-                                context,
-                                "Docker events",
-                                dockerEventsReport(filtered),
-                            )
-                        },
-                    )
-                    CompactAction(
-                        text = "Share",
-                        enabled = filtered.isNotEmpty(),
-                        onClick = {
-                            shareText(
-                                context,
-                                "Docker activity",
-                                dockerEventsReport(filtered),
-                            )
-                        },
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                ActionStrip(
+                    actions = listOf(
+                        ActionItem(
+                            label = if (loading) "Refreshing…" else "Refresh",
+                            onClick = onRefresh,
+                            enabled = !loading,
+                        ),
+                        ActionItem(
+                            label = "Copy",
+                            color = AccentBlue,
+                            enabled = filtered.isNotEmpty(),
+                            onClick = {
+                                copyTextToClipboard(
+                                    context,
+                                    "Docker events",
+                                    dockerEventsReport(filtered),
+                                )
+                            },
+                        ),
+                        ActionItem(
+                            label = "Share",
+                            enabled = filtered.isNotEmpty(),
+                            onClick = {
+                                shareText(
+                                    context,
+                                    "Docker activity",
+                                    dockerEventsReport(filtered),
+                                )
+                            },
+                        ),
+                    ),
+                )
+                OverflowRow(spacing = 6.dp) {
                     Text(
                         text = "Window",
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     windows.forEach { (minutes, label) ->
                         FilterChip(
                             selected = windowMinutes == minutes,
                             onClick = { onWindowChange(minutes) },
-                            label = { Text(label, fontSize = 11.sp) },
+                            label = { Text(label, fontSize = 12.sp) },
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                OverflowRow(spacing = 6.dp) {
                     typeFilters.forEach { (value, label) ->
                         val count = if (value == "all") events.size else counts[value] ?: 0
                         FilterChip(
                             selected = typeFilter == value,
                             onClick = { typeFilter = value },
-                            label = { Text("$label ($count)", fontSize = 11.sp) },
+                            label = { Text("$label ($count)", fontSize = 12.sp) },
                         )
                     }
                 }

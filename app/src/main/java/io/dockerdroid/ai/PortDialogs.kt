@@ -3,8 +3,6 @@ package io.dockerdroid.ai
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -38,7 +36,6 @@ fun openPublishedPorts(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PublishedPortsDialog(
     containerName: String,
@@ -93,23 +90,21 @@ fun PublishedPortsDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                CompactAction(
-                                    text = "Open in browser",
+                            ActionStrip(
+                                actions = buildList {
+                                add(ActionItem(
+                                    label = "Open in browser",
                                     color = AccentBlue,
                                     onClick = { openUrlInBrowser(context, port.url) },
-                                )
-                                CompactAction(
-                                    text = "Copy URL",
+                                ))
+                                add(ActionItem(
+                                    label = "Copy URL",
                                     onClick = {
                                         copyTextToClipboard(context, "Container port URL", port.url)
                                     },
-                                )
-                            }
+                                ))
+                                                            },
+                            )
                         }
                     }
                 }

@@ -2,13 +2,18 @@ package io.dockerdroid.ai
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +25,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -33,22 +39,30 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * Compact Material 3 dialog used across resource screens. Unlike the stock
@@ -75,7 +89,7 @@ fun CompactDialog(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding()
-                .padding(horizontal = 5.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Surface(
@@ -91,10 +105,10 @@ fun CompactDialog(
                     .widthIn(max = 620.dp),
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                 ) {
                     title()
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -102,10 +116,10 @@ fun CompactDialog(
                     ) {
                         text()
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         dismissButton?.invoke()
@@ -197,8 +211,8 @@ fun SectionCard(
         ),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -240,7 +254,7 @@ fun CollapsibleCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { expanded = !expanded }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -259,8 +273,8 @@ fun CollapsibleCard(
             }
             if (expanded) {
                 Column(
-                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     content = content,
                 )
             }
@@ -290,10 +304,11 @@ fun CompactAction(
         Text(
             text = text,
             fontSize = 12.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.Medium,
             color = if (enabled) color else color.copy(alpha = 0.38f),
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
         )
     }
 }
@@ -325,15 +340,16 @@ fun ActionButton(
         Button(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.height(36.dp),
+            modifier = modifier.height(40.dp),
             shape = MaterialTheme.shapes.small,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
         ) {
             Text(
                 text = text,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -341,9 +357,9 @@ fun ActionButton(
         OutlinedButton(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.height(36.dp),
+            modifier = modifier.height(40.dp),
             shape = MaterialTheme.shapes.small,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
             border = BorderStroke(
                 1.dp,
                 if (enabled) {
@@ -359,36 +375,75 @@ fun ActionButton(
         ) {
             Text(
                 text = text,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
+@Composable
+private fun ScrollChevron(
+    symbol: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .border(
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f)),
+                CircleShape,
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = symbol,
+            fontSize = 16.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
 /**
- * Full-width adaptive action grid: rows up to [maxPerRow] stretch their buttons
- * to fill the available width; longer lists wrap into balanced full-width rows.
+ * Action row that adapts to the available width: when every action label fits
+ * the buttons stretch to equal full-width columns with centered labels; when
+ * they do not fit the row scrolls horizontally with obvious edge chevrons.
  */
 @Composable
-fun AdaptiveActions(
+fun ActionStrip(
     actions: List<ActionItem>,
     modifier: Modifier = Modifier,
-    maxPerRow: Int = 3,
+    spacing: Dp = 6.dp,
 ) {
     if (actions.isEmpty()) return
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        actions.chunked(maxPerRow).forEach { rowActions ->
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val labelStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        val widest = remember(actions.map { it.label }) {
+            actions.maxOf { action ->
+                val px = measurer.measure(action.label, labelStyle, maxLines = 1).size.width
+                with(density) { px.toDp() } + 28.dp
+            }
+        }
+        val required = widest * actions.size + spacing * (actions.size - 1).coerceAtLeast(0)
+        val fits = required <= maxWidth
+        if (fits) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                rowActions.forEach { action ->
+                actions.forEach { action ->
                     ActionButton(
                         text = action.label,
                         onClick = action.onClick,
@@ -397,6 +452,149 @@ fun AdaptiveActions(
                         primary = action.primary,
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+        } else {
+            val state = rememberScrollState()
+            val scope = rememberCoroutineScope()
+            val canScrollBackward by remember { derivedStateOf { state.value > 0 } }
+            val canScrollForward by remember { derivedStateOf { state.value < state.maxValue } }
+            val step = with(density) { 180.dp.toPx() }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(state)
+                        .padding(horizontal = 22.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    actions.forEach { action ->
+                        ActionButton(
+                            text = action.label,
+                            onClick = action.onClick,
+                            enabled = action.enabled,
+                            color = action.color,
+                            primary = action.primary,
+                        )
+                    }
+                }
+                if (canScrollBackward) {
+                    ScrollChevron(
+                        symbol = "‹",
+                        modifier = Modifier.align(Alignment.CenterStart),
+                        onClick = { scope.launch { state.animateScrollBy(-step) } },
+                    )
+                }
+                if (canScrollForward) {
+                    ScrollChevron(
+                        symbol = "›",
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        onClick = { scope.launch { state.animateScrollBy(step) } },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Horizontally scrollable row of chips or compact controls. Overflowing rows
+ * show tappable edge chevrons; rows that fit lay out normally.
+ */
+@Composable
+fun OverflowRow(
+    modifier: Modifier = Modifier,
+    spacing: Dp = 6.dp,
+    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
+    centerWhenFits: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val state = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val overflowing = state.maxValue > 0
+    val canScrollBackward by remember { derivedStateOf { state.value > 0 } }
+    val canScrollForward by remember { derivedStateOf { state.value < state.maxValue } }
+    val step = with(density) { 180.dp.toPx() }
+    Box(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(state)
+                .padding(horizontal = if (overflowing) 24.dp else 0.dp),
+            horizontalArrangement = if (centerWhenFits) {
+                Arrangement.spacedBy(spacing, Alignment.CenterHorizontally)
+            } else {
+                Arrangement.spacedBy(spacing)
+            },
+            verticalAlignment = verticalAlignment,
+            content = content,
+        )
+        if (overflowing && canScrollBackward) {
+            ScrollChevron(
+                symbol = "‹",
+                modifier = Modifier.align(Alignment.CenterStart),
+                onClick = { scope.launch { state.animateScrollBy(-step) } },
+            )
+        }
+        if (overflowing && canScrollForward) {
+            ScrollChevron(
+                symbol = "›",
+                modifier = Modifier.align(Alignment.CenterEnd),
+                onClick = { scope.launch { state.animateScrollBy(step) } },
+            )
+        }
+    }
+}
+
+/**
+ * Full-width adaptive action grid: rows up to [maxPerRow] stretch their buttons
+ * to fill the available width; longer lists wrap into balanced full-width rows.
+ * The column count drops automatically when long labels would not fit.
+ */
+@Composable
+fun AdaptiveActions(
+    actions: List<ActionItem>,
+    modifier: Modifier = Modifier,
+    maxPerRow: Int = 3,
+) {
+    if (actions.isEmpty()) return
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val labelStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        val widest = remember(actions.map { it.label }) {
+            actions.maxOf { action ->
+                val px = measurer.measure(action.label, labelStyle, maxLines = 1).size.width
+                with(density) { px.toDp() } + 28.dp
+            }
+        }
+        val perRow = ((maxWidth + 6.dp) / (maxOf(widest, 64.dp) + 6.dp))
+            .toInt()
+            .coerceIn(1, maxPerRow)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            actions.chunked(perRow).forEach { rowActions ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    rowActions.forEach { action ->
+                        ActionButton(
+                            text = action.label,
+                            onClick = action.onClick,
+                            enabled = action.enabled,
+                            color = action.color,
+                            primary = action.primary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat(perRow - rowActions.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }

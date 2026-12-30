@@ -9,8 +9,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -111,7 +109,6 @@ internal fun projectNameFromFileName(fileName: String?): String {
     return if (composeNameRegex.matches(base)) base else ""
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ComposeEditorDialog(
     api: EngineApi,
@@ -232,15 +229,10 @@ fun ComposeEditorDialog(
                 }
 
                 if (!state.editing && content.isBlank()) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    OverflowRow(spacing = 6.dp) {
                         Text(
                             text = "Templates",
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         composeTemplates.forEach { (label, yaml) ->

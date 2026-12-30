@@ -47,7 +47,7 @@ convert_shot 10_rooted_engine_running.png engine.webp
 convert_shot 03_resources_images.png images.webp
 convert_shot 11b_rooted_containers_running.png containers.webp
 convert_shot 03_resources_compose.png compose.webp
-convert_shot 11c_rooted_files_browser.png files.webp
+convert_shot 11d_rooted_container_detail.png container-detail.webp
 convert_shot 11e_rooted_container_copy_out.png archive-copy-out.webp
 convert_shot 15_rooted_shell.png shell.webp
 convert_shot 06_assistant.png assistant.webp

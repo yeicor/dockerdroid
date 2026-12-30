@@ -4,12 +4,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -74,6 +73,23 @@ enum class ResourceSection(val label: String, val filterHint: String, val iconRe
     Networks("Networks", "Filter networks", R.drawable.ic_resource_networks),
 }
 
+private fun ResourceSection.accentColor(): Color = when (this) {
+    ResourceSection.Images -> AccentBlue
+    ResourceSection.Containers -> OkGreen
+    ResourceSection.Compose -> Color(0xFFC9A0FF)
+    ResourceSection.Volumes -> WarnAmber
+    ResourceSection.Networks -> Color(0xFF7DE2D1)
+}
+
+private fun stateEmoji(state: String): String = when (state) {
+    "running" -> "▶"
+    "paused" -> "⏸"
+    "created" -> "✦"
+    "exited" -> "⏹"
+    "dead" -> "✕"
+    else -> "•"
+}
+
 private data class OutputDialogData(
     val title: String,
     val text: String,
@@ -97,7 +113,6 @@ private data class LoadedResources(
 private val volumeNameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 private val networkNameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ResourcesScreen(
     status: EngineStatus,
@@ -638,78 +653,91 @@ fun ResourcesScreen(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ScreenHeader("Resources") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (api != null) {
-                    SmallTag(countLabel, AccentBlue)
-                    ActionButton(
-                        text = "Files",
-                        enabled = busyId == null && busyProject == null &&
-                            busyVolume == null && busyNetwork == null,
-                        onClick = { AppNavigation.requestDockerFiles() },
-                    )
-                }
-                when (section) {
-                    ResourceSection.Images -> if (api != null) {
-                        ActionButton("Prune", onClick = { showPrune = true })
-                        ActionButton("Build", onClick = { showBuild = true })
-                    }
-                    ResourceSection.Containers -> {
-                        ActionButton(
-                            text = "Prune",
-                            enabled = api != null && busyId == null &&
-                                containers.any { it.state != "running" },
-                            onClick = { confirmPruneContainers = true },
-                        )
-                        ActionButton(
-                            text = "New",
-                            primary = true,
-                            onClick = {
-                                createSeed = ""
-                                createFrom = null
-                                showCreate = true
-                            },
-                            enabled = api != null,
-                        )
-                    }
-                    ResourceSection.Compose -> ActionButton(
-                        text = "New",
-                        primary = true,
-                        onClick = { editorState = ComposeEditorState("", "", editing = false) },
-                        enabled = api != null,
-                    )
-                    ResourceSection.Volumes -> {
-                        ActionButton(
-                            text = "New",
-                            primary = true,
-                            onClick = { showCreateVolume = true },
-                            enabled = api != null,
-                        )
-                        ActionButton(
-                            text = "Prune",
-                            enabled = api != null && busyVolume == null && volumes.any { !it.inUse },
-                            onClick = { confirmPruneVolumes = true },
-                        )
-                    }
-                    ResourceSection.Networks -> {
-                        ActionButton(
-                            text = "New",
-                            primary = true,
-                            onClick = { showCreateNetwork = true },
-                            enabled = api != null,
-                        )
-                        ActionButton(
-                            text = "Prune",
-                            enabled = api != null && busyNetwork == null &&
-                                networks.any { !it.builtin && it.usedBy.isEmpty() },
-                            onClick = { confirmPruneNetworks = true },
-                        )
-                    }
-                }
+        ScreenHeader("📦 Resources") {
+            if (api != null) {
+                SmallTag(countLabel, AccentBlue)
             }
+        }
+        if (api != null) {
+            AdaptiveActions(
+                actions = buildList {
+                    add(
+                        ActionItem(
+                            label = "📂 Files",
+                            enabled = busyId == null && busyProject == null &&
+                                busyVolume == null && busyNetwork == null,
+                            onClick = { openDockerFiles(context) },
+                        )
+                    )
+                    when (section) {
+                        ResourceSection.Images -> {
+                            add(ActionItem(label = "Prune", onClick = { showPrune = true }))
+                            add(ActionItem(label = "Build", onClick = { showBuild = true }))
+                        }
+                        ResourceSection.Containers -> {
+                            add(
+                                ActionItem(
+                                    label = "Prune",
+                                    enabled = busyId == null &&
+                                        containers.any { it.state != "running" },
+                                    onClick = { confirmPruneContainers = true },
+                                )
+                            )
+                            add(
+                                ActionItem(
+                                    label = "New",
+                                    primary = true,
+                                    onClick = {
+                                        createSeed = ""
+                                        createFrom = null
+                                        showCreate = true
+                                    },
+                                )
+                            )
+                        }
+                        ResourceSection.Compose -> add(
+                            ActionItem(
+                                label = "New",
+                                primary = true,
+                                onClick = { editorState = ComposeEditorState("", "", editing = false) },
+                            )
+                        )
+                        ResourceSection.Volumes -> {
+                            add(
+                                ActionItem(
+                                    label = "New",
+                                    primary = true,
+                                    onClick = { showCreateVolume = true },
+                                )
+                            )
+                            add(
+                                ActionItem(
+                                    label = "Prune",
+                                    enabled = busyVolume == null && volumes.any { !it.inUse },
+                                    onClick = { confirmPruneVolumes = true },
+                                )
+                            )
+                        }
+                        ResourceSection.Networks -> {
+                            add(
+                                ActionItem(
+                                    label = "New",
+                                    primary = true,
+                                    onClick = { showCreateNetwork = true },
+                                )
+                            )
+                            add(
+                                ActionItem(
+                                    label = "Prune",
+                                    enabled = busyNetwork == null &&
+                                        networks.any { !it.builtin && it.usedBy.isEmpty() },
+                                    onClick = { confirmPruneNetworks = true },
+                                )
+                            )
+                        }
+                    }
+                },
+            )
         }
         (loadError ?: error)?.let { NoticeBanner(it, ErrRed) }
         message?.let { NoticeBanner(it, OkGreen) }
@@ -728,17 +756,23 @@ fun ResourcesScreen(
         ) {
             ResourceSection.values().forEach { item ->
                 val selected = item == section
-                Box(
+                val accent = item.accentColor()
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp)
+                        .height(52.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(
                             if (selected) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                accent.copy(alpha = 0.20f)
                             } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)
                             }
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) accent.copy(alpha = 0.60f) else Color.Transparent,
+                            shape = RoundedCornerShape(12.dp),
                         )
                         .selectable(
                             selected = selected,
@@ -750,17 +784,24 @@ fun ResourcesScreen(
                                 message = null
                             },
                         ),
-                    contentAlignment = Alignment.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Icon(
                         painter = painterResource(item.iconRes),
                         contentDescription = item.label,
-                        tint = if (selected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = item.label,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
             }
@@ -792,13 +833,7 @@ fun ResourcesScreen(
         )
 
         if (section == ResourceSection.Containers && containers.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            OverflowRow(spacing = 6.dp) {
                 ContainerStateFilter.values().forEach { stateFilter ->
                     FilterChip(
                         selected = containerFilter == stateFilter,
@@ -806,7 +841,7 @@ fun ResourcesScreen(
                         label = {
                             Text(
                                 text = "${stateFilter.label} (${containerCounts[stateFilter] ?: 0})",
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                             )
                         },
                     )
@@ -946,7 +981,7 @@ fun ResourcesScreen(
         }
 
         if (section == ResourceSection.Images) {
-            SectionCard("Pull or load image") {
+            SectionCard("⬇️ Pull or load image") {
                 OutlinedTextField(
                     value = pullRef,
                     onValueChange = { pullRef = it },
@@ -956,7 +991,8 @@ fun ResourcesScreen(
                 )
                 Text(
                     text = "DockerDroid runs native linux/arm64 images only; other platforms are rejected (no emulation). Load accepts docker save tar archives.",
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 AdaptiveActions(
@@ -1011,107 +1047,120 @@ fun ResourcesScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(filteredImages, key = { it.id }) { img ->
+                            val accent = ResourceSection.Images.accentColor()
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.large,
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Text(
-                                            text = img.repoTags.firstOrNull() ?: "<none>",
+                                            text = "🖼 ${img.repoTags.firstOrNull() ?: "<none>"}",
                                             fontWeight = FontWeight.SemiBold,
-                                            fontSize = 14.sp,
-                                            lineHeight = 19.sp,
+                                            fontSize = 15.sp,
+                                            lineHeight = 20.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        SmallTag(img.platform, AccentBlue)
+                                        SmallTag(img.platform, accent)
                                     }
                                     Text(
                                         text = "ID ${img.shortId} · ${formatBytes(img.size)}" +
                                             if (img.source.isNotBlank()) " · ${img.source}" else "",
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     if (img.repoTags.size > 1) {
                                         Text(
                                             text = "Also: ${img.repoTags.drop(1).joinToString(", ")}",
-                                            fontSize = 11.sp,
-                                            lineHeight = 15.sp,
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        CompactAction(
-                                            text = "Run",
-                                            color = OkGreen,
-                                            onClick = {
-                                                createSeed = img.repoTags.firstOrNull() ?: img.id
-                                                createFrom = null
-                                                showCreate = true
-                                            },
-                                        )
-                                        CompactAction(
-                                            text = "Details",
-                                            color = AccentBlue,
-                                            onClick = { imageDetailsFor = img },
-                                        )
-                                        CompactAction(
-                                            text = "Tag",
-                                            color = AccentBlue,
-                                            onClick = { tagForImage = img },
-                                        )
-                                        CompactAction(
-                                            text = "Save",
-                                            color = AccentBlue,
-                                            enabled = !imageTransferBusy,
-                                            onClick = {
-                                                pendingImageSave = img
-                                                val ref = img.repoTags.firstOrNull() ?: img.id
-                                                saveImageLauncher.launch(archiveFileName("image", ref))
-                                            },
-                                        )
-                                        if (img.repoTags.isNotEmpty()) {
-                                            CompactAction(
-                                                text = "Pull latest",
-                                                color = AccentBlue,
-                                                enabled = !pulling && !imageTransferBusy,
-                                                onClick = { pullImageRef(img.repoTags.first()) },
+                                    AdaptiveActions(
+                                        actions = buildList {
+                                            add(
+                                                ActionItem(
+                                                    label = "Run",
+                                                    color = OkGreen,
+                                                    onClick = {
+                                                        createSeed = img.repoTags.firstOrNull() ?: img.id
+                                                        createFrom = null
+                                                        showCreate = true
+                                                    },
+                                                )
                                             )
-                                        }
-                                        if (assistantReady) {
-                                            CompactAction(
-                                                text = "Assistant",
-                                                color = AccentBlue,
-                                                onClick = { assistantResource = AssistantResource.Image(img) },
+                                            add(
+                                                ActionItem(
+                                                    label = "Details",
+                                                    color = AccentBlue,
+                                                    onClick = { imageDetailsFor = img },
+                                                )
                                             )
-                                        }
-                                        CompactAction(
-                                            text = "Remove",
-                                            color = ErrRed,
-                                            onClick = {
-                                                pendingImageForce = false
-                                                pendingImageRemove = img
-                                            },
-                                        )
-                                    }
+                                            add(
+                                                ActionItem(
+                                                    label = "Tag",
+                                                    color = AccentBlue,
+                                                    onClick = { tagForImage = img },
+                                                )
+                                            )
+                                            add(
+                                                ActionItem(
+                                                    label = "Save",
+                                                    color = AccentBlue,
+                                                    enabled = !imageTransferBusy,
+                                                    onClick = {
+                                                        pendingImageSave = img
+                                                        val ref = img.repoTags.firstOrNull() ?: img.id
+                                                        saveImageLauncher.launch(archiveFileName("image", ref))
+                                                    },
+                                                )
+                                            )
+                                            if (img.repoTags.isNotEmpty()) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Pull latest",
+                                                        color = AccentBlue,
+                                                        enabled = !pulling && !imageTransferBusy,
+                                                        onClick = { pullImageRef(img.repoTags.first()) },
+                                                    )
+                                                )
+                                            }
+                                            if (assistantReady) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Assistant",
+                                                        color = AccentBlue,
+                                                        onClick = { assistantResource = AssistantResource.Image(img) },
+                                                    )
+                                                )
+                                            }
+                                            add(
+                                                ActionItem(
+                                                    label = "Remove",
+                                                    color = ErrRed,
+                                                    onClick = {
+                                                        pendingImageForce = false
+                                                        pendingImageRemove = img
+                                                    },
+                                                )
+                                            )
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -1138,7 +1187,7 @@ fun ResourcesScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(filteredContainers, key = { it.id }) { c ->
                             val tagColor = stateColor(c.state)
@@ -1147,11 +1196,15 @@ fun ResourcesScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.large,
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (c.isRunning) tagColor.copy(alpha = 0.42f)
+                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                ),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1159,16 +1212,16 @@ fun ResourcesScreen(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(9.dp)
+                                                .size(10.dp)
                                                 .clip(CircleShape)
                                                 .background(tagColor),
                                         )
                                         Column(
                                             modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
                                             Text(
-                                                text = c.name,
+                                                text = "📦 ${c.name}",
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 15.sp,
                                                 lineHeight = 20.sp,
@@ -1184,7 +1237,8 @@ fun ResourcesScreen(
                                             )
                                         }
                                         SmallTag(
-                                            text = c.state + if (c.state == "exited") " ${c.exitCode}" else "",
+                                            text = stateEmoji(c.state) + " " + c.state +
+                                                if (c.state == "exited") " ${c.exitCode}" else "",
                                             color = tagColor,
                                         )
                                     }
@@ -1192,8 +1246,8 @@ fun ResourcesScreen(
                                         Text(
                                             text = c.command,
                                             fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.sp,
-                                            lineHeight = 15.sp,
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
@@ -1211,15 +1265,16 @@ fun ResourcesScreen(
                                     }.joinToString(" · ")
                                     Text(
                                         text = meta,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     if (c.ports.isNotEmpty()) {
                                         Text(
                                             text = c.ports.joinToString(" · "),
                                             fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.sp,
-                                            lineHeight = 15.sp,
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
@@ -1228,130 +1283,154 @@ fun ResourcesScreen(
                                     if (busyId == c.id) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        if (!c.isRunning && !c.isPaused) {
-                                            CompactAction(
-                                                text = "Start",
-                                                color = OkGreen,
-                                                enabled = busyId == null,
-                                                onClick = {
-                                                    runContainerAction(c) { it.startContainer(c.id) }
-                                                },
-                                            )
-                                        }
-                                        if (c.isRunning) {
-                                            CompactAction(
-                                                text = "Stop",
-                                                color = WarnAmber,
-                                                enabled = busyId == null,
-                                                onClick = {
-                                                    runContainerAction(c) { it.stopContainer(c.id, 8) }
-                                                },
-                                            )
-                                            CompactAction(
-                                                text = "Pause",
-                                                color = WarnAmber,
-                                                enabled = busyId == null,
-                                                onClick = {
-                                                    runContainerAction(c) { it.pauseContainer(c.id) }
-                                                },
-                                            )
-                                        }
-                                        if (c.isPaused) {
-                                            CompactAction(
-                                                text = "Unpause",
-                                                color = OkGreen,
-                                                enabled = busyId == null,
-                                                onClick = {
-                                                    runContainerAction(c) { it.unpauseContainer(c.id) }
-                                                },
-                                            )
-                                        }
-                                        if (!c.isPaused) {
-                                            CompactAction(
-                                                text = "Restart",
-                                                enabled = busyId == null,
-                                                onClick = {
-                                                    runContainerAction(c) { it.restartContainer(c.id, 8) }
-                                                },
-                                            )
-                                        }
-                                        CompactAction(
-                                            text = "Logs",
-                                            enabled = busyId == null,
-                                            onClick = { openLogs(c) },
-                                        )
-                                        CompactAction(
-                                            text = "Details",
-                                            enabled = busyId == null,
-                                            onClick = {
-                                                detailInspect = null
-                                                detailFor = c
-                                            },
-                                        )
-                                        if (c.isRunning && openablePorts.isNotEmpty()) {
-                                            CompactAction(
-                                                text = "Open port",
-                                                color = AccentBlue,
-                                                enabled = busyId == null,
-                                                onClick = {
-                                                    openPublishedPorts(context, openablePorts) {
-                                                        portChooserFor = c
-                                                    }
-                                                },
-                                            )
-                                        }
-                                        if (c.isRunning) {
-                                            CompactAction(
-                                                text = "Shell",
-                                                color = AccentBlue,
-                                                enabled = busyId == null,
-                                                onClick = { openShell(c) },
-                                            )
-                                            CompactAction(
-                                                text = "Files",
-                                                color = AccentBlue,
-                                                enabled = busyId == null,
-                                                onClick = {
-                                                    openDockerFiles(
-                                                        context = context,
-                                                        rootId = "containers",
-                                                        documentPath = "/containers/${c.name}",
+                                    AdaptiveActions(
+                                        actions = buildList {
+                                            if (!c.isRunning && !c.isPaused) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Start",
+                                                        color = OkGreen,
+                                                        enabled = busyId == null,
+                                                        onClick = {
+                                                            runContainerAction(c) { it.startContainer(c.id) }
+                                                        },
                                                     )
-                                                },
+                                                )
+                                            }
+                                            if (c.isRunning) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Stop",
+                                                        color = WarnAmber,
+                                                        enabled = busyId == null,
+                                                        onClick = {
+                                                            runContainerAction(c) { it.stopContainer(c.id, 8) }
+                                                        },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
+                                                        label = "Pause",
+                                                        color = WarnAmber,
+                                                        enabled = busyId == null,
+                                                        onClick = {
+                                                            runContainerAction(c) { it.pauseContainer(c.id) }
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            if (c.isPaused) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Unpause",
+                                                        color = OkGreen,
+                                                        enabled = busyId == null,
+                                                        onClick = {
+                                                            runContainerAction(c) { it.unpauseContainer(c.id) }
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            if (!c.isPaused) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Restart",
+                                                        enabled = busyId == null,
+                                                        onClick = {
+                                                            runContainerAction(c) { it.restartContainer(c.id, 8) }
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            add(
+                                                ActionItem(
+                                                    label = "Logs",
+                                                    enabled = busyId == null,
+                                                    onClick = { openLogs(c) },
+                                                )
                                             )
-                                        }
-                                        if (c.isRunning || c.isPaused) {
-                                            CompactAction(
-                                                text = "Kill",
-                                                color = ErrRed,
-                                                enabled = busyId == null,
-                                                onClick = { pendingKill = c },
+                                            add(
+                                                ActionItem(
+                                                    label = "Details",
+                                                    enabled = busyId == null,
+                                                    onClick = {
+                                                        detailInspect = null
+                                                        detailFor = c
+                                                    },
+                                                )
                                             )
-                                        }
-                                        if (assistantReady) {
-                                            CompactAction(
-                                                text = "Assistant",
-                                                color = AccentBlue,
-                                                enabled = busyId == null,
-                                                onClick = { assistantResource = AssistantResource.Container(c) },
+                                            if (c.isRunning && openablePorts.isNotEmpty()) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Open port",
+                                                        color = AccentBlue,
+                                                        enabled = busyId == null,
+                                                        onClick = {
+                                                            openPublishedPorts(context, openablePorts) {
+                                                                portChooserFor = c
+                                                            }
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            if (c.isRunning) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Shell",
+                                                        color = AccentBlue,
+                                                        enabled = busyId == null,
+                                                        onClick = { openShell(c) },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
+                                                        label = "Files",
+                                                        color = AccentBlue,
+                                                        enabled = busyId == null,
+                                                        onClick = {
+                                                            openDockerFiles(
+                                                                context = context,
+                                                                rootId = "containers",
+                                                                documentPath = "/containers/${c.name}",
+                                                            )
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            if (c.isRunning || c.isPaused) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Kill",
+                                                        color = ErrRed,
+                                                        enabled = busyId == null,
+                                                        onClick = { pendingKill = c },
+                                                    )
+                                                )
+                                            }
+                                            if (assistantReady) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Assistant",
+                                                        color = AccentBlue,
+                                                        enabled = busyId == null,
+                                                        onClick = { assistantResource = AssistantResource.Container(c) },
+                                                    )
+                                                )
+                                            }
+                                            add(
+                                                ActionItem(
+                                                    label = "Remove",
+                                                    color = ErrRed,
+                                                    enabled = busyId == null,
+                                                    onClick = {
+                                                        pendingRemoveForce = true
+                                                        pendingRemoveVolumes = false
+                                                        pendingRemove = c
+                                                    },
+                                                )
                                             )
-                                        }
-                                        CompactAction(
-                                            text = "Remove",
-                                            color = ErrRed,
-                                            enabled = busyId == null,
-                                            onClick = {
-                                                pendingRemoveForce = true
-                                                pendingRemoveVolumes = false
-                                                pendingRemove = c
-                                            },
-                                        )
-                                    }
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -1377,20 +1456,21 @@ fun ResourcesScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(filteredProjects, key = { it.name }) { project ->
                             val tagColor = composeStatusColor(project.status)
                             val statusLabel = composeStatusLabel(project.status)
+                            val accent = ResourceSection.Compose.accentColor()
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.large,
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1398,16 +1478,16 @@ fun ResourcesScreen(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(9.dp)
+                                                .size(10.dp)
                                                 .clip(CircleShape)
                                                 .background(tagColor),
                                         )
                                         Column(
                                             modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
                                             Text(
-                                                text = project.name,
+                                                text = "🧩 ${project.name}",
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 15.sp,
                                                 lineHeight = 20.sp,
@@ -1448,164 +1528,186 @@ fun ResourcesScreen(
                                     if (busyProject == project.name) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        if (!project.isRunning && !project.isPaused) {
-                                            CompactAction(
-                                                text = "Start",
-                                                color = OkGreen,
-                                                enabled = busyProject == null && project.configFile.isNotBlank(),
-                                                onClick = {
-                                                    runComposeAction(project, "Project ${project.name} started.") {
-                                                        it.composeUp(project.name)
-                                                    }
-                                                },
-                                            )
-                                        }
-                                        if (project.running > 0) {
-                                            CompactAction(
-                                                text = "Pause",
-                                                color = WarnAmber,
-                                                enabled = busyProject == null,
-                                                onClick = {
-                                                    runComposeAction(project, "Project ${project.name} paused.") {
-                                                        it.composePause(project.name)
-                                                    }
-                                                },
-                                            )
-                                        }
-                                        if (project.paused > 0) {
-                                            CompactAction(
-                                                text = "Unpause",
-                                                color = OkGreen,
-                                                enabled = busyProject == null,
-                                                onClick = {
-                                                    runComposeAction(project, "Project ${project.name} unpaused.") {
-                                                        it.composeUnpause(project.name)
-                                                    }
-                                                },
-                                            )
-                                        }
-                                        if (project.activeCount > 0) {
-                                            CompactAction(
-                                                text = "Stop",
-                                                color = WarnAmber,
-                                                enabled = busyProject == null,
-                                                onClick = {
-                                                    runComposeAction(project, "Project ${project.name} stopped.") {
-                                                        it.composeStop(project.name)
-                                                    }
-                                                },
-                                            )
-                                        }
-                                        if (project.configFile.isNotBlank()) {
-                                            CompactAction(
-                                                text = "Pull",
-                                                color = AccentBlue,
-                                                enabled = busyProject == null,
-                                                onClick = {
-                                                    runComposeAction(project, "Images pulled.") {
-                                                        it.composePull(project.name)
-                                                    }
-                                                },
-                                            )
-                                            CompactAction(
-                                                text = "Update",
-                                                color = AccentBlue,
-                                                enabled = busyProject == null,
-                                                onClick = {
-                                                    runComposeAction(project, "Project ${project.name} updated.") {
-                                                        it.composeUp(project.name, pull = true)
-                                                    }
-                                                },
-                                            )
-                                        }
-                                        if (project.hasContainers) {
-                                            CompactAction(
-                                                text = "Logs",
-                                                enabled = busyProject == null,
-                                                onClick = { openComposeLogs(project) },
-                                            )
-                                        }
-                                        if (project.hasContainers) {
-                                            CompactAction(
-                                                text = "Restart",
-                                                enabled = busyProject == null && project.configFile.isNotBlank(),
-                                                onClick = {
-                                                    runComposeAction(project, "Project ${project.name} restarted.") {
-                                                        it.composeRestart(project.name)
-                                                    }
-                                                },
-                                            )
-                                            CompactAction(
-                                                text = "Down",
-                                                color = WarnAmber,
-                                                enabled = busyProject == null,
-                                                onClick = {
-                                                    composeDownRemoveVolumes = false
-                                                    pendingComposeDown = project
-                                                },
-                                            )
-                                        }
-                                        CompactAction(
-                                            text = "Manage",
-                                            color = AccentBlue,
-                                            enabled = busyProject == null,
-                                            onClick = { detailProjectName = project.name },
-                                        )
-                                        if (assistantReady) {
-                                            CompactAction(
-                                                text = "Assistant",
-                                                color = AccentBlue,
-                                                enabled = busyProject == null,
-                                                onClick = {
-                                                    assistantResource = AssistantResource.Compose(
-                                                        project = project,
-                                                        containers = containers.filter {
-                                                            it.composeProject == project.name
+                                    AdaptiveActions(
+                                        actions = buildList {
+                                            if (!project.isRunning && !project.isPaused) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Start",
+                                                        color = OkGreen,
+                                                        enabled = busyProject == null && project.configFile.isNotBlank(),
+                                                        onClick = {
+                                                            runComposeAction(project, "Project ${project.name} started.") {
+                                                                it.composeUp(project.name)
+                                                            }
                                                         },
                                                     )
-                                                },
-                                            )
-                                        }
-                                        if (project.managed) {
-                                            CompactAction(
-                                                text = "Edit",
-                                                enabled = busyProject == null,
-                                                onClick = {
-                                                    scope.launch {
-                                                        busyProject = project.name
-                                                        error = null
-                                                        try {
-                                                            val detail = withContext(Dispatchers.IO) {
-                                                                api.getComposeProject(project.name)
+                                                )
+                                            }
+                                            if (project.running > 0) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Pause",
+                                                        color = WarnAmber,
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            runComposeAction(project, "Project ${project.name} paused.") {
+                                                                it.composePause(project.name)
                                                             }
-                                                            editorState = ComposeEditorState(
-                                                                name = project.name,
-                                                                content = detail.content,
-                                                                editing = true,
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            if (project.paused > 0) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Unpause",
+                                                        color = OkGreen,
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            runComposeAction(project, "Project ${project.name} unpaused.") {
+                                                                it.composeUnpause(project.name)
+                                                            }
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            if (project.activeCount > 0) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Stop",
+                                                        color = WarnAmber,
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            runComposeAction(project, "Project ${project.name} stopped.") {
+                                                                it.composeStop(project.name)
+                                                            }
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            if (project.configFile.isNotBlank()) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Pull",
+                                                        color = AccentBlue,
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            runComposeAction(project, "Images pulled.") {
+                                                                it.composePull(project.name)
+                                                            }
+                                                        },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
+                                                        label = "Update",
+                                                        color = AccentBlue,
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            runComposeAction(project, "Project ${project.name} updated.") {
+                                                                it.composeUp(project.name, pull = true)
+                                                            }
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            if (project.hasContainers) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Logs",
+                                                        enabled = busyProject == null,
+                                                        onClick = { openComposeLogs(project) },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
+                                                        label = "Restart",
+                                                        enabled = busyProject == null && project.configFile.isNotBlank(),
+                                                        onClick = {
+                                                            runComposeAction(project, "Project ${project.name} restarted.") {
+                                                                it.composeRestart(project.name)
+                                                            }
+                                                        },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
+                                                        label = "Down",
+                                                        color = WarnAmber,
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            composeDownRemoveVolumes = false
+                                                            pendingComposeDown = project
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            add(
+                                                ActionItem(
+                                                    label = "Manage",
+                                                    color = AccentBlue,
+                                                    enabled = busyProject == null,
+                                                    onClick = { detailProjectName = project.name },
+                                                )
+                                            )
+                                            if (assistantReady) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Assistant",
+                                                        color = AccentBlue,
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            assistantResource = AssistantResource.Compose(
+                                                                project = project,
+                                                                containers = containers.filter {
+                                                                    it.composeProject == project.name
+                                                                },
                                                             )
-                                                        } catch (e: CancellationException) {
-                                                            throw e
-                                                        } catch (e: Exception) {
-                                                            error = e.message ?: e.toString()
-                                                        } finally {
-                                                            busyProject = null
-                                                        }
-                                                    }
-                                                },
-                                            )
-                                            CompactAction(
-                                                text = "Delete",
-                                                color = ErrRed,
-                                                enabled = busyProject == null,
-                                                onClick = { pendingComposeDelete = project },
-                                            )
-                                        }
-                                    }
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            if (project.managed) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Edit",
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            scope.launch {
+                                                                busyProject = project.name
+                                                                error = null
+                                                                try {
+                                                                    val detail = withContext(Dispatchers.IO) {
+                                                                        api.getComposeProject(project.name)
+                                                                    }
+                                                                    editorState = ComposeEditorState(
+                                                                        name = project.name,
+                                                                        content = detail.content,
+                                                                        editing = true,
+                                                                    )
+                                                                } catch (e: CancellationException) {
+                                                                    throw e
+                                                                } catch (e: Exception) {
+                                                                    error = e.message ?: e.toString()
+                                                                } finally {
+                                                                    busyProject = null
+                                                                }
+                                                            }
+                                                        },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
+                                                        label = "Delete",
+                                                        color = ErrRed,
+                                                        enabled = busyProject == null,
+                                                        onClick = { pendingComposeDelete = project },
+                                                    )
+                                                )
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -1631,25 +1733,26 @@ fun ResourcesScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(filteredVolumes, key = { it.name }) { volume ->
+                            val accent = ResourceSection.Volumes.accentColor()
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.large,
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Text(
-                                            text = volume.name,
+                                            text = "💽 ${volume.name}",
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 15.sp,
                                             lineHeight = 20.sp,
@@ -1670,8 +1773,8 @@ fun ResourcesScreen(
                                     }.joinToString(" · ")
                                     Text(
                                         text = detail,
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     if (volume.usedBy.isNotEmpty()) {
@@ -1686,8 +1789,8 @@ fun ResourcesScreen(
                                         Text(
                                             text = volume.mountpoint,
                                             fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            lineHeight = 14.sp,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
@@ -1696,47 +1799,53 @@ fun ResourcesScreen(
                                     if (busyVolume == volume.name) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        CompactAction(
-                                            text = "Details",
-                                            color = AccentBlue,
-                                            enabled = busyVolume == null,
-                                            onClick = { detailVolume = volume },
-                                        )
-                                        CompactAction(
-                                            text = "Open in Files",
-                                            color = AccentBlue,
-                                            enabled = busyVolume == null,
-                                            onClick = {
-                                                openDockerFiles(
-                                                    context = context,
-                                                    rootId = "volumes",
-                                                    documentPath = "/volumes/${volume.name}",
+                                    AdaptiveActions(
+                                        actions = buildList {
+                                            add(
+                                                ActionItem(
+                                                    label = "Details",
+                                                    color = AccentBlue,
+                                                    enabled = busyVolume == null,
+                                                    onClick = { detailVolume = volume },
                                                 )
-                                            },
-                                        )
-                                        if (assistantReady) {
-                                            CompactAction(
-                                                text = "Assistant",
-                                                color = AccentBlue,
-                                                enabled = busyVolume == null,
-                                                onClick = { assistantResource = AssistantResource.Volume(volume) },
                                             )
-                                        }
-                                        CompactAction(
-                                            text = "Remove",
-                                            color = ErrRed,
-                                            enabled = busyVolume == null,
-                                            onClick = {
-                                                pendingVolumeForce = false
-                                                pendingVolumeRemove = volume
-                                            },
-                                        )
-                                    }
+                                            add(
+                                                ActionItem(
+                                                    label = "Open in Files",
+                                                    color = AccentBlue,
+                                                    enabled = busyVolume == null,
+                                                    onClick = {
+                                                        openDockerFiles(
+                                                            context = context,
+                                                            rootId = "volumes",
+                                                            documentPath = "/volumes/${volume.name}",
+                                                        )
+                                                    },
+                                                )
+                                            )
+                                            if (assistantReady) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Assistant",
+                                                        color = AccentBlue,
+                                                        enabled = busyVolume == null,
+                                                        onClick = { assistantResource = AssistantResource.Volume(volume) },
+                                                    )
+                                                )
+                                            }
+                                            add(
+                                                ActionItem(
+                                                    label = "Remove",
+                                                    color = ErrRed,
+                                                    enabled = busyVolume == null,
+                                                    onClick = {
+                                                        pendingVolumeForce = false
+                                                        pendingVolumeRemove = volume
+                                                    },
+                                                )
+                                            )
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -1762,25 +1871,26 @@ fun ResourcesScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(filteredNetworks, key = { it.id.ifBlank { it.name } }) { network ->
+                            val accent = ResourceSection.Networks.accentColor()
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.large,
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Text(
-                                            text = network.name,
+                                            text = "🌐 ${network.name}",
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 15.sp,
                                             lineHeight = 20.sp,
@@ -1788,7 +1898,7 @@ fun ResourcesScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        SmallTag(network.driver, AccentBlue)
+                                        SmallTag(network.driver, accent)
                                         if (network.builtin) SmallTag("built-in", DimText)
                                     }
                                     val meta = buildList {
@@ -1802,8 +1912,8 @@ fun ResourcesScreen(
                                     }.joinToString(" · ")
                                     Text(
                                         text = meta,
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     network.ipam.forEach { cfg ->
@@ -1816,8 +1926,8 @@ fun ResourcesScreen(
                                             Text(
                                                 text = text,
                                                 fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.sp,
-                                                lineHeight = 15.sp,
+                                                fontSize = 12.sp,
+                                                lineHeight = 16.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
@@ -1828,8 +1938,8 @@ fun ResourcesScreen(
                                                 "${it.key}=${it.value}"
                                             },
                                             fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp,
-                                            lineHeight = 14.sp,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
@@ -1843,8 +1953,8 @@ fun ResourcesScreen(
                                                     text = ep.name +
                                                         if (address.isNotBlank()) " · $address" else "",
                                                     fontFamily = FontFamily.Monospace,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 15.sp,
+                                                    fontSize = 12.sp,
+                                                    lineHeight = 16.sp,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -1855,42 +1965,48 @@ fun ResourcesScreen(
                                     if (busyNetwork == network.name) {
                                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                     }
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        CompactAction(
-                                            text = "Details",
-                                            color = AccentBlue,
-                                            enabled = busyNetwork == null,
-                                            onClick = { detailNetwork = network },
-                                        )
-                                        CompactAction(
-                                            text = "Manage",
-                                            color = AccentBlue,
-                                            enabled = busyNetwork == null,
-                                            onClick = { connectionsFor = network },
-                                        )
-                                        if (assistantReady) {
-                                            CompactAction(
-                                                text = "Assistant",
-                                                color = AccentBlue,
-                                                enabled = busyNetwork == null,
-                                                onClick = {
-                                                    assistantResource = AssistantResource.Network(network)
-                                                },
+                                    AdaptiveActions(
+                                        actions = buildList {
+                                            add(
+                                                ActionItem(
+                                                    label = "Details",
+                                                    color = AccentBlue,
+                                                    enabled = busyNetwork == null,
+                                                    onClick = { detailNetwork = network },
+                                                )
                                             )
-                                        }
-                                        if (!network.builtin) {
-                                            CompactAction(
-                                                text = "Remove",
-                                                color = ErrRed,
-                                                enabled = busyNetwork == null && network.usedBy.isEmpty(),
-                                                onClick = { pendingNetworkRemove = network },
+                                            add(
+                                                ActionItem(
+                                                    label = "Manage",
+                                                    color = AccentBlue,
+                                                    enabled = busyNetwork == null,
+                                                    onClick = { connectionsFor = network },
+                                                )
                                             )
-                                        }
-                                    }
+                                            if (assistantReady) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Assistant",
+                                                        color = AccentBlue,
+                                                        enabled = busyNetwork == null,
+                                                        onClick = {
+                                                            assistantResource = AssistantResource.Network(network)
+                                                        },
+                                                    )
+                                                )
+                                            }
+                                            if (!network.builtin) {
+                                                add(
+                                                    ActionItem(
+                                                        label = "Remove",
+                                                        color = ErrRed,
+                                                        enabled = busyNetwork == null && network.usedBy.isEmpty(),
+                                                        onClick = { pendingNetworkRemove = network },
+                                                    )
+                                                )
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -2191,47 +2307,45 @@ fun ResourcesScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        CompactAction(
-                            text = "Copy",
-                            onClick = {
-                                val report = buildString {
-                                    appendLine("Name: ${volume.name}")
-                                    appendLine("Driver: ${volume.driver}")
-                                    if (volume.scope.isNotBlank()) appendLine("Scope: ${volume.scope}")
-                                    if (volume.project.isNotBlank()) appendLine("Project: ${volume.project}")
-                                    if (volume.mountpoint.isNotBlank()) appendLine("Mountpoint: ${volume.mountpoint}")
-                                    if (volume.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(volume.createdAt)}")
-                                    if (volume.usedBy.isNotEmpty()) appendLine("Used by: ${volume.usedBy.joinToString(", ")}")
-                                    if (volume.options.isNotEmpty()) {
-                                        appendLine("Options:")
-                                        volume.options.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+                    AdaptiveActions(
+                        actions = listOf(
+                            ActionItem(
+                                label = "Copy",
+                                onClick = {
+                                    val report = buildString {
+                                        appendLine("Name: ${volume.name}")
+                                        appendLine("Driver: ${volume.driver}")
+                                        if (volume.scope.isNotBlank()) appendLine("Scope: ${volume.scope}")
+                                        if (volume.project.isNotBlank()) appendLine("Project: ${volume.project}")
+                                        if (volume.mountpoint.isNotBlank()) appendLine("Mountpoint: ${volume.mountpoint}")
+                                        if (volume.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(volume.createdAt)}")
+                                        if (volume.usedBy.isNotEmpty()) appendLine("Used by: ${volume.usedBy.joinToString(", ")}")
+                                        if (volume.options.isNotEmpty()) {
+                                            appendLine("Options:")
+                                            volume.options.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+                                        }
+                                        if (volume.labels.isNotEmpty()) {
+                                            appendLine("Labels:")
+                                            volume.labels.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+                                        }
                                     }
-                                    if (volume.labels.isNotEmpty()) {
-                                        appendLine("Labels:")
-                                        volume.labels.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
-                                    }
-                                }
-                                copyTextToClipboard(context, "Volume · ${volume.name}", report)
-                            },
-                        )
-                        CompactAction(
-                            text = "Open in Files",
-                            color = AccentBlue,
-                            onClick = {
-                                detailVolume = null
-                                openDockerFiles(
-                                    context = context,
-                                    rootId = "volumes",
-                                    documentPath = "/volumes/${volume.name}",
-                                )
-                            },
-                        )
-                    }
+                                    copyTextToClipboard(context, "Volume · ${volume.name}", report)
+                                },
+                            ),
+                            ActionItem(
+                                label = "Open in Files",
+                                color = AccentBlue,
+                                onClick = {
+                                    detailVolume = null
+                                    openDockerFiles(
+                                        context = context,
+                                        rootId = "volumes",
+                                        documentPath = "/volumes/${volume.name}",
+                                    )
+                                },
+                            ),
+                        ),
+                    )
                     KV("Name", volume.name)
                     KV("Driver", volume.driver)
                     if (volume.scope.isNotBlank()) KV("Scope", volume.scope)
@@ -2298,54 +2412,52 @@ fun ResourcesScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        CompactAction(
-                            text = "Copy",
-                            onClick = {
-                                val report = buildString {
-                                    appendLine("Name: ${network.name}")
-                                    appendLine("ID: ${network.id}")
-                                    appendLine("Driver: ${network.driver}")
-                                    if (network.scope.isNotBlank()) appendLine("Scope: ${network.scope}")
-                                    if (network.project.isNotBlank()) appendLine("Project: ${network.project}")
-                                    if (network.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(network.createdAt)}")
-                                    appendLine(
-                                        "Flags: internal=${network.internal}, attachable=${network.attachable}, " +
-                                            "ipv6=${network.ipv6}, builtin=${network.builtin}"
-                                    )
-                                    network.ipam.forEach { cfg ->
+                    AdaptiveActions(
+                        actions = listOf(
+                            ActionItem(
+                                label = "Copy",
+                                onClick = {
+                                    val report = buildString {
+                                        appendLine("Name: ${network.name}")
+                                        appendLine("ID: ${network.id}")
+                                        appendLine("Driver: ${network.driver}")
+                                        if (network.scope.isNotBlank()) appendLine("Scope: ${network.scope}")
+                                        if (network.project.isNotBlank()) appendLine("Project: ${network.project}")
+                                        if (network.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(network.createdAt)}")
                                         appendLine(
-                                            "IPAM: subnet=${cfg.subnet}, gateway=${cfg.gateway}, range=${cfg.ipRange}"
+                                            "Flags: internal=${network.internal}, attachable=${network.attachable}, " +
+                                                "ipv6=${network.ipv6}, builtin=${network.builtin}"
                                         )
+                                        network.ipam.forEach { cfg ->
+                                            appendLine(
+                                                "IPAM: subnet=${cfg.subnet}, gateway=${cfg.gateway}, range=${cfg.ipRange}"
+                                            )
+                                        }
+                                        network.endpoints.forEach { ep ->
+                                            appendLine("Endpoint: ${ep.name} ipv4=${ep.ipv4} ipv6=${ep.ipv6}")
+                                        }
+                                        if (network.options.isNotEmpty()) {
+                                            appendLine("Options:")
+                                            network.options.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+                                        }
+                                        if (network.labels.isNotEmpty()) {
+                                            appendLine("Labels:")
+                                            network.labels.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+                                        }
                                     }
-                                    network.endpoints.forEach { ep ->
-                                        appendLine("Endpoint: ${ep.name} ipv4=${ep.ipv4} ipv6=${ep.ipv6}")
-                                    }
-                                    if (network.options.isNotEmpty()) {
-                                        appendLine("Options:")
-                                        network.options.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
-                                    }
-                                    if (network.labels.isNotEmpty()) {
-                                        appendLine("Labels:")
-                                        network.labels.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
-                                    }
-                                }
-                                copyTextToClipboard(context, "Network · ${network.name}", report)
-                            },
-                        )
-                        CompactAction(
-                            text = "Manage connections",
-                            color = AccentBlue,
-                            onClick = {
-                                detailNetwork = null
-                                connectionsFor = network
-                            },
-                        )
-                    }
+                                    copyTextToClipboard(context, "Network · ${network.name}", report)
+                                },
+                            ),
+                            ActionItem(
+                                label = "Manage connections",
+                                color = AccentBlue,
+                                onClick = {
+                                    detailNetwork = null
+                                    connectionsFor = network
+                                },
+                            ),
+                        ),
+                    )
                     KV("Name", network.name)
                     KV("ID", network.id)
                     KV("Driver", network.driver)
@@ -2463,13 +2575,6 @@ fun ResourcesScreen(
             },
             onOutput = { title, text ->
                 outputDialog = OutputDialogData(title, text)
-            },
-            onOpenFiles = { path ->
-                openDockerFiles(
-                    context = context,
-                    rootId = "compose",
-                    documentPath = path,
-                )
             },
             onAssistant = if (assistantReady) {
                 {
@@ -2684,20 +2789,18 @@ fun ResourcesScreen(
             title = { Text(data.title, style = MaterialTheme.typography.titleMedium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        CompactAction(
-                            text = "Copy",
-                            onClick = { copyTextToClipboard(context, data.title, data.text) },
-                        )
-                        CompactAction(
-                            text = "Share",
-                            onClick = { shareText(context, data.title, data.text) },
-                        )
-                    }
+                    AdaptiveActions(
+                        actions = listOf(
+                            ActionItem(
+                                label = "Copy",
+                                onClick = { copyTextToClipboard(context, data.title, data.text) },
+                            ),
+                            ActionItem(
+                                label = "Share",
+                                onClick = { shareText(context, data.title, data.text) },
+                            ),
+                        ),
+                    )
                     SelectionContainer {
                         Column(
                             modifier = Modifier
@@ -2883,7 +2986,6 @@ fun ResourcesScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateContainerDialog(
     api: EngineApi,
@@ -2987,20 +3089,16 @@ private fun CreateContainerDialog(
                     placeholder = { Text(if (commandShell) "echo hello && sleep 30" else "/app/serve --port 8080") },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
+                OverflowRow(spacing = 6.dp) {
                     FilterChip(
                         selected = commandShell,
                         onClick = { commandShell = true },
-                        label = { Text("Shell (/bin/sh -c)", fontSize = 11.sp) },
+                        label = { Text("Shell (/bin/sh -c)", fontSize = 12.sp) },
                     )
                     FilterChip(
                         selected = !commandShell,
                         onClick = { commandShell = false },
-                        label = { Text("Exec / argv", fontSize = 11.sp) },
+                        label = { Text("Exec / argv", fontSize = 12.sp) },
                     )
                 }
                 OutlinedTextField(
@@ -3035,11 +3133,7 @@ private fun CreateContainerDialog(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
+                OverflowRow(spacing = 6.dp) {
                     FilterChip(
                         selected = networkMode.isEmpty(),
                         onClick = { networkMode = "" },
@@ -3062,11 +3156,7 @@ private fun CreateContainerDialog(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
+                OverflowRow(spacing = 6.dp) {
                     listOf("" to "no", "on-failure" to "on-failure", "always" to "always", "unless-stopped" to "unless-stopped").forEach { (value, label) ->
                         FilterChip(
                             selected = restartPolicy == value,
@@ -3419,7 +3509,6 @@ private fun CreateVolumeDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateNetworkDialog(
     api: EngineApi,
@@ -3477,11 +3566,7 @@ private fun CreateNetworkDialog(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
-                ) {
+                OverflowRow(spacing = 6.dp) {
                     listOf("bridge", "macvlan", "ipvlan").forEach { item ->
                         FilterChip(
                             selected = driver == item,

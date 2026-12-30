@@ -2,8 +2,6 @@ package io.dockerdroid.ai
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -52,7 +50,6 @@ private fun parseBuildArgs(text: String): Map<String, String> {
     return out
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BuildImageDialog(
     api: EngineApi,
@@ -137,14 +134,12 @@ fun BuildImageDialog(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    CompactAction("/workspace", enabled = !busy, onClick = { context = "/workspace" })
-                    CompactAction("/compose", enabled = !busy, onClick = { context = "/compose" })
-                }
+                ActionStrip(
+                    actions = buildList {
+                    add(ActionItem("/workspace", enabled = !busy, onClick = { context = "/workspace" }))
+                    add(ActionItem("/compose", enabled = !busy, onClick = { context = "/compose" }))
+                                    },
+                )
                 OutlinedTextField(
                     value = dockerfile,
                     onValueChange = { dockerfile = it },

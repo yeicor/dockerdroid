@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
-import android.provider.DocumentsContract
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -68,7 +67,7 @@ class MainActivity : ComponentActivity() {
                 intent.action = null
             }
             ACTION_SHORTCUT_BROWSE_FILES -> {
-                AppNavigation.requestDockerFiles()
+                openDockerFiles()
                 intent.action = null
             }
         }
@@ -183,43 +182,7 @@ class MainActivity : ComponentActivity() {
      * the workspace can be browsed in Files on demand.
      */
     fun openDockerFiles(rootId: String = "volumes", documentPath: String? = null) {
-        val authority = "$packageName.documents"
-        val safPath = documentPath?.takeUnless {
-            it.isBlank() || it == "/" || it == "/compose" || it.startsWith("/compose/")
-        }
-        val initialUri = if (safPath != null) {
-            DocumentsContract.buildDocumentUri(
-                authority,
-                DockerFilesProvider.encodeDockerDocumentId(safPath),
-            )
-        } else {
-            DocumentsContract.buildRootUri(authority, rootId)
-        }
-        val open = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        }
-        try {
-            startActivity(open)
-            return
-        } catch (_: Throwable) {
-        }
-        val view = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(DocumentsContract.buildRootsUri(authority), "vnd.android.document/root")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            startActivity(view)
-            return
-        } catch (_: Throwable) {
-        }
-        Toast.makeText(
-            this,
-            "Open the Files app and choose DockerDroid",
-            Toast.LENGTH_LONG,
-        ).show()
+        openDockerFiles(this, rootId, documentPath)
     }
 
     fun pinEngineWidget() {

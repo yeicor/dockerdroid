@@ -7,8 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -111,7 +109,6 @@ private fun DetailLine(label: String, value: String, mono: Boolean = false) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun KillContainerDialog(
     api: EngineApi,
@@ -143,11 +140,7 @@ fun KillContainerDialog(
                     text = "Signal sent to '${container.name}'.",
                     fontSize = 12.sp,
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+                OverflowRow(spacing = 5.dp) {
                     signals.forEach { (value, _) ->
                         FilterChip(
                             selected = signal == value,
@@ -203,7 +196,6 @@ private fun changeKindColor(kind: String): androidx.compose.ui.graphics.Color = 
     else -> AccentBlue
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RunContainerCommandDialog(
     api: EngineApi,
@@ -291,11 +283,7 @@ fun RunContainerCommandDialog(
                     if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     error?.let { NoticeBanner(it, ErrRed) }
                 } else {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+                    OverflowRow(spacing = 5.dp) {
                         SmallTag(
                             text = "exit ${current.exitCode}",
                             color = if (current.exitCode == 0) OkGreen else ErrRed,
@@ -329,18 +317,17 @@ fun RunContainerCommandDialog(
                                 )
                             }
                         }
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            CompactAction(
-                                text = "Copy output",
+                        AdaptiveActions(
+                            actions = buildList {
+                            add(ActionItem(
+                                label = "Copy output",
                                 enabled = current.output.isNotBlank(),
                                 onClick = {
                                     copyTextToClipboard(context, "Command output", current.output)
                                 },
-                            )
-                        }
+                            ))
+                                                    },
+                        )
                     }
                 }
             }
@@ -390,7 +377,6 @@ fun RunContainerCommandDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ContainerChangesDialog(
     api: EngineApi,
@@ -450,17 +436,15 @@ fun ContainerChangesDialog(
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            CompactAction(
-                                text = "Refresh",
+                        AdaptiveActions(
+                            actions = buildList {
+                            add(ActionItem(
+                                label = "Refresh",
                                 enabled = !busy,
                                 onClick = { refreshTick++ },
-                            )
-                            CompactAction(
-                                text = "Copy",
+                            ))
+                            add(ActionItem(
+                                label = "Copy",
                                 enabled = !busy,
                                 onClick = {
                                     copyTextToClipboard(
@@ -469,8 +453,9 @@ fun ContainerChangesDialog(
                                         list.joinToString("\n") { "${it.kind.padEnd(8)} ${it.path}" },
                                     )
                                 },
-                            )
-                        }
+                            ))
+                                                    },
+                        )
                         list.forEach { change ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -499,7 +484,6 @@ fun ContainerChangesDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ContainerDetailDialog(
     target: ContainerInfo,
@@ -698,108 +682,103 @@ fun ContainerDetailDialog(
                 }
                 actionNotice?.let { NoticeBanner(it, OkGreen) }
                 actionError?.let { NoticeBanner(it, ErrRed) }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    CompactAction(
-                        text = "Copy",
+                AdaptiveActions(
+                    actions = buildList {
+                    add(ActionItem(
+                        label = "Copy",
                         onClick = {
                             copyTextToClipboard(context, target.name, containerDetailText(target))
                         },
-                    )
-                    CompactAction(text = "Logs", onClick = onLogs)
+                    ))
+                    add(ActionItem(label = "Logs", onClick = onLogs))
                     if (target.isRunning && openablePorts.isNotEmpty()) {
-                        CompactAction(
-                            text = "Open port",
+                        add(ActionItem(
+                            label = "Open port",
                             color = AccentBlue,
                             onClick = {
                                 openPublishedPorts(context, openablePorts) { showPorts = true }
                             },
-                        )
+                        ))
                     }
                     if (onDuplicate != null) {
-                        CompactAction(
-                            text = "Duplicate",
+                        add(ActionItem(
+                            label = "Duplicate",
                             color = AccentBlue,
                             onClick = { onDuplicate(target) },
-                        )
+                        ))
                     }
                     if (onAssistant != null) {
-                        CompactAction(
-                            text = "Assistant",
+                        add(ActionItem(
+                            label = "Assistant",
                             color = AccentBlue,
                             onClick = onAssistant,
-                        )
+                        ))
                     }
                     if (target.isRunning) {
-                        CompactAction(text = "Shell", color = AccentBlue, onClick = onShell)
-                        CompactAction(
-                            text = "Files",
+                        add(ActionItem(label = "Shell", color = AccentBlue, onClick = onShell))
+                        add(ActionItem(
+                            label = "Files",
                             color = AccentBlue,
                             onClick = onFiles,
-                        )
+                        ))
                         if (api != null) {
-                            CompactAction(
-                                text = if (showMonitor) "Hide monitor" else "Monitor",
+                            add(ActionItem(
+                                label = if (showMonitor) "Hide monitor" else "Monitor",
                                 color = AccentBlue,
                                 onClick = { showMonitor = !showMonitor },
-                            )
+                            ))
                         }
                     }
                     if (api != null && target.isRunning) {
-                        CompactAction(
-                            text = "Exec",
+                        add(ActionItem(
+                            label = "Exec",
                             color = AccentBlue,
                             enabled = busyAction == null,
                             onClick = { showExec = true },
-                        )
+                        ))
                     }
                     if (api != null) {
-                        CompactAction(
-                            text = "Changes",
+                        add(ActionItem(
+                            label = "Changes",
                             color = AccentBlue,
                             enabled = busyAction == null,
                             onClick = { showChanges = true },
-                        )
-                        CompactAction(
-                            text = "Copy out",
+                        ))
+                        add(ActionItem(
+                            label = "Copy out",
                             color = AccentBlue,
                             enabled = busyAction == null,
                             onClick = {
                                 actionError = null
                                 showCopyOut = true
                             },
-                        )
-                        CompactAction(
-                            text = "Copy in",
+                        ))
+                        add(ActionItem(
+                            label = "Copy in",
                             color = AccentBlue,
                             enabled = busyAction == null,
                             onClick = {
                                 actionError = null
                                 showCopyIn = true
                             },
-                        )
-                        CompactAction(
-                            text = "Export",
+                        ))
+                        add(ActionItem(
+                            label = "Export",
                             enabled = busyAction == null,
                             onClick = {
                                 actionError = null
                                 exportLauncher.launch(archiveFileName("container", target.name))
                             },
-                        )
+                        ))
                     }
-                }
+                                    },
+                )
                 if (api != null) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                    AdaptiveActions(
+                        actions = buildList {
                         if (!target.isRunning && !target.isPaused) {
-                            CompactAction(
-                                text = "Start",
+                            add(ActionItem(
+                                label = "Start",
                                 color = OkGreen,
                                 enabled = busyAction == null,
                                 onClick = {
@@ -807,11 +786,11 @@ fun ContainerDetailDialog(
                                         engine.startContainer(target.id)
                                     }
                                 },
-                            )
+                            ))
                         }
                         if (target.isRunning) {
-                            CompactAction(
-                                text = "Stop",
+                            add(ActionItem(
+                                label = "Stop",
                                 color = WarnAmber,
                                 enabled = busyAction == null,
                                 onClick = {
@@ -819,9 +798,9 @@ fun ContainerDetailDialog(
                                         engine.stopContainer(target.id, 8)
                                     }
                                 },
-                            )
-                            CompactAction(
-                                text = "Pause",
+                            ))
+                            add(ActionItem(
+                                label = "Pause",
                                 color = WarnAmber,
                                 enabled = busyAction == null,
                                 onClick = {
@@ -829,11 +808,11 @@ fun ContainerDetailDialog(
                                         engine.pauseContainer(target.id)
                                     }
                                 },
-                            )
+                            ))
                         }
                         if (target.isPaused) {
-                            CompactAction(
-                                text = "Unpause",
+                            add(ActionItem(
+                                label = "Unpause",
                                 color = OkGreen,
                                 enabled = busyAction == null,
                                 onClick = {
@@ -841,38 +820,38 @@ fun ContainerDetailDialog(
                                         engine.unpauseContainer(target.id)
                                     }
                                 },
-                            )
+                            ))
                         }
                         if (!target.isPaused) {
-                            CompactAction(
-                                text = "Restart",
+                            add(ActionItem(
+                                label = "Restart",
                                 enabled = busyAction == null,
                                 onClick = {
                                     runAction("restart", "Restarted ${target.name}") { engine ->
                                         engine.restartContainer(target.id, 8)
                                     }
                                 },
-                            )
+                            ))
                         }
                         if (target.isRunning || target.isPaused) {
-                            CompactAction(
-                                text = "Kill",
+                            add(ActionItem(
+                                label = "Kill",
                                 color = ErrRed,
                                 enabled = busyAction == null,
                                 onClick = { confirmKill = true },
-                            )
+                            ))
                         }
-                        CompactAction(
-                            text = "Rename",
+                        add(ActionItem(
+                            label = "Rename",
                             enabled = busyAction == null,
                             onClick = {
                                 renameValue = target.name
                                 actionError = null
                                 showRename = true
                             },
-                        )
-                        CompactAction(
-                            text = "Update",
+                        ))
+                        add(ActionItem(
+                            label = "Update",
                             enabled = busyAction == null,
                             onClick = {
                                 actionError = null
@@ -896,9 +875,9 @@ fun ContainerDetailDialog(
                                 updatePids = if (target.pidsLimit > 0) target.pidsLimit.toString() else ""
                                 showUpdate = true
                             },
-                        )
-                        CompactAction(
-                            text = "Commit",
+                        ))
+                        add(ActionItem(
+                            label = "Commit",
                             color = AccentBlue,
                             enabled = busyAction == null,
                             onClick = {
@@ -910,8 +889,9 @@ fun ContainerDetailDialog(
                                 commitPause = true
                                 showCommit = true
                             },
-                        )
-                    }
+                        ))
+                                            },
+                    )
                 }
                 DetailLine("ID", target.id, mono = true)
                 DetailLine("Image", target.image)
@@ -1034,17 +1014,15 @@ fun ContainerDetailDialog(
                             mono = true,
                         )
                     }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        CompactAction(
-                            text = "Refresh",
+                    AdaptiveActions(
+                        actions = buildList {
+                        add(ActionItem(
+                            label = "Refresh",
                             enabled = !monitorLoading,
                             onClick = { refreshTick++ },
-                        )
-                    }
+                        ))
+                                            },
+                    )
                 }
             }
         },
@@ -1177,11 +1155,7 @@ fun ContainerDetailDialog(
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp),
-                    ) {
+                    OverflowRow(spacing = 5.dp) {
                         listOf("no", "on-failure", "always", "unless-stopped").forEach { item ->
                             FilterChip(
                                 selected = updatePolicy == item,
@@ -1345,7 +1319,6 @@ fun ContainerDetailDialog(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ComposeProjectDetailDialog(
     project: ComposeProject,
@@ -1359,7 +1332,6 @@ fun ComposeProjectDetailDialog(
     onOpenContainerDetail: (ContainerInfo) -> Unit,
     onOpenEditor: (String) -> Unit,
     onOutput: (String, String) -> Unit,
-    onOpenFiles: (String) -> Unit,
     onAssistant: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -1480,14 +1452,11 @@ fun ComposeProjectDetailDialog(
                 }
                 error?.let { NoticeBanner(it, ErrRed) }
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
+                AdaptiveActions(
+                    actions = buildList {
                     if (!project.isRunning && !project.isPaused && project.configFile.isNotBlank()) {
-                        CompactAction(
-                            text = "Start",
+                        add(ActionItem(
+                            label = "Start",
                             color = OkGreen,
                             enabled = busy == null,
                             onClick = {
@@ -1495,11 +1464,11 @@ fun ComposeProjectDetailDialog(
                                     api.composeUp(project.name)
                                 }
                             },
-                        )
+                        ))
                     }
                     if (project.running > 0) {
-                        CompactAction(
-                            text = "Pause",
+                        add(ActionItem(
+                            label = "Pause",
                             color = WarnAmber,
                             enabled = busy == null,
                             onClick = {
@@ -1507,11 +1476,11 @@ fun ComposeProjectDetailDialog(
                                     api.composePause(project.name)
                                 }
                             },
-                        )
+                        ))
                     }
                     if (project.paused > 0) {
-                        CompactAction(
-                            text = "Unpause",
+                        add(ActionItem(
+                            label = "Unpause",
                             color = OkGreen,
                             enabled = busy == null,
                             onClick = {
@@ -1519,11 +1488,11 @@ fun ComposeProjectDetailDialog(
                                     api.composeUnpause(project.name)
                                 }
                             },
-                        )
+                        ))
                     }
                     if (project.activeCount > 0) {
-                        CompactAction(
-                            text = "Stop",
+                        add(ActionItem(
+                            label = "Stop",
                             color = WarnAmber,
                             enabled = busy == null,
                             onClick = {
@@ -1531,22 +1500,22 @@ fun ComposeProjectDetailDialog(
                                     api.composeStop(project.name)
                                 }
                             },
-                        )
+                        ))
                     }
                     if (project.hasContainers) {
-                        CompactAction(
-                            text = "Restart",
+                        add(ActionItem(
+                            label = "Restart",
                             enabled = busy == null && project.configFile.isNotBlank(),
                             onClick = {
                                 runProjectAction("restart", "Project ${project.name} restarted.") {
                                     api.composeRestart(project.name)
                                 }
                             },
-                        )
+                        ))
                     }
                     if (project.configFile.isNotBlank()) {
-                        CompactAction(
-                            text = "Pull",
+                        add(ActionItem(
+                            label = "Pull",
                             color = AccentBlue,
                             enabled = busy == null,
                             onClick = {
@@ -1554,9 +1523,9 @@ fun ComposeProjectDetailDialog(
                                     api.composePull(project.name)
                                 }
                             },
-                        )
-                        CompactAction(
-                            text = "Update",
+                        ))
+                        add(ActionItem(
+                            label = "Update",
                             color = AccentBlue,
                             enabled = busy == null,
                             onClick = {
@@ -1564,15 +1533,15 @@ fun ComposeProjectDetailDialog(
                                     api.composeUp(project.name, pull = true)
                                 }
                             },
-                        )
-                        CompactAction(
-                            text = "Up options",
+                        ))
+                        add(ActionItem(
+                            label = "Up options",
                             color = AccentBlue,
                             enabled = busy == null,
                             onClick = { showUpOptions = true },
-                        )
-                        CompactAction(
-                            text = "Scale",
+                        ))
+                        add(ActionItem(
+                            label = "Scale",
                             color = AccentBlue,
                             enabled = busy == null,
                             onClick = {
@@ -1582,30 +1551,31 @@ fun ComposeProjectDetailDialog(
                                 scaleReplicas = "1"
                                 showScale = true
                             },
-                        )
+                        ))
                     }
-                    CompactAction(
-                        text = "Logs",
+                    add(ActionItem(
+                        label = "Logs",
                         enabled = busy == null && project.hasContainers,
                         onClick = onOpenProjectLogs,
-                    )
+                    ))
                     if (project.hasContainers) {
-                        CompactAction(
-                            text = "Down",
+                        add(ActionItem(
+                            label = "Down",
                             color = WarnAmber,
                             enabled = busy == null,
                             onClick = { confirmDown = true },
-                        )
+                        ))
                     }
                     if (onAssistant != null) {
-                        CompactAction(
-                            text = "Assistant",
+                        add(ActionItem(
+                            label = "Assistant",
                             color = AccentBlue,
                             enabled = busy == null,
                             onClick = onAssistant,
-                        )
+                        ))
                     }
-                }
+                                    },
+                )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1625,42 +1595,32 @@ fun ComposeProjectDetailDialog(
                         )
                     }
                 }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    CompactAction(
-                        text = if (showConfig) "Hide" else "Preview",
+                AdaptiveActions(
+                    actions = buildList {
+                    add(ActionItem(
+                        label = if (showConfig) "Hide" else "Preview",
                         enabled = configText.isNotBlank(),
                         onClick = { showConfig = !showConfig },
-                    )
-                    CompactAction(
-                        text = "Copy",
+                    ))
+                    add(ActionItem(
+                        label = "Copy",
                         enabled = configText.isNotBlank(),
                         onClick = {
                             copyTextToClipboard(context, "${project.name}.yaml", configText)
                         },
-                    )
-                    CompactAction(
-                        text = "Share",
+                    ))
+                    add(ActionItem(
+                        label = "Share",
                         enabled = configText.isNotBlank(),
                         onClick = { shareText(context, "${project.name}.yaml", configText) },
-                    )
-                    CompactAction(
-                        text = "Edit",
+                    ))
+                    add(ActionItem(
+                        label = "Edit",
                         enabled = configText.isNotBlank() && busy == null,
                         onClick = { onOpenEditor(configText) },
-                    )
-                    if (project.managed && project.fileName.isNotBlank()) {
-                        CompactAction(
-                            text = "Open in Files",
-                            color = AccentBlue,
-                            enabled = busy == null,
-                            onClick = { onOpenFiles("/compose/${project.fileName}") },
-                        )
-                    }
-                }
+                    ))
+                                    },
+                )
                 if (showConfig && configText.isNotBlank()) {
                     SelectionContainer {
                         Surface(
@@ -1778,66 +1738,63 @@ fun ComposeProjectDetailDialog(
                             if (containerBusy) {
                                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
+                            AdaptiveActions(
+                                actions = buildList {
                                 if (!c.isRunning && !c.isPaused) {
-                                    CompactAction(
-                                        text = "Start",
+                                    add(ActionItem(
+                                        label = "Start",
                                         color = OkGreen,
                                         enabled = busy == null,
                                         onClick = {
                                             runContainerAction(c, "start") { api.startContainer(c.id) }
                                         },
-                                    )
+                                    ))
                                 }
                                 if (c.isRunning) {
-                                    CompactAction(
-                                        text = "Stop",
+                                    add(ActionItem(
+                                        label = "Stop",
                                         color = WarnAmber,
                                         enabled = busy == null,
                                         onClick = {
                                             runContainerAction(c, "stop") { api.stopContainer(c.id, 8) }
                                         },
-                                    )
-                                    CompactAction(
-                                        text = "Pause",
+                                    ))
+                                    add(ActionItem(
+                                        label = "Pause",
                                         color = WarnAmber,
                                         enabled = busy == null,
                                         onClick = {
                                             runContainerAction(c, "pause") { api.pauseContainer(c.id) }
                                         },
-                                    )
+                                    ))
                                 }
                                 if (c.isPaused) {
-                                    CompactAction(
-                                        text = "Unpause",
+                                    add(ActionItem(
+                                        label = "Unpause",
                                         color = OkGreen,
                                         enabled = busy == null,
                                         onClick = {
                                             runContainerAction(c, "unpause") { api.unpauseContainer(c.id) }
                                         },
-                                    )
+                                    ))
                                 }
                                 if (!c.isPaused) {
-                                    CompactAction(
-                                        text = "Restart",
+                                    add(ActionItem(
+                                        label = "Restart",
                                         enabled = busy == null,
                                         onClick = {
                                             runContainerAction(c, "restart") { api.restartContainer(c.id, 8) }
                                         },
-                                    )
+                                    ))
                                 }
-                                CompactAction(
-                                    text = "Logs",
+                                add(ActionItem(
+                                    label = "Logs",
                                     enabled = busy == null,
                                     onClick = { onOpenLogs(c) },
-                                )
+                                ))
                                 if (c.isRunning && openablePorts.isNotEmpty()) {
-                                    CompactAction(
-                                        text = "Open",
+                                    add(ActionItem(
+                                        label = "Open",
                                         color = AccentBlue,
                                         enabled = busy == null,
                                         onClick = {
@@ -1845,22 +1802,23 @@ fun ComposeProjectDetailDialog(
                                                 portChooserFor = c
                                             }
                                         },
-                                    )
+                                    ))
                                 }
                                 if (c.isRunning) {
-                                    CompactAction(
-                                        text = "Shell",
+                                    add(ActionItem(
+                                        label = "Shell",
                                         color = AccentBlue,
                                         enabled = busy == null,
                                         onClick = { onOpenShell(c) },
-                                    )
+                                    ))
                                 }
-                                CompactAction(
-                                    text = "Details",
+                                add(ActionItem(
+                                    label = "Details",
                                     enabled = busy == null,
                                     onClick = { onOpenContainerDetail(c) },
-                                )
-                            }
+                                ))
+                                                            },
+                            )
                         }
                     }
                 }
@@ -1974,11 +1932,7 @@ fun ComposeProjectDetailDialog(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (services.isNotEmpty()) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalArrangement = Arrangement.spacedBy(0.dp),
-                        ) {
+                        OverflowRow(spacing = 5.dp) {
                             services.forEach { service ->
                                 FilterChip(
                                     selected = scaleService == service,

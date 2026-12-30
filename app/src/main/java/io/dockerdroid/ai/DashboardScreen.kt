@@ -2,7 +2,6 @@ package io.dockerdroid.ai
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,7 +100,7 @@ private fun EngineHeroCard(
         EngineStatus.Stopped -> "Stopped"
     }
     val detail = when (status) {
-        is EngineStatus.Running -> "Docker API is ready for containers and tools."
+        is EngineStatus.Running -> ""
         is EngineStatus.Starting -> "Launching the Docker daemon…"
         is EngineStatus.Stopping -> "Stopping containers and the Docker daemon…"
         is EngineStatus.Error -> status.message.ifBlank { "Docker failed to start." }
@@ -126,66 +126,62 @@ private fun EngineHeroCard(
             )
         ) {
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(color.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(color.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (transitioning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.5.dp,
-                                color = color,
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clip(CircleShape)
-                                    .background(color),
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        Text(
-                            text = "Docker engine",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (transitioning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(23.dp),
+                            strokeWidth = 2.5.dp,
+                            color = color,
                         )
-                        Text(
-                            text = title,
-                            fontSize = 26.sp,
-                            lineHeight = 30.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (status is EngineStatus.Stopped) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                color
-                            },
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(color),
                         )
                     }
                 }
                 Text(
-                    text = detail,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    color = if (status is EngineStatus.Error) ErrRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
+                    text = "🐳 Docker engine",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
+                Text(
+                    text = title,
+                    fontSize = 27.sp,
+                    lineHeight = 31.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    color = if (status is EngineStatus.Stopped) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        color
+                    },
+                )
+                if (detail.isNotBlank()) {
+                    Text(
+                        text = detail,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        textAlign = TextAlign.Center,
+                        color = if (status is EngineStatus.Error) ErrRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 when (status) {
                     EngineStatus.Stopped, is EngineStatus.Error -> Button(
                         onClick = onStart,
@@ -367,37 +363,37 @@ fun DashboardScreen(
         if (status is EngineStatus.Running) {
             usage?.let { u ->
                 SectionCard(
-                    title = "Disk usage",
+                    title = "💾 Disk usage",
                     trailing = {
                         SmallTag("${formatBytes(u.totalBytes)} used", AccentBlue)
                     },
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatTile(
-                            label = "Images (${u.images})",
+                            label = "🖼 Images (${u.images})",
                             value = formatBytes(u.imageBytes),
                             modifier = Modifier.weight(1f),
                         )
                         StatTile(
-                            label = "Containers (${u.containers})",
+                            label = "📦 Containers (${u.containers})",
                             value = formatBytes(u.containerBytes),
                             modifier = Modifier.weight(1f),
                         )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatTile(
-                            label = "Volumes (${u.volumes})",
+                            label = "💽 Volumes (${u.volumes})",
                             value = formatBytes(u.volumeBytes),
                             modifier = Modifier.weight(1f),
                         )
                         StatTile(
-                            label = "Build cache (${u.buildCache})",
+                            label = "🧱 Build cache (${u.buildCache})",
                             value = formatBytes(u.buildCacheBytes),
                             modifier = Modifier.weight(1f),
                         )
@@ -405,64 +401,61 @@ fun DashboardScreen(
                     if (u.layersSize > 0) {
                         KV("Image layers", formatBytes(u.layersSize))
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        CompactAction(
-                            text = "Refresh",
-                            onClick = { usageRefresh++ },
-                        )
-                        CompactAction(
-                            text = "Prune unused",
-                            color = WarnAmber,
-                            onClick = {
-                                systemPruneError = null
-                                pruneContainers = true
-                                pruneImages = true
-                                pruneNetworks = true
-                                pruneBuild = true
-                                pruneVolumes = false
-                                showSystemPrune = true
-                            },
-                        )
-                        CompactAction(
-                            text = "Prune build cache",
-                            color = WarnAmber,
-                            onClick = {
-                                pruneError = null
-                                pruneKeepMb = ""
-                                showPruneBuild = true
-                            },
-                        )
-                        CompactAction(
-                            text = "Browse files",
-                            color = AccentBlue,
-                            onClick = { AppNavigation.requestDockerFiles() },
-                        )
-                        CompactAction(
-                            text = "Share usage",
-                            onClick = {
-                                shareText(
-                                    context,
-                                    "Docker disk usage",
-                                    buildString {
-                                        appendLine("Images: ${u.images} · ${formatBytes(u.imageBytes)}")
-                                        appendLine("Containers: ${u.containers} · ${formatBytes(u.containerBytes)}")
-                                        appendLine("Volumes: ${u.volumes} · ${formatBytes(u.volumeBytes)}")
-                                        appendLine("Build cache: ${u.buildCache} · ${formatBytes(u.buildCacheBytes)}")
-                                        appendLine("Image layers: ${formatBytes(u.layersSize)}")
-                                    },
-                                )
-                            },
-                        )
-                    }
+                    AdaptiveActions(
+                        actions = listOf(
+                            ActionItem(
+                                label = "Refresh",
+                                onClick = { usageRefresh++ },
+                            ),
+                            ActionItem(
+                                label = "Prune unused",
+                                color = WarnAmber,
+                                onClick = {
+                                    systemPruneError = null
+                                    pruneContainers = true
+                                    pruneImages = true
+                                    pruneNetworks = true
+                                    pruneBuild = true
+                                    pruneVolumes = false
+                                    showSystemPrune = true
+                                },
+                            ),
+                            ActionItem(
+                                label = "Prune build cache",
+                                color = WarnAmber,
+                                onClick = {
+                                    pruneError = null
+                                    pruneKeepMb = ""
+                                    showPruneBuild = true
+                                },
+                            ),
+                            ActionItem(
+                                label = "📂 Browse files",
+                                color = AccentBlue,
+                                onClick = { openDockerFiles(context) },
+                            ),
+                            ActionItem(
+                                label = "Share usage",
+                                onClick = {
+                                    shareText(
+                                        context,
+                                        "Docker disk usage",
+                                        buildString {
+                                            appendLine("Images: ${u.images} · ${formatBytes(u.imageBytes)}")
+                                            appendLine("Containers: ${u.containers} · ${formatBytes(u.containerBytes)}")
+                                            appendLine("Volumes: ${u.volumes} · ${formatBytes(u.volumeBytes)}")
+                                            appendLine("Build cache: ${u.buildCache} · ${formatBytes(u.buildCacheBytes)}")
+                                            appendLine("Image layers: ${formatBytes(u.layersSize)}")
+                                        },
+                                    )
+                                },
+                            ),
+                        ),
+                    )
                 }
             }
             CollapsibleCard(
-                title = "Recent activity",
+                title = "🕒 Recent activity",
                 trailing = {
                     when {
                         eventsError != null -> SmallTag("error", ErrRed)
@@ -474,31 +467,27 @@ fun DashboardScreen(
                     }
                 },
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CompactAction(
-                        text = if (eventsLoading) "Refreshing…" else "Refresh",
-                        enabled = !eventsLoading,
-                        onClick = { eventsRefresh++ },
-                    )
-                    CompactAction(
-                        text = "View all",
-                        color = AccentBlue,
-                        onClick = { showActivity = true },
-                    )
-                    CompactAction(
-                        text = "Share",
-                        enabled = events.isNotEmpty(),
-                        onClick = {
-                            shareText(context, "Docker activity", dockerEventsReport(events))
-                        },
-                    )
-                }
+                ActionStrip(
+                    actions = listOf(
+                        ActionItem(
+                            label = if (eventsLoading) "Refreshing…" else "Refresh",
+                            enabled = !eventsLoading,
+                            onClick = { eventsRefresh++ },
+                        ),
+                        ActionItem(
+                            label = "View all",
+                            color = AccentBlue,
+                            onClick = { showActivity = true },
+                        ),
+                        ActionItem(
+                            label = "Share",
+                            enabled = events.isNotEmpty(),
+                            onClick = {
+                                shareText(context, "Docker activity", dockerEventsReport(events))
+                            },
+                        ),
+                    ),
+                )
                 if (eventsLoading && events.isEmpty()) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -524,19 +513,19 @@ fun DashboardScreen(
             }
 
             info?.let { i ->
-                SectionCard("Overview") {
+                SectionCard("📊 Overview") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatTile(
-                            label = "Running containers",
+                            label = "▶ Containers",
                             value = "${i.runningContainers}/${i.runningContainers + i.stoppedContainers}",
                             modifier = Modifier.weight(1f),
                             onClick = { onOpenContainers(ResourceSection.Containers) },
                         )
                         StatTile(
-                            label = "Images",
+                            label = "🖼 Images",
                             value = i.images.toString(),
                             modifier = Modifier.weight(1f),
                             onClick = onOpenImages,
@@ -544,16 +533,16 @@ fun DashboardScreen(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatTile(
-                            label = "Volumes",
+                            label = "💽 Volumes",
                             value = i.volumes.toString(),
                             modifier = Modifier.weight(1f),
                             onClick = { onOpenContainers(ResourceSection.Volumes) },
                         )
                         StatTile(
-                            label = "Free storage",
+                            label = "💾 Free storage",
                             value = formatBytes(i.storageFreeBytes),
                             modifier = Modifier.weight(1f),
                         )
@@ -563,7 +552,7 @@ fun DashboardScreen(
                 val failures = i.checks.filter { it.isFailure }
                 val warnings = i.checks.filter { it.isWarning }
                 CollapsibleCard(
-                    title = "Diagnostics",
+                    title = "🩺 Diagnostics",
                     initiallyExpanded = failures.isNotEmpty(),
                     trailing = {
                         if (i.checks.isNotEmpty()) {
@@ -585,19 +574,16 @@ fun DashboardScreen(
                         }
                     },
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        CompactAction(
-                            text = "Share diagnostics",
-                            onClick = {
-                                shareText(context, "DockerDroid diagnostics", diagnosticsReport(i))
-                            },
-                        )
-                    }
+                    ActionStrip(
+                        actions = listOf(
+                            ActionItem(
+                                label = "Share diagnostics",
+                                onClick = {
+                                    shareText(context, "DockerDroid diagnostics", diagnosticsReport(i))
+                                },
+                            ),
+                        ),
+                    )
                     if (i.checks.isEmpty()) {
                         Text(
                             "No diagnostics returned.",
@@ -657,14 +643,14 @@ fun DashboardScreen(
                 }
 
                 val h = status.handshake
-                CollapsibleCard("Engine details") {
+                CollapsibleCard("⚙️ Engine details") {
                     KV("Version", h.version)
                     KV("API version", h.apiVersion)
                     KV("Unix socket", h.unixSocket)
                     KV("Data dir", h.dataDir)
                     KV("PID", h.pid.toString())
                 }
-            } ?: SectionCard("Overview") {
+            } ?: SectionCard("📊 Overview") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),

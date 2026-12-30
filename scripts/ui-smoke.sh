@@ -241,7 +241,7 @@ shot 06_assistant
 echo "==> settings"
 tap_text "Settings"
 assert_text "Settings" 10
-assert_text "Workspace" 10
+assert_text "Workspace" 10 contains
 shot 07_settings
 
 echo "==> engine"
@@ -260,14 +260,14 @@ if [[ "$ROOTED" == "1" ]]; then
   shot 10_rooted_engine_running
 
   # Recent Docker events activity card and full activity dialog.
-  tap_text "Recent activity"
+  tap_text "Recent activity" 15 contains
   assert_text "View all" 10
   # Either loaded events ("N events" / event rows) or the empty state ("No events ...") is valid;
   # an already-running engine may have no recent start event.
   assert_text "event" 10 contains
   shot 10b_rooted_recent_activity
   tap_text "View all"
-  assert_text "Activity" 10
+  assert_text "Activity" 10 contains
   assert_text "Window" 10
   shot 10c_rooted_activity_dialog
   tap_text "Close"
@@ -286,14 +286,6 @@ if [[ "$ROOTED" == "1" ]]; then
   shot 11b_rooted_containers_running
   tap_text "All (" 10 contains
   sleep 1
-
-  # Open the in-app Docker file browser from a running container card.
-  tap_text "Files"
-  assert_text "Docker files" 15
-  assert_text "Current path" 10
-  shot 11c_rooted_files_browser
-  adb_cmd shell input keyevent 4
-  assert_text "Resources" 10
 
   # Container details expose archive copy in/out, monitor and lifecycle controls.
   tap_text "Details"

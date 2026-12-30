@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -366,7 +365,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ScreenHeader("Assistant") {
+        ScreenHeader("🤖 Assistant") {
             SmallTag(headerTag.first, headerTag.second)
         }
 
@@ -377,12 +376,13 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             )
         }
 
-        SectionCard("Provider") {
+        SectionCard("🤖 Provider") {
             AdaptiveActions(
                 actions = AssistantPresets.selectable.map { item ->
                     ActionItem(
                         label = item.label,
                         color = if (item == provider) AccentBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                        primary = item == provider,
                         onClick = { selectProvider(item) },
                     )
                 },
@@ -400,7 +400,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
 
         if (preset != null) {
             val basePreset = preset
-            SectionCard("Session") {
+            SectionCard("🚀 Session") {
                 if (container?.isRunning == true) {
                     ActionButton(
                         text = "Open ${basePreset.provider.label}",
@@ -435,28 +435,25 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ActionButton(
-                        text = basePreset.authLabel,
-                        onClick = { openProviderSession(useAuthCmd = true) },
-                        enabled = !busy && container != null,
-                        modifier = Modifier.weight(1f),
-                    )
-                    ActionButton(
-                        text = "Shell",
-                        onClick = {
-                            openProviderSession(
-                                customCmd = listOf("/bin/sh"),
-                                customLabel = "shell · ${name.trim()}",
-                            )
-                        },
-                        enabled = !busy && container != null,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                ActionStrip(
+                    actions = listOf(
+                        ActionItem(
+                            label = basePreset.authLabel,
+                            onClick = { openProviderSession(useAuthCmd = true) },
+                            enabled = !busy && container != null,
+                        ),
+                        ActionItem(
+                            label = "Shell",
+                            onClick = {
+                                openProviderSession(
+                                    customCmd = listOf("/bin/sh"),
+                                    customLabel = "shell · ${name.trim()}",
+                                )
+                            },
+                            enabled = !busy && container != null,
+                        ),
+                    ),
+                )
                 if (container != null) {
                     val containerActions = buildList {
                         add(
@@ -518,7 +515,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 }
             }
 
-            SectionCard(title = "${basePreset.provider.label} settings") {
+            SectionCard(title = "⚙️ ${basePreset.provider.label} settings") {
                 OutlinedTextField(
                     value = image,
                     onValueChange = { image = it },
@@ -559,7 +556,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
 
             if (container != null) {
                 CollapsibleCard(
-                    title = "Container details",
+                    title = "📦 Container details",
                     trailing = {
                         SmallTag(
                             text = container.state + if (container.state == "exited") " ${container.exitCode}" else "",
@@ -575,7 +572,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 }
             }
 
-            CollapsibleCard("How it works") {
+            CollapsibleCard("💡 How it works") {
                 Text(
                     "Long-lived container with a sleep entrypoint; the session attaches through Docker exec. " +
                         "/root is stored in volume ${basePreset.volumeName}, and the workspace root is bind-mounted at the same host path. " +
@@ -757,13 +754,7 @@ private fun OpenCodeCleanupDialog(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text("Delete sessions older than", fontSize = 11.sp, color = DimText)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    OverflowRow(spacing = 6.dp) {
                         OpenCodeCleanupAge.entries.forEach { option ->
                             FilterChip(
                                 selected = age == option,
@@ -1028,29 +1019,6 @@ fun AssistantQuickDialog(
 }
 
 @Composable
-fun AssistantFab(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
-    ) {
-        Box(
-            modifier = Modifier.size(44.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_tab_opencode),
-                contentDescription = "Assistant",
-                modifier = Modifier.size(21.dp),
-            )
-        }
-    }
-}
-
-@Composable
 private fun OpenCodeDevSession(status: EngineStatus) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1106,7 +1074,7 @@ private fun OpenCodeDevSession(status: EngineStatus) {
     }
 
     CollapsibleCard(
-        title = "Dev session",
+        title = "🛠 Dev session",
         initiallyExpanded = false,
         trailing = { SmallTag(secureTag.first, secureTag.second) },
     ) {
