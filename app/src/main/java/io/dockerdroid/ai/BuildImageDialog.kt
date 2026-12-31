@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 
 private val buildTagRegex = Regex("^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}$")
 private val buildArgNameRegex = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+private val buildNetworkRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 
 private fun parseBuildTags(text: String): List<String> =
     text.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -63,6 +64,9 @@ fun BuildImageDialog(
     var argsText by remember { mutableStateOf("") }
     var labelsText by remember { mutableStateOf("") }
     var target by remember { mutableStateOf("") }
+    var network by remember { mutableStateOf("") }
+    var extraHosts by remember { mutableStateOf("") }
+    var shmMb by remember { mutableStateOf("") }
     var noCache by remember { mutableStateOf(false) }
     var pull by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -94,6 +98,23 @@ fun BuildImageDialog(
             error = e.message ?: "Invalid build labels"
             return
         }
+        val buildNetwork = network.trim()
+        if (buildNetwork.isNotEmpty() && !buildNetworkRegex.matches(buildNetwork)) {
+            error = "Invalid build network: $buildNetwork"
+            return
+        }
+        val buildExtraHosts = parseStringList(extraHosts)
+        val shmText = shmMb.trim()
+        val shmSizeBytes = if (shmText.isEmpty()) {
+            0L
+        } else {
+            val value = shmText.toLongOrNull()
+            if (value == null || value < 0L || value > 1_048_576L) {
+                error = "Shared memory must be a whole number of MB between 0 and 1048576"
+                return
+            }
+            value * 1024L * 1024L
+        }
         scope.launch {
             busy = true
             error = null
@@ -107,6 +128,9 @@ fun BuildImageDialog(
                         buildArgs = buildArgs,
                         labels = buildLabels,
                         target = target.trim(),
+                        network = buildNetwork,
+                        extraHosts = buildExtraHosts,
+                        shmSizeBytes = shmSizeBytes,
                         noCache = noCache,
                         pull = pull,
                         load = true,
@@ -184,6 +208,32 @@ fun BuildImageDialog(
                     value = target,
                     onValueChange = { target = it },
                     label = { Text("Target stage") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = network,
+                    onValueChange = { network = it },
+                    label = { Text("Network (optional)") },
+                    placeholder = { Text("default, host, none or network name") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = extraHosts,
+                    onValueChange = { extraHosts = it },
+                    label = { Text("Extra hosts (host:ip per line)") },
+                    placeholder = { Text("api.local:10.0.0.5\nhost.docker.internal:host-gateway") },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = shmMb,
+                    onValueChange = { shmMb = it.filter(Char::isDigit).take(7) },
+                    label = { Text("Shared memory MB (optional)") },
+                    placeholder = { Text("64") },
                     singleLine = true,
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),

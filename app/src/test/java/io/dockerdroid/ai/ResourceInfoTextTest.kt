@@ -59,6 +59,39 @@ class ResourceInfoTextTest {
     }
 
     @Test
+    fun containerInfoTextIncludesAdvancedRuntimeDetails() {
+        val text = containerInfoText(
+            container().copy(
+                tty = true,
+                openStdin = true,
+                domainname = "example.local",
+                macAddress = "02:42:ac:11:00:02",
+                exposedPorts = listOf("80/tcp"),
+                volumesFrom = listOf("data:ro"),
+                cgroupnsMode = "host",
+                cpuPeriod = 100000,
+                cpuQuota = -1,
+                cpusetCpus = "0-1",
+                cpusetMems = "0",
+                blkioWeight = 500,
+                memorySwappiness = 60,
+            )
+        )
+        assertTrue(text.contains("Domain name: example.local"))
+        assertTrue(text.contains("MAC address: 02:42:ac:11:00:02"))
+        assertTrue(text.contains("CPU period: 100000µs"))
+        assertTrue(text.contains("CPU quota: unlimited"))
+        assertTrue(text.contains("CPU set: 0-1"))
+        assertTrue(text.contains("Memory nodes: 0"))
+        assertTrue(text.contains("Block I/O weight: 500"))
+        assertTrue(text.contains("Memory swappiness: 60"))
+        assertTrue(text.contains("Runtime flags: tty, open stdin"))
+        assertTrue(text.contains("Namespaces: Cgroup host"))
+        assertTrue(text.contains("Exposed ports: 80/tcp"))
+        assertTrue(text.contains("Volumes from:\n  data:ro"))
+    }
+
+    @Test
     fun composeProjectInfoTextListsContainers() {
         val project = ComposeProject(
             name = "demo-app",

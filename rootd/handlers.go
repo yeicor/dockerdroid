@@ -398,6 +398,7 @@ type createContainerRequest struct {
 	Image                  string              `json:"image"`
 	Name                   string              `json:"name"`
 	Hostname               string              `json:"hostname"`
+	Domainname             string              `json:"domainname"`
 	User                   string              `json:"user"`
 	Entrypoint             []string            `json:"entrypoint"`
 	OverrideEntrypoint     bool                `json:"overrideEntrypoint"`
@@ -444,6 +445,16 @@ type createContainerRequest struct {
 	CpuShares              int64               `json:"cpuShares"`
 	NetworkAliases         []string            `json:"networkAliases"`
 	IPv4Address            string              `json:"ipv4Address"`
+	MacAddress             string              `json:"macAddress"`
+	Expose                 []string            `json:"expose"`
+	VolumesFrom            []string            `json:"volumesFrom"`
+	CgroupnsMode           string              `json:"cgroupnsMode"`
+	CpuPeriod              int64               `json:"cpuPeriod"`
+	CpuQuota               int64               `json:"cpuQuota"`
+	CpusetCpus             string              `json:"cpusetCpus"`
+	CpusetMems             string              `json:"cpusetMems"`
+	BlkioWeight            int64               `json:"blkioWeight"`
+	MemorySwappiness       *int64              `json:"memorySwappiness"`
 }
 
 var capabilityRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
@@ -616,6 +627,11 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	domainname, err := normalizeDomainname(req.Domainname)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	capAdd, err := normalizeCapabilities(req.CapAdd)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "capAdd: "+err.Error())
@@ -704,6 +720,26 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	macAddress, err := normalizeMacAddress(req.MacAddress)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	exposePorts, _, err := normalizeExposeSpecs(req.Expose)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "expose: "+err.Error())
+		return
+	}
+	volumesFrom, err := normalizeVolumesFrom(req.VolumesFrom)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "volumesFrom: "+err.Error())
+		return
+	}
+	cgroupnsMode, err := normalizeCgroupnsMode(req.CgroupnsMode)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	networkMode := strings.TrimSpace(req.NetworkMode)
 	if len(networkAliases) > 0 || ipv4Address != "" {
 		if networkMode == "" || networkMode == "bridge" || networkMode == "host" || networkMode == "none" ||
@@ -711,6 +747,10 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "network aliases and a static IPv4 address require a user-defined network")
 			return
 		}
+	}
+	if macAddress != "" && (networkMode == "host" || networkMode == "none" || strings.HasPrefix(networkMode, "container:")) {
+		writeErr(w, http.StatusBadRequest, "a MAC address requires a bridge or user-defined network")
+		return
 	}
 	if req.ShmSizeBytes < 0 {
 		writeErr(w, http.StatusBadRequest, "shared memory size cannot be negative")
@@ -751,6 +791,34 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if req.NanoCpus < 0 {
 		writeErr(w, http.StatusBadRequest, "CPU limit cannot be negative")
 		return
+	}
+	if err := validateCpuPeriod(req.CpuPeriod); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateCpuQuota(req.CpuQuota); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cpusetCpus, err := normalizeCpuset("CPU set", req.CpusetCpus)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cpusetMems, err := normalizeCpuset("memory node set", req.CpusetMems)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := validateBlkioWeight(req.BlkioWeight); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.MemorySwappiness != nil {
+		if err := validateMemorySwappiness(*req.MemorySwappiness); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if req.PidsLimit < 0 {
 		writeErr(w, http.StatusBadRequest, "PIDs limit cannot be negative")
@@ -841,6 +909,30 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if req.NanoCpus > 0 {
 		hostConfig["NanoCpus"] = req.NanoCpus
 	}
+	if req.CpuPeriod > 0 {
+		hostConfig["CpuPeriod"] = req.CpuPeriod
+	}
+	if req.CpuQuota != 0 {
+		hostConfig["CpuQuota"] = req.CpuQuota
+	}
+	if cpusetCpus != "" {
+		hostConfig["CpusetCpus"] = cpusetCpus
+	}
+	if cpusetMems != "" {
+		hostConfig["CpusetMems"] = cpusetMems
+	}
+	if req.BlkioWeight > 0 {
+		hostConfig["BlkioWeight"] = req.BlkioWeight
+	}
+	if req.MemorySwappiness != nil {
+		hostConfig["MemorySwappiness"] = *req.MemorySwappiness
+	}
+	if len(volumesFrom) > 0 {
+		hostConfig["VolumesFrom"] = volumesFrom
+	}
+	if cgroupnsMode != "" {
+		hostConfig["CgroupnsMode"] = cgroupnsMode
+	}
 	if req.PidsLimit > 0 {
 		hostConfig["PidsLimit"] = req.PidsLimit
 	}
@@ -897,7 +989,7 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if req.StopTimeout > 0 {
 		body["StopTimeout"] = req.StopTimeout
 	}
-	if len(networkAliases) > 0 || ipv4Address != "" {
+	if len(networkAliases) > 0 || ipv4Address != "" || macAddress != "" {
 		endpoint := map[string]any{}
 		if len(networkAliases) > 0 {
 			endpoint["Aliases"] = networkAliases
@@ -905,8 +997,22 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 		if ipv4Address != "" {
 			endpoint["IPv4Address"] = ipv4Address
 		}
+		if macAddress != "" {
+			endpoint["MacAddress"] = macAddress
+		}
+		endpointNetwork := networkMode
+		if endpointNetwork == "" || endpointNetwork == "default" {
+			endpointNetwork = "bridge"
+		}
 		body["NetworkingConfig"] = map[string]any{
-			"EndpointsConfig": map[string]any{networkMode: endpoint},
+			"EndpointsConfig": map[string]any{endpointNetwork: endpoint},
+		}
+	}
+	if len(exposedPorts) == 0 && len(exposePorts) > 0 {
+		exposedPorts = exposePorts
+	} else {
+		for key := range exposePorts {
+			exposedPorts[key] = struct{}{}
 		}
 	}
 	if len(exposedPorts) > 0 {
@@ -927,6 +1033,9 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if hostname != "" {
 		body["Hostname"] = hostname
+	}
+	if domainname != "" {
+		body["Domainname"] = domainname
 	}
 	if strings.TrimSpace(req.User) != "" {
 		body["User"] = strings.TrimSpace(req.User)
@@ -1084,6 +1193,12 @@ type containerUpdateRequest struct {
 	CpuShares              *int64  `json:"cpuShares"`
 	NanoCpus               *int64  `json:"nanoCpus"`
 	PidsLimit              *int64  `json:"pidsLimit"`
+	CpuPeriod              *int64  `json:"cpuPeriod"`
+	CpuQuota               *int64  `json:"cpuQuota"`
+	CpusetCpus             *string `json:"cpusetCpus"`
+	CpusetMems             *string `json:"cpusetMems"`
+	BlkioWeight            *int64  `json:"blkioWeight"`
+	MemorySwappiness       *int64  `json:"memorySwappiness"`
 }
 
 func buildContainerUpdateBody(req containerUpdateRequest) (map[string]any, error) {
@@ -1149,6 +1264,44 @@ func buildContainerUpdateBody(req containerUpdateRequest) (map[string]any, error
 			limit = -1
 		}
 		body["PidsLimit"] = limit
+	}
+	if req.CpuPeriod != nil {
+		if err := validateCpuPeriod(*req.CpuPeriod); err != nil {
+			return nil, err
+		}
+		body["CpuPeriod"] = *req.CpuPeriod
+	}
+	if req.CpuQuota != nil {
+		if err := validateCpuQuota(*req.CpuQuota); err != nil {
+			return nil, err
+		}
+		body["CpuQuota"] = *req.CpuQuota
+	}
+	if req.CpusetCpus != nil {
+		cpuset, err := normalizeCpuset("CPU set", *req.CpusetCpus)
+		if err != nil {
+			return nil, err
+		}
+		body["CpusetCpus"] = cpuset
+	}
+	if req.CpusetMems != nil {
+		mems, err := normalizeCpuset("memory node set", *req.CpusetMems)
+		if err != nil {
+			return nil, err
+		}
+		body["CpusetMems"] = mems
+	}
+	if req.BlkioWeight != nil {
+		if err := validateBlkioWeight(*req.BlkioWeight); err != nil {
+			return nil, err
+		}
+		body["BlkioWeight"] = *req.BlkioWeight
+	}
+	if req.MemorySwappiness != nil {
+		if err := validateMemorySwappiness(*req.MemorySwappiness); err != nil {
+			return nil, err
+		}
+		body["MemorySwappiness"] = *req.MemorySwappiness
 	}
 	if len(body) == 0 {
 		return nil, fmt.Errorf("no update fields provided")

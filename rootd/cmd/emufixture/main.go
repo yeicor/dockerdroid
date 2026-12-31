@@ -237,6 +237,9 @@ func (f *fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/compose/projects/{name}/start", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"output": "Started compose project " + r.PathValue("name") + "."})
 	})
+	mux.HandleFunc("POST /v1/compose/projects/{name}/kill", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"output": "Signaled compose project " + r.PathValue("name") + "."})
+	})
 	mux.HandleFunc("GET /v1/volumes", f.handleVolumes)
 	mux.HandleFunc("GET /v1/volumes/{name}/archive", f.handleVolumeArchiveGet)
 	mux.HandleFunc("PUT /v1/volumes/{name}/archive", f.handleVolumeArchivePut)

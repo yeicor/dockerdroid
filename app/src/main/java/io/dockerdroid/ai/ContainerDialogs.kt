@@ -124,6 +124,8 @@ fun containerInfoText(c: ContainerInfo): String = buildString {
         )
     }
     if (c.hostname.isNotBlank()) appendLine("Hostname: ${c.hostname}")
+    if (c.domainname.isNotBlank()) appendLine("Domain name: ${c.domainname}")
+    if (c.macAddress.isNotBlank()) appendLine("MAC address: ${c.macAddress}")
     if (c.user.isNotBlank()) appendLine("User: ${c.user}")
     if (c.workingDir.isNotBlank()) appendLine("Working dir: ${c.workingDir}")
     if (c.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(c.createdAt)}")
@@ -147,8 +149,18 @@ fun containerInfoText(c: ContainerInfo): String = buildString {
         appendLine("CPU limit: " + String.format(Locale.US, "%.2f cores", c.cpuLimitCores))
     }
     if (c.cpuShares > 0) appendLine("CPU shares: ${c.cpuShares}")
+    if (c.cpuPeriod > 0) appendLine("CPU period: ${c.cpuPeriod}µs")
+    if (c.cpuQuota != 0L) {
+        appendLine("CPU quota: " + if (c.cpuQuota == -1L) "unlimited" else "${c.cpuQuota}µs")
+    }
+    if (c.cpusetCpus.isNotBlank()) appendLine("CPU set: ${c.cpusetCpus}")
+    if (c.cpusetMems.isNotBlank()) appendLine("Memory nodes: ${c.cpusetMems}")
+    if (c.blkioWeight > 0) appendLine("Block I/O weight: ${c.blkioWeight}")
+    if (c.memorySwappiness >= 0) appendLine("Memory swappiness: ${c.memorySwappiness}")
     if (c.pidsLimit > 0) appendLine("PIDs limit: ${c.pidsLimit}")
     val flags = buildList {
+        if (c.tty) add("tty")
+        if (c.openStdin) add("open stdin")
         if (c.readOnlyRootfs) add("read-only rootfs")
         if (c.autoRemove) add("auto-remove")
         if (c.privileged) add("privileged")
@@ -208,11 +220,17 @@ fun containerInfoText(c: ContainerInfo): String = buildString {
         if (c.ipcMode.isNotBlank()) add("IPC ${c.ipcMode}")
         if (c.pidMode.isNotBlank()) add("PID ${c.pidMode}")
         if (c.utsMode.isNotBlank()) add("UTS ${c.utsMode}")
+        if (c.cgroupnsMode.isNotBlank()) add("Cgroup ${c.cgroupnsMode}")
     }
     if (namespaceModes.isNotEmpty()) appendLine("Namespaces: ${namespaceModes.joinToString(", ")}")
+    if (c.exposedPorts.isNotEmpty()) appendLine("Exposed ports: ${c.exposedPorts.joinToString(", ")}")
     if (c.ports.isNotEmpty()) {
         appendLine("Ports:")
         c.ports.forEach { appendLine("  $it") }
+    }
+    if (c.volumesFrom.isNotEmpty()) {
+        appendLine("Volumes from:")
+        c.volumesFrom.forEach { appendLine("  $it") }
     }
     if (c.mounts.isNotEmpty()) {
         appendLine("Mounts:")
@@ -350,6 +368,18 @@ fun RemoveContainerDialog(
     )
 }
 
+private val killSignalOptions = listOf(
+    "KILL" to "SIGKILL · stop immediately (unsaved data may be lost)",
+    "TERM" to "SIGTERM · graceful termination",
+    "INT" to "SIGINT · interrupt",
+    "HUP" to "SIGHUP · hang up / reload",
+    "QUIT" to "SIGQUIT · quit with core dump",
+    "USR1" to "SIGUSR1 · application defined",
+    "USR2" to "SIGUSR2 · application defined",
+    "STOP" to "SIGSTOP · pause the process",
+    "CONT" to "SIGCONT · resume the process",
+)
+
 @Composable
 fun KillContainerDialog(
     api: EngineApi,
@@ -361,17 +391,7 @@ fun KillContainerDialog(
     var signal by remember(container.id) { mutableStateOf("KILL") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val signals = listOf(
-        "KILL" to "SIGKILL · stop immediately (unsaved data may be lost)",
-        "TERM" to "SIGTERM · graceful termination",
-        "INT" to "SIGINT · interrupt",
-        "HUP" to "SIGHUP · hang up / reload",
-        "QUIT" to "SIGQUIT · quit with core dump",
-        "USR1" to "SIGUSR1 · application defined",
-        "USR2" to "SIGUSR2 · application defined",
-        "STOP" to "SIGSTOP · pause the process",
-        "CONT" to "SIGCONT · resume the process",
-    )
+    val signals = killSignalOptions
     CompactDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Send signal", style = MaterialTheme.typography.titleMedium) },
@@ -778,6 +798,20 @@ fun ContainerDetailDialog(
     var updatePids by remember(target.id) {
         mutableStateOf(if (target.pidsLimit > 0) target.pidsLimit.toString() else "")
     }
+    var updateCpuPeriod by remember(target.id) {
+        mutableStateOf(if (target.cpuPeriod > 0) target.cpuPeriod.toString() else "")
+    }
+    var updateCpuQuota by remember(target.id) {
+        mutableStateOf(if (target.cpuQuota != 0L) target.cpuQuota.toString() else "")
+    }
+    var updateCpusetCpus by remember(target.id) { mutableStateOf(target.cpusetCpus) }
+    var updateCpusetMems by remember(target.id) { mutableStateOf(target.cpusetMems) }
+    var updateBlkioWeight by remember(target.id) {
+        mutableStateOf(if (target.blkioWeight > 0) target.blkioWeight.toString() else "")
+    }
+    var updateSwappiness by remember(target.id) {
+        mutableStateOf(if (target.memorySwappiness >= 0) target.memorySwappiness.toString() else "")
+    }
     var showCommit by remember(target.id) { mutableStateOf(false) }
     var commitRepo by remember(target.id) { mutableStateOf("") }
     var commitTag by remember(target.id) { mutableStateOf("latest") }
@@ -1157,6 +1191,16 @@ fun ContainerDetailDialog(
                                     }
                                     updateShares = if (target.cpuShares > 0) target.cpuShares.toString() else ""
                                     updatePids = if (target.pidsLimit > 0) target.pidsLimit.toString() else ""
+                                    updateCpuPeriod = if (target.cpuPeriod > 0) target.cpuPeriod.toString() else ""
+                                    updateCpuQuota = if (target.cpuQuota != 0L) target.cpuQuota.toString() else ""
+                                    updateCpusetCpus = target.cpusetCpus
+                                    updateCpusetMems = target.cpusetMems
+                                    updateBlkioWeight = if (target.blkioWeight > 0) target.blkioWeight.toString() else ""
+                                    updateSwappiness = if (target.memorySwappiness >= 0) {
+                                        target.memorySwappiness.toString()
+                                    } else {
+                                        ""
+                                    }
                                     showUpdate = true
                                 },
                             ))
@@ -1199,6 +1243,8 @@ fun ContainerDetailDialog(
                     )
                 }
                 if (target.hostname.isNotBlank()) DetailLine("Hostname", target.hostname)
+                if (target.domainname.isNotBlank()) DetailLine("Domain name", target.domainname)
+                if (target.macAddress.isNotBlank()) DetailLine("MAC address", target.macAddress, mono = true)
                 if (target.user.isNotBlank()) DetailLine("User", target.user)
                 if (target.workingDir.isNotBlank()) DetailLine("Working dir", target.workingDir, mono = true)
                 if (target.createdAt.isNotBlank()) {
@@ -1236,10 +1282,31 @@ fun ContainerDetailDialog(
                 if (target.cpuShares > 0) {
                     DetailLine("CPU shares", target.cpuShares.toString())
                 }
+                if (target.cpuPeriod > 0) {
+                    DetailLine("CPU period", "${target.cpuPeriod}µs")
+                }
+                if (target.cpuQuota != 0L) {
+                    DetailLine(
+                        "CPU quota",
+                        if (target.cpuQuota == -1L) "unlimited" else "${target.cpuQuota}µs",
+                    )
+                }
+                if (target.cpusetCpus.isNotBlank()) DetailLine("CPU set", target.cpusetCpus, mono = true)
+                if (target.cpusetMems.isNotBlank()) {
+                    DetailLine("Memory nodes", target.cpusetMems, mono = true)
+                }
+                if (target.blkioWeight > 0) {
+                    DetailLine("Block I/O weight", target.blkioWeight.toString())
+                }
+                if (target.memorySwappiness >= 0) {
+                    DetailLine("Memory swappiness", target.memorySwappiness.toString())
+                }
                 if (target.pidsLimit > 0) {
                     DetailLine("PIDs limit", target.pidsLimit.toString())
                 }
                 val flags = buildList {
+                    if (target.tty) add("tty")
+                    if (target.openStdin) add("open stdin")
                     if (target.readOnlyRootfs) add("read-only rootfs")
                     if (target.autoRemove) add("auto-remove")
                     if (target.privileged) add("privileged")
@@ -1305,6 +1372,7 @@ fun ContainerDetailDialog(
                     if (target.ipcMode.isNotBlank()) add("IPC ${target.ipcMode}")
                     if (target.pidMode.isNotBlank()) add("PID ${target.pidMode}")
                     if (target.utsMode.isNotBlank()) add("UTS ${target.utsMode}")
+                    if (target.cgroupnsMode.isNotBlank()) add("Cgroup ${target.cgroupnsMode}")
                 }
                 if (namespaceModes.isNotEmpty()) DetailLine("Namespaces", namespaceModes.joinToString("\n"), mono = true)
                 val networkNames = (target.networks.keys + target.networkAliases.keys).toSortedSet()
@@ -1323,8 +1391,14 @@ fun ContainerDetailDialog(
                         mono = true,
                     )
                 }
+                if (target.exposedPorts.isNotEmpty()) {
+                    DetailLine("Exposed ports", target.exposedPorts.joinToString(", "), mono = true)
+                }
                 if (target.ports.isNotEmpty()) {
                     DetailLine("Ports", target.ports.joinToString("\n"), mono = true)
+                }
+                if (target.volumesFrom.isNotEmpty()) {
+                    DetailLine("Volumes from", target.volumesFrom.joinToString("\n"), mono = true)
                 }
                 if (target.mounts.isNotEmpty()) {
                     DetailLine(
@@ -1532,6 +1606,12 @@ fun ContainerDetailDialog(
             (updateCpu.trim().toDoubleOrNull()?.let { it >= 0.0 } == true)
         val pidsValid = updatePids.isBlank() ||
             (updatePids.trim().toLongOrNull()?.let { it > 0L } == true)
+        val cpuPeriodValid = runCatching { validateCpuPeriodText(updateCpuPeriod) }.isSuccess
+        val cpuQuotaValid = runCatching { validateCpuQuotaText(updateCpuQuota) }.isSuccess
+        val cpusetCpusValid = runCatching { validateCpuset(updateCpusetCpus, "CPU set") }.isSuccess
+        val cpusetMemsValid = runCatching { validateCpuset(updateCpusetMems, "memory node set") }.isSuccess
+        val blkioWeightValid = runCatching { validateBlkioWeightText(updateBlkioWeight) }.isSuccess
+        val swappinessValid = runCatching { parseMemorySwappinessText(updateSwappiness) }.isSuccess
         val parsedUpdate = runCatching {
             parseContainerUpdateInputs(
                 restartPolicy = updatePolicy,
@@ -1542,6 +1622,12 @@ fun ContainerDetailDialog(
                 cpuShares = updateShares,
                 cpuCores = updateCpu,
                 pidsLimit = updatePids,
+                cpuPeriod = updateCpuPeriod,
+                cpuQuota = updateCpuQuota,
+                cpusetCpus = updateCpusetCpus,
+                cpusetMems = updateCpusetMems,
+                blkioWeight = updateBlkioWeight,
+                memorySwappiness = updateSwappiness,
             )
         }
         val updateInputs = parsedUpdate.getOrNull()
@@ -1655,6 +1741,81 @@ fun ContainerDetailDialog(
                             modifier = Modifier.weight(1f),
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = updateCpuPeriod,
+                            onValueChange = { updateCpuPeriod = it.filter(Char::isDigit).take(7) },
+                            label = { Text("CPU period µs") },
+                            placeholder = { Text("100000") },
+                            singleLine = true,
+                            isError = !cpuPeriodValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = updateCpuQuota,
+                            onValueChange = { value ->
+                                updateCpuQuota = if (value.trim() == "-1") "-1"
+                                else value.filter(Char::isDigit).take(8)
+                            },
+                            label = { Text("CPU quota µs") },
+                            placeholder = { Text("-1 unlimited") },
+                            singleLine = true,
+                            isError = !cpuQuotaValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = updateCpusetCpus,
+                            onValueChange = { updateCpusetCpus = it },
+                            label = { Text("CPUs allowed") },
+                            placeholder = { Text("0-1,4") },
+                            singleLine = true,
+                            isError = !cpusetCpusValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = updateCpusetMems,
+                            onValueChange = { updateCpusetMems = it },
+                            label = { Text("Memory nodes allowed") },
+                            placeholder = { Text("0") },
+                            singleLine = true,
+                            isError = !cpusetMemsValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = updateBlkioWeight,
+                            onValueChange = { updateBlkioWeight = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Block I/O weight") },
+                            placeholder = { Text("10–1000") },
+                            singleLine = true,
+                            isError = !blkioWeightValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = updateSwappiness,
+                            onValueChange = { value ->
+                                updateSwappiness = if (value.trim() == "-1") "-1"
+                                else value.filter(Char::isDigit).take(3)
+                            },
+                            label = { Text("Memory swappiness") },
+                            placeholder = { Text("-1 default, 0–100") },
+                            singleLine = true,
+                            isError = !swappinessValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     if (updateError != null) NoticeBanner(updateError, ErrRed)
                 }
             },
@@ -1674,6 +1835,12 @@ fun ContainerDetailDialog(
                                 cpuShares = inputs.cpuShares,
                                 nanoCpus = inputs.nanoCpus,
                                 pidsLimit = inputs.pidsLimit,
+                                cpuPeriod = inputs.cpuPeriod,
+                                cpuQuota = inputs.cpuQuota,
+                                cpusetCpus = inputs.cpusetCpus,
+                                cpusetMems = inputs.cpusetMems,
+                                blkioWeight = inputs.blkioWeight,
+                                memorySwappiness = inputs.memorySwappiness,
                             )
                         }
                     },
@@ -1788,6 +1955,8 @@ fun ComposeProjectDetailDialog(
     var content by remember(project.name) { mutableStateOf<String?>(null) }
     var loadingContent by remember(project.name) { mutableStateOf(true) }
     var showConfig by remember(project.name) { mutableStateOf(false) }
+    var confirmProjectKill by remember(project.name) { mutableStateOf(false) }
+    var projectKillSignal by remember(project.name) { mutableStateOf("KILL") }
     var confirmDown by remember(project.name) { mutableStateOf(false) }
     var downRemoveVolumes by remember(project.name) { mutableStateOf(false) }
     var downRemoveImages by remember(project.name) { mutableStateOf("") }
@@ -2055,6 +2224,17 @@ fun ComposeProjectDetailDialog(
                             ))
                         }
                         if (project.hasContainers) {
+                            if (project.activeCount > 0) {
+                                add(ActionItem(
+                                    label = "Kill all",
+                                    color = ErrRed,
+                                    enabled = busy == null,
+                                    onClick = {
+                                        projectKillSignal = "KILL"
+                                        confirmProjectKill = true
+                                    },
+                                ))
+                            }
                             add(ActionItem(
                                 label = "Top",
                                 enabled = busy == null && project.configFile.isNotBlank(),
@@ -2457,6 +2637,58 @@ fun ComposeProjectDetailDialog(
                 removeFor = null
                 error = null
                 onChanged()
+            },
+        )
+    }
+
+    if (confirmProjectKill) {
+        CompactDialog(
+            onDismissRequest = { if (busy == null) confirmProjectKill = false },
+            title = { Text("Kill project containers?", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Sends a signal to all running containers in '${project.name}'.",
+                        fontSize = 12.sp,
+                    )
+                    OverflowRow(spacing = 5.dp) {
+                        killSignalOptions.forEach { (value, _) ->
+                            FilterChip(
+                                selected = projectKillSignal == value,
+                                onClick = { projectKillSignal = value },
+                                enabled = busy == null,
+                                label = { Text(value, fontSize = 11.sp) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = killSignalOptions.firstOrNull { it.first == projectKillSignal }?.second.orEmpty(),
+                        fontSize = 12.sp,
+                        color = if (projectKillSignal == "KILL" || projectKillSignal == "STOP") {
+                            WarnAmber
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = busy == null,
+                    onClick = {
+                        val signal = projectKillSignal
+                        confirmProjectKill = false
+                        runProjectAction("kill", "Signal sent to project ${project.name} containers.") {
+                            api.composeKill(project.name, signal)
+                        }
+                    },
+                ) { Text("Send SIG$projectKillSignal", color = ErrRed, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { confirmProjectKill = false },
+                    enabled = busy == null,
+                ) { Text("Cancel") }
             },
         )
     }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,12 +28,15 @@ const (
 	buildCommandTimeout   = 15 * time.Minute
 	maxBuildOutputBytes   = 64 * 1024
 	maxBuildErrorOutBytes = 8 * 1024
+	maxBuildExtraHosts    = 64
+	maxBuildShmSizeBytes  = 1024 * 1024 * 1024 * 1024
 )
 
 var (
 	buildTagRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}$`)
 	buildArgNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	buildTargetRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	buildNetworkRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 )
 
 type buildImageRequest struct {
@@ -41,10 +45,13 @@ type buildImageRequest struct {
 	Tags       []string          `json:"tags"`
 	BuildArgs  map[string]string `json:"buildArgs,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
-	Target     string            `json:"target,omitempty"`
-	NoCache    bool              `json:"noCache,omitempty"`
-	Pull       bool              `json:"pull,omitempty"`
-	Load       *bool             `json:"load,omitempty"`
+	Target       string            `json:"target,omitempty"`
+	Network      string            `json:"network,omitempty"`
+	ExtraHosts   []string          `json:"extraHosts,omitempty"`
+	ShmSizeBytes int64             `json:"shmSizeBytes,omitempty"`
+	NoCache      bool              `json:"noCache,omitempty"`
+	Pull         bool              `json:"pull,omitempty"`
+	Load         *bool             `json:"load,omitempty"`
 }
 
 func (b *bridge) registerBuildRoutes(mux *http.ServeMux) {
@@ -135,6 +142,25 @@ func normalizeBuildRequest(req *buildImageRequest) error {
 		return fmt.Errorf("invalid build target: %s", target)
 	}
 	req.Target = target
+
+	network := strings.TrimSpace(req.Network)
+	if network != "" && !buildNetworkRe.MatchString(network) {
+		return fmt.Errorf("invalid build network: %s", network)
+	}
+	req.Network = network
+
+	if len(req.ExtraHosts) > maxBuildExtraHosts {
+		return fmt.Errorf("too many build extra hosts (max %d)", maxBuildExtraHosts)
+	}
+	extraHosts, err := normalizeExtraHosts(req.ExtraHosts)
+	if err != nil {
+		return fmt.Errorf("build extra host: %w", err)
+	}
+	req.ExtraHosts = extraHosts
+
+	if req.ShmSizeBytes < 0 || req.ShmSizeBytes > maxBuildShmSizeBytes {
+		return errors.New("shared memory size must be non-negative and at most 1 TiB")
+	}
 	return nil
 }
 
@@ -208,6 +234,15 @@ func buildxArgs(req buildImageRequest, dockerfileRel string) []string {
 	sort.Strings(labelKeys)
 	for _, key := range labelKeys {
 		args = append(args, "--label", key+"="+req.Labels[key])
+	}
+	for _, host := range req.ExtraHosts {
+		args = append(args, "--add-host", host)
+	}
+	if req.Network != "" {
+		args = append(args, "--network", req.Network)
+	}
+	if req.ShmSizeBytes > 0 {
+		args = append(args, "--shm-size", strconv.FormatInt(req.ShmSizeBytes, 10))
 	}
 	if req.Target != "" {
 		args = append(args, "--target", req.Target)

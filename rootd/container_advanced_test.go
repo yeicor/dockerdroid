@@ -269,3 +269,205 @@ func TestNetworkEndpointAliases(t *testing.T) {
 		t.Fatal("expected invalid alias error")
 	}
 }
+
+func TestNormalizeAdvancedContainerOptions(t *testing.T) {
+	if got, err := normalizeDomainname(" example.local "); err != nil || got != "example.local" {
+		t.Fatalf("normalizeDomainname() = %q, %v", got, err)
+	}
+	if _, err := normalizeDomainname("bad domain"); err == nil {
+		t.Fatal("expected invalid domainname error")
+	}
+	if got, err := normalizeMacAddress(" 02:42:ac:11:00:02 "); err != nil || got != "02:42:ac:11:00:02" {
+		t.Fatalf("normalizeMacAddress() = %q, %v", got, err)
+	}
+	for _, bad := range []string{"02:42:ac:11:00", "zz:42:ac:11:00:02", "02-42-ac-11-00-02"} {
+		if _, err := normalizeMacAddress(bad); err == nil {
+			t.Fatalf("normalizeMacAddress(%q) expected error", bad)
+		}
+	}
+	for _, tc := range []struct {
+		mode, want string
+	}{
+		{"", ""},
+		{" PRIVATE ", "private"},
+		{"host", "host"},
+	} {
+		got, err := normalizeCgroupnsMode(tc.mode)
+		if err != nil || got != tc.want {
+			t.Fatalf("normalizeCgroupnsMode(%q) = %q, %v", tc.mode, got, err)
+		}
+	}
+	if _, err := normalizeCgroupnsMode("shared"); err == nil {
+		t.Fatal("expected invalid cgroupns mode error")
+	}
+	vols, err := normalizeVolumesFrom([]string{" data ", "data:ro", "cache:rw", "data:RO"})
+	if err != nil || !reflect.DeepEqual(vols, []string{"data", "data:ro", "cache:rw"}) {
+		t.Fatalf("normalizeVolumesFrom() = %#v, %v", vols, err)
+	}
+	for _, bad := range []string{"bad name", "data:rx", "a:b:c", ":ro"} {
+		if _, err := normalizeVolumesFrom([]string{bad}); err == nil {
+			t.Fatalf("normalizeVolumesFrom(%q) expected error", bad)
+		}
+	}
+	exposed, list, err := normalizeExposeSpecs([]string{"80", "53/udp", "8000-8001/tcp", "80/tcp"})
+	if err != nil {
+		t.Fatalf("normalizeExposeSpecs() error = %v", err)
+	}
+	wantList := []string{"53/udp", "80/tcp", "8000/tcp", "8001/tcp"}
+	if !reflect.DeepEqual(list, wantList) || len(exposed) != len(wantList) {
+		t.Fatalf("normalizeExposeSpecs() = %#v, %#v", exposed, list)
+	}
+	for _, bad := range [][]string{{"0"}, {"65536"}, {"80/icmp"}, {"8001-8000"}, {"bad"}} {
+		if _, _, err := normalizeExposeSpecs(bad); err == nil {
+			t.Fatalf("normalizeExposeSpecs(%#v) expected error", bad)
+		}
+	}
+}
+
+func TestNormalizeAdvancedCpuAndBlkioOptions(t *testing.T) {
+	if got, err := normalizeCpuset("CPU set", " 0-1,4 "); err != nil || got != "0-1,4" {
+		t.Fatalf("normalizeCpuset() = %q, %v", got, err)
+	}
+	if got, err := normalizeCpuset("CPU set", " "); err != nil || got != "" {
+		t.Fatalf("normalizeCpuset(empty) = %q, %v", got, err)
+	}
+	for _, bad := range []string{"1-", "3-1", "-1", "0,a", "0 1"} {
+		if _, err := normalizeCpuset("CPU set", bad); err == nil {
+			t.Fatalf("normalizeCpuset(%q) expected error", bad)
+		}
+	}
+	for _, value := range []int64{0, 1000, 100000, maxCpuPeriod} {
+		if err := validateCpuPeriod(value); err != nil {
+			t.Fatalf("validateCpuPeriod(%d) = %v", value, err)
+		}
+	}
+	for _, value := range []int64{-1, 1, maxCpuPeriod + 1} {
+		if err := validateCpuPeriod(value); err == nil {
+			t.Fatalf("validateCpuPeriod(%d) expected error", value)
+		}
+	}
+	for _, value := range []int64{-1, 0, 1000, 1000000} {
+		if err := validateCpuQuota(value); err != nil {
+			t.Fatalf("validateCpuQuota(%d) = %v", value, err)
+		}
+	}
+	for _, value := range []int64{-2, 1, 999} {
+		if err := validateCpuQuota(value); err == nil {
+			t.Fatalf("validateCpuQuota(%d) expected error", value)
+		}
+	}
+	for _, value := range []int64{0, 10, 500, 1000} {
+		if err := validateBlkioWeight(value); err != nil {
+			t.Fatalf("validateBlkioWeight(%d) = %v", value, err)
+		}
+	}
+	for _, value := range []int64{-1, 9, 1001} {
+		if err := validateBlkioWeight(value); err == nil {
+			t.Fatalf("validateBlkioWeight(%d) expected error", value)
+		}
+	}
+	for _, value := range []int64{-1, 0, 100} {
+		if err := validateMemorySwappiness(value); err != nil {
+			t.Fatalf("validateMemorySwappiness(%d) = %v", value, err)
+		}
+	}
+	for _, value := range []int64{-2, 101} {
+		if err := validateMemorySwappiness(value); err == nil {
+			t.Fatalf("validateMemorySwappiness(%d) expected error", value)
+		}
+	}
+}
+
+func TestBuildContainerUpdateSchedulerAndCpusetLimits(t *testing.T) {
+	period := int64(100000)
+	quota := int64(50000)
+	cpuset := " 0-1 "
+	mems := "0"
+	weight := int64(500)
+	swappiness := int64(60)
+	body, err := buildContainerUpdateBody(containerUpdateRequest{
+		CpuPeriod:        &period,
+		CpuQuota:         &quota,
+		CpusetCpus:       &cpuset,
+		CpusetMems:       &mems,
+		BlkioWeight:      &weight,
+		MemorySwappiness: &swappiness,
+	})
+	if err != nil {
+		t.Fatalf("buildContainerUpdateBody() error = %v", err)
+	}
+	if body["CpuPeriod"] != int64(100000) || body["CpuQuota"] != int64(50000) ||
+		body["CpusetCpus"] != "0-1" || body["CpusetMems"] != "0" ||
+		body["BlkioWeight"] != int64(500) || body["MemorySwappiness"] != int64(60) {
+		t.Fatalf("body = %#v", body)
+	}
+	badQuota := int64(5)
+	if _, err := buildContainerUpdateBody(containerUpdateRequest{CpuQuota: &badQuota}); err == nil {
+		t.Fatal("expected invalid cpu quota error")
+	}
+	badWeight := int64(1)
+	if _, err := buildContainerUpdateBody(containerUpdateRequest{BlkioWeight: &badWeight}); err == nil {
+		t.Fatal("expected invalid blkio weight error")
+	}
+	badSwappiness := int64(101)
+	if _, err := buildContainerUpdateBody(containerUpdateRequest{MemorySwappiness: &badSwappiness}); err == nil {
+		t.Fatal("expected invalid memory swappiness error")
+	}
+	badCpuset := "2-1"
+	if _, err := buildContainerUpdateBody(containerUpdateRequest{CpusetCpus: &badCpuset}); err == nil {
+		t.Fatal("expected invalid cpuset error")
+	}
+}
+
+func TestContainerInspectAdditionalRuntimeFields(t *testing.T) {
+	swappiness := float64(60)
+	c := containerFromInspect(map[string]any{
+		"Id": "abc",
+		"Config": map[string]any{
+			"Image":        "alpine:3.20",
+			"Domainname":   "example.local",
+			"Tty":          true,
+			"OpenStdin":    true,
+			"ExposedPorts": map[string]any{"80/tcp": map[string]any{}, "53/udp": map[string]any{}},
+		},
+		"HostConfig": map[string]any{
+			"CpuPeriod":        float64(100000),
+			"CpuQuota":         float64(50000),
+			"CpusetCpus":       "0-1",
+			"CpusetMems":       "0",
+			"BlkioWeight":      float64(500),
+			"MemorySwappiness": swappiness,
+			"CgroupnsMode":     "private",
+			"VolumesFrom":      []any{"data:ro"},
+		},
+		"NetworkSettings": map[string]any{
+			"Networks": map[string]any{
+				"bridge": map[string]any{"MacAddress": "02:42:ac:11:00:02"},
+			},
+		},
+	})
+	checks := map[string]any{
+		"domainname":       "example.local",
+		"tty":              true,
+		"openStdin":        true,
+		"macAddress":       "02:42:ac:11:00:02",
+		"cgroupnsMode":     "private",
+		"cpuPeriod":        int64(100000),
+		"cpuQuota":         int64(50000),
+		"cpusetCpus":       "0-1",
+		"cpusetMems":       "0",
+		"blkioWeight":      int64(500),
+		"memorySwappiness": 60,
+	}
+	for key, want := range checks {
+		if got := c[key]; got != want {
+			t.Fatalf("%s = %#v, want %#v", key, got, want)
+		}
+	}
+	if !reflect.DeepEqual(c["exposedPorts"], []string{"53/udp", "80/tcp"}) {
+		t.Fatalf("exposedPorts = %#v", c["exposedPorts"])
+	}
+	if !reflect.DeepEqual(c["volumesFrom"], []string{"data:ro"}) {
+		t.Fatalf("volumesFrom = %#v", c["volumesFrom"])
+	}
+}

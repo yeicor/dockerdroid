@@ -727,6 +727,17 @@ func containerFromInspect(m map[string]any) map[string]any {
 	c["user"] = asString(cfg["User"])
 	c["workingDir"] = asString(cfg["WorkingDir"])
 	c["hostname"] = asString(cfg["Hostname"])
+	c["domainname"] = asString(cfg["Domainname"])
+	c["tty"] = asBool(cfg["Tty"])
+	c["openStdin"] = asBool(cfg["OpenStdin"])
+	exposedKeys := make([]string, 0)
+	if exposed := asMap(cfg["ExposedPorts"]); len(exposed) > 0 {
+		for key := range exposed {
+			exposedKeys = append(exposedKeys, key)
+		}
+		sort.Strings(exposedKeys)
+	}
+	c["exposedPorts"] = exposedKeys
 	healthState := asMap(st["Health"])
 	c["health"] = asString(healthState["Status"])
 	healthLogs := make([]map[string]any, 0)
@@ -766,6 +777,18 @@ func containerFromInspect(m map[string]any) map[string]any {
 	c["memorySwapBytes"] = int64(asNum(hostConfig["MemorySwap"]))
 	c["cpuShares"] = int64(asNum(hostConfig["CpuShares"]))
 	c["nanoCpus"] = int64(asNum(hostConfig["NanoCpus"]))
+	c["cpuPeriod"] = int64(asNum(hostConfig["CpuPeriod"]))
+	c["cpuQuota"] = int64(asNum(hostConfig["CpuQuota"]))
+	c["cpusetCpus"] = asString(hostConfig["CpusetCpus"])
+	c["cpusetMems"] = asString(hostConfig["CpusetMems"])
+	c["blkioWeight"] = int64(asNum(hostConfig["BlkioWeight"]))
+	if v, ok := hostConfig["MemorySwappiness"]; ok && v != nil {
+		c["memorySwappiness"] = int(asNum(v))
+	} else {
+		c["memorySwappiness"] = -1
+	}
+	c["cgroupnsMode"] = asString(hostConfig["CgroupnsMode"])
+	c["volumesFrom"] = stringSlice(hostConfig["VolumesFrom"])
 	c["pidsLimit"] = int64(asNum(hostConfig["PidsLimit"]))
 	c["groupAdd"] = stringSlice(hostConfig["GroupAdd"])
 	if logConfig := asMap(hostConfig["LogConfig"]); logConfig != nil {
@@ -794,8 +817,15 @@ func containerFromInspect(m map[string]any) map[string]any {
 	networkAddresses := map[string]string{}
 	networkAliases := map[string][]string{}
 	networkSettings := asMap(m["NetworkSettings"])
-	for netName, rawNet := range asMap(networkSettings["Networks"]) {
-		net := asMap(rawNet)
+	networkMap := asMap(networkSettings["Networks"])
+	networkNames := make([]string, 0, len(networkMap))
+	for netName := range networkMap {
+		networkNames = append(networkNames, netName)
+	}
+	sort.Strings(networkNames)
+	macAddress := asString(cfg["MacAddress"])
+	for _, netName := range networkNames {
+		net := asMap(networkMap[netName])
 		if net == nil {
 			continue
 		}
@@ -812,7 +842,11 @@ func containerFromInspect(m map[string]any) map[string]any {
 		if aliases := stringSlice(net["Aliases"]); len(aliases) > 0 {
 			networkAliases[netName] = aliases
 		}
+		if macAddress == "" {
+			macAddress = asString(net["MacAddress"])
+		}
 	}
+	c["macAddress"] = macAddress
 	c["networks"] = networkAddresses
 	c["networkAliases"] = networkAliases
 	return c

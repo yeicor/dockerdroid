@@ -323,10 +323,151 @@ data class ContainerUpdateInputs(
     val cpuShares: Long,
     val nanoCpus: Long,
     val pidsLimit: Long,
+    val cpuPeriod: Long = 0L,
+    val cpuQuota: Long = 0L,
+    val cpusetCpus: String = "",
+    val cpusetMems: String = "",
+    val blkioWeight: Long = 0L,
+    val memorySwappiness: Int? = null,
 )
 
 private const val bytesPerMb = 1024L * 1024L
 private const val maxCpuShares = 262144L
+private const val maxCpuPeriod = 1_000_000L
+private const val maxBlkioWeight = 1000L
+private val domainnameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
+private val macAddressRegex = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
+private val cpusetRegex = Regex("^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$")
+private val volumesFromNameRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+fun isValidDomainname(text: String): Boolean {
+    val value = text.trim()
+    return value.isEmpty() || domainnameRegex.matches(value)
+}
+
+fun isValidMacAddress(text: String): Boolean {
+    val value = text.trim()
+    return value.isEmpty() || macAddressRegex.matches(value)
+}
+
+fun validateCpuset(text: String, field: String): String {
+    val value = text.trim()
+    if (value.isEmpty()) return ""
+    if (value.length > 512 || !cpusetRegex.matches(value)) {
+        throw IllegalArgumentException(
+            "$field must be a comma-separated list of numbers or ranges (for example 0-1,4)"
+        )
+    }
+    for (part in value.split(',')) {
+        val bounds = part.split('-', limit = 2)
+        val start = bounds[0].toIntOrNull()
+            ?: throw IllegalArgumentException("Invalid $field value \"$part\"")
+        if (start < 0) throw IllegalArgumentException("Invalid $field value \"$part\"")
+        if (bounds.size == 2) {
+            val end = bounds[1].toIntOrNull()
+                ?: throw IllegalArgumentException("Invalid $field range \"$part\"")
+            if (end < start) throw IllegalArgumentException("Invalid $field range \"$part\"")
+        }
+    }
+    return value
+}
+
+fun validateCpuPeriodText(text: String): Long {
+    val value = text.trim().ifEmpty { return 0L }.toLongOrNull()
+        ?: throw IllegalArgumentException("CPU period must be a whole number of microseconds")
+    if (value != 0L && value !in 1000L..maxCpuPeriod) {
+        throw IllegalArgumentException(
+            "CPU period must be 0 or between 1000 and $maxCpuPeriod microseconds"
+        )
+    }
+    return value
+}
+
+fun validateCpuQuotaText(text: String): Long {
+    val value = text.trim().ifEmpty { return 0L }.toLongOrNull()
+        ?: throw IllegalArgumentException("CPU quota must be -1 or a whole number of microseconds")
+    if (value != 0L && value != -1L && value < 1000L) {
+        throw IllegalArgumentException("CPU quota must be 0, -1 for unlimited, or at least 1000 microseconds")
+    }
+    return value
+}
+
+fun validateBlkioWeightText(text: String): Long {
+    val value = text.trim().ifEmpty { return 0L }.toLongOrNull()
+        ?: throw IllegalArgumentException("Block I/O weight must be a whole number")
+    if (value != 0L && value !in 10L..maxBlkioWeight) {
+        throw IllegalArgumentException("Block I/O weight must be 0 or between 10 and $maxBlkioWeight")
+    }
+    return value
+}
+
+fun parseMemorySwappinessText(text: String): Int? {
+    val raw = text.trim()
+    if (raw.isEmpty()) return null
+    val value = raw.toIntOrNull()
+        ?: throw IllegalArgumentException("Memory swappiness must be -1 or between 0 and 100")
+    if (value !in -1..100) {
+        throw IllegalArgumentException("Memory swappiness must be -1 (default) or between 0 and 100")
+    }
+    return value
+}
+
+/** Validates container[:ro|rw] volume-from specs and de-duplicates them. */
+fun parseVolumesFrom(text: String): List<String> {
+    val out = LinkedHashSet<String>()
+    for (raw in text.split(',', '\n')) {
+        val spec = raw.trim()
+        if (spec.isEmpty()) continue
+        if (spec.any { it.isWhitespace() }) {
+            throw IllegalArgumentException("volumes-from entry \"$raw\" must not contain whitespace")
+        }
+        val parts = spec.split(':')
+        if (parts.size > 2) {
+            throw IllegalArgumentException("volumes-from entry \"$raw\" must be container[:ro|rw]")
+        }
+        val name = parts[0].removePrefix("/")
+        if (!volumesFromNameRegex.matches(name)) {
+            throw IllegalArgumentException("Invalid volumes-from container name \"${parts[0]}\"")
+        }
+        val mode = parts.getOrNull(1)?.trim()?.lowercase().orEmpty()
+        if (parts.size == 2 && mode != "ro" && mode != "rw") {
+            throw IllegalArgumentException("volumes-from mode must be 'ro' or 'rw'")
+        }
+        out.add(if (mode.isEmpty()) name else "$name:$mode")
+    }
+    return out.toList()
+}
+
+/** Validates and expands guest-only expose specs such as 80, 53/udp or 8000-8002/udp. */
+fun parseExposePorts(text: String): List<String> {
+    val out = LinkedHashSet<String>()
+    var total = 0
+    for (raw in text.split(',', '\n')) {
+        val spec = raw.trim()
+        if (spec.isEmpty()) continue
+        val slash = spec.lastIndexOf('/')
+        val portPart = if (slash >= 0) spec.substring(0, slash) else spec
+        val proto = if (slash >= 0) spec.substring(slash + 1).lowercase() else "tcp"
+        if (proto !in setOf("tcp", "udp", "sctp")) {
+            throw IllegalArgumentException("Invalid expose protocol in \"$raw\"")
+        }
+        val dash = portPart.indexOf('-')
+        val startText = if (dash >= 0) portPart.substring(0, dash) else portPart
+        val endText = if (dash >= 0) portPart.substring(dash + 1) else portPart
+        val start = startText.toIntOrNull()
+        val end = endText.toIntOrNull()
+        if (start == null || start !in 1..65535 || end == null || end !in 1..65535) {
+            throw IllegalArgumentException("Invalid expose port \"$raw\"")
+        }
+        if (end < start) throw IllegalArgumentException("Invalid expose port range \"$raw\"")
+        for (port in start..end) {
+            total++
+            if (total > 1024) throw IllegalArgumentException("Too many exposed ports (max 1024)")
+            out.add("$port/$proto")
+        }
+    }
+    return out.toList()
+}
 
 /**
  * Parses the container update dialog fields. Blank numeric fields reset
@@ -342,6 +483,12 @@ fun parseContainerUpdateInputs(
     cpuShares: String = "",
     cpuCores: String = "",
     pidsLimit: String = "",
+    cpuPeriod: String = "",
+    cpuQuota: String = "",
+    cpusetCpus: String = "",
+    cpusetMems: String = "",
+    blkioWeight: String = "",
+    memorySwappiness: String = "",
 ): ContainerUpdateInputs {
     fun parseMb(raw: String, label: String): Long {
         val text = raw.trim()
@@ -441,6 +588,12 @@ fun parseContainerUpdateInputs(
         cpuShares = shares,
         nanoCpus = nanoCpus,
         pidsLimit = pids,
+        cpuPeriod = validateCpuPeriodText(cpuPeriod),
+        cpuQuota = validateCpuQuotaText(cpuQuota),
+        cpusetCpus = validateCpuset(cpusetCpus, "CPU set"),
+        cpusetMems = validateCpuset(cpusetMems, "memory node set"),
+        blkioWeight = validateBlkioWeightText(blkioWeight),
+        memorySwappiness = parseMemorySwappinessText(memorySwappiness),
     )
 }
 
@@ -506,6 +659,19 @@ data class ContainerCreatePrefill(
     val healthcheckRetries: String = "",
     val networkAliases: String = "",
     val ipv4Address: String = "",
+    val tty: Boolean = false,
+    val openStdin: Boolean = false,
+    val domainname: String = "",
+    val macAddress: String = "",
+    val exposePorts: String = "",
+    val volumesFrom: String = "",
+    val cgroupnsMode: String = "",
+    val cpuPeriod: String = "",
+    val cpuQuota: String = "",
+    val cpusetCpus: String = "",
+    val cpusetMems: String = "",
+    val blkioWeight: String = "",
+    val memorySwappiness: String = "",
 ) {
     val hasAdvancedOptions: Boolean
         get() = hostname.isNotBlank() || user.isNotBlank() || labels.isNotBlank() ||
@@ -521,7 +687,10 @@ data class ContainerCreatePrefill(
             healthcheckCommand.isNotBlank() || healthcheckInterval.isNotBlank() ||
             healthcheckTimeout.isNotBlank() || healthcheckStartPeriod.isNotBlank() ||
             healthcheckRetries.isNotBlank() || networkAliases.isNotBlank() ||
-            ipv4Address.isNotBlank()
+            ipv4Address.isNotBlank() || domainname.isNotBlank() || macAddress.isNotBlank() ||
+            exposePorts.isNotBlank() || volumesFrom.isNotBlank() || cgroupnsMode.isNotBlank() ||
+            cpuPeriod.isNotBlank() || cpuQuota.isNotBlank() || cpusetCpus.isNotBlank() ||
+            cpusetMems.isNotBlank() || blkioWeight.isNotBlank() || memorySwappiness.isNotBlank()
 }
 
 /**
@@ -646,5 +815,18 @@ fun containerCreatePrefill(c: ContainerInfo): ContainerCreatePrefill {
         healthcheckRetries = if (c.healthcheckRetries > 0) c.healthcheckRetries.toString() else "",
         networkAliases = aliasList.joinToString(", "),
         ipv4Address = staticIp,
+        tty = c.tty,
+        openStdin = c.openStdin,
+        domainname = c.domainname,
+        macAddress = c.macAddress,
+        exposePorts = c.exposedPorts.joinToString(", "),
+        volumesFrom = c.volumesFrom.joinToString("\n"),
+        cgroupnsMode = c.cgroupnsMode,
+        cpuPeriod = if (c.cpuPeriod > 0) c.cpuPeriod.toString() else "",
+        cpuQuota = if (c.cpuQuota != 0L) c.cpuQuota.toString() else "",
+        cpusetCpus = c.cpusetCpus,
+        cpusetMems = c.cpusetMems,
+        blkioWeight = if (c.blkioWeight > 0) c.blkioWeight.toString() else "",
+        memorySwappiness = if (c.memorySwappiness >= 0) c.memorySwappiness.toString() else "",
     )
 }

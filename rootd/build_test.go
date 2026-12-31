@@ -206,3 +206,54 @@ func TestResolveBuildContext(t *testing.T) {
 		t.Fatalf("resolveBuildContext(/compose) without workspace error = %v", err)
 	}
 }
+
+func TestBuildxArgsExtras(t *testing.T) {
+	req := buildImageRequest{
+		Tags:         []string{"app:1"},
+		Network:      "bridge",
+		ExtraHosts:   []string{"api.local:10.0.0.5"},
+		ShmSizeBytes: 64 * 1024 * 1024,
+	}
+	got := buildxArgs(req, "Dockerfile")
+	want := []string{
+		"build", "--progress=plain", "--platform", "linux/arm64",
+		"--tag", "app:1", "--file", "Dockerfile",
+		"--add-host", "api.local:10.0.0.5",
+		"--network", "bridge", "--shm-size", "67108864",
+		"--load", ".",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("buildxArgs() = %#v, want %#v", got, want)
+	}
+}
+
+func TestNormalizeBuildRequestExtras(t *testing.T) {
+	req := buildImageRequest{
+		Tags:         []string{"app:1"},
+		Network:      " host ",
+		ExtraHosts:   []string{" api.local:10.0.0.5 ", "api.local:10.0.0.5"},
+		ShmSizeBytes: 64 * 1024 * 1024,
+	}
+	if err := normalizeBuildRequest(&req); err != nil {
+		t.Fatalf("normalizeBuildRequest() error = %v", err)
+	}
+	if req.Network != "host" || !reflect.DeepEqual(req.ExtraHosts, []string{"api.local:10.0.0.5"}) {
+		t.Fatalf("normalized = %#v", req)
+	}
+	for _, tc := range []struct {
+		name string
+		req  buildImageRequest
+		want string
+	}{
+		{"bad network", buildImageRequest{Tags: []string{"app:1"}, Network: "bad network"}, "invalid build network"},
+		{"bad host", buildImageRequest{Tags: []string{"app:1"}, ExtraHosts: []string{"bad"}}, "build extra host"},
+		{"negative shm", buildImageRequest{Tags: []string{"app:1"}, ShmSizeBytes: -1}, "shared memory size"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := normalizeBuildRequest(&tc.req)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want containing %q", err, tc.want)
+			}
+		})
+	}
+}

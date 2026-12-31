@@ -102,3 +102,17 @@ func TestComposeProjectViewSortsServices(t *testing.T) {
 		t.Fatalf("view() = %#v, want %#v", got, want)
 	}
 }
+
+func TestComposeKillArgs(t *testing.T) {
+	args, err := composeKillArgs("")
+	if err != nil || !reflect.DeepEqual(args, []string{"kill"}) {
+		t.Fatalf("composeKillArgs(empty) = %#v, %v", args, err)
+	}
+	args, err = composeKillArgs(" SIGTERM ")
+	if err != nil || !reflect.DeepEqual(args, []string{"kill", "--signal", "SIGTERM"}) {
+		t.Fatalf("composeKillArgs(SIGTERM) = %#v, %v", args, err)
+	}
+	if _, err := composeKillArgs("bad signal"); err == nil {
+		t.Fatal("expected invalid signal error")
+	}
+}

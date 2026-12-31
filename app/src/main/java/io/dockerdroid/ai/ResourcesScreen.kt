@@ -3305,6 +3305,19 @@ private fun CreateContainerDialog(
     var healthcheckRetries by remember(prefill) { mutableStateOf(prefill?.healthcheckRetries.orEmpty()) }
     var networkAliases by remember(prefill) { mutableStateOf(prefill?.networkAliases.orEmpty()) }
     var ipv4Address by remember(prefill) { mutableStateOf(prefill?.ipv4Address.orEmpty()) }
+    var tty by remember(prefill) { mutableStateOf(prefill?.tty ?: false) }
+    var openStdin by remember(prefill) { mutableStateOf(prefill?.openStdin ?: false) }
+    var domainname by remember(prefill) { mutableStateOf(prefill?.domainname.orEmpty()) }
+    var macAddress by remember(prefill) { mutableStateOf(prefill?.macAddress.orEmpty()) }
+    var exposePorts by remember(prefill) { mutableStateOf(prefill?.exposePorts.orEmpty()) }
+    var volumesFrom by remember(prefill) { mutableStateOf(prefill?.volumesFrom.orEmpty()) }
+    var cgroupnsMode by remember(prefill) { mutableStateOf(prefill?.cgroupnsMode.orEmpty()) }
+    var cpuPeriod by remember(prefill) { mutableStateOf(prefill?.cpuPeriod.orEmpty()) }
+    var cpuQuota by remember(prefill) { mutableStateOf(prefill?.cpuQuota.orEmpty()) }
+    var cpusetCpus by remember(prefill) { mutableStateOf(prefill?.cpusetCpus.orEmpty()) }
+    var cpusetMems by remember(prefill) { mutableStateOf(prefill?.cpusetMems.orEmpty()) }
+    var blkioWeight by remember(prefill) { mutableStateOf(prefill?.blkioWeight.orEmpty()) }
+    var memorySwappiness by remember(prefill) { mutableStateOf(prefill?.memorySwappiness.orEmpty()) }
     var readOnly by remember(prefill) { mutableStateOf(prefill?.readOnly ?: false) }
     var autoRemove by remember(prefill) { mutableStateOf(prefill?.autoRemove ?: false) }
     var privileged by remember(prefill) { mutableStateOf(prefill?.privileged ?: false) }
@@ -3314,7 +3327,6 @@ private fun CreateContainerDialog(
     var networkMode by remember(prefill) { mutableStateOf(prefill?.networkMode.orEmpty()) }
     var restartPolicy by remember(prefill) { mutableStateOf(prefill?.restartPolicy.orEmpty()) }
     var restartRetries by remember(prefill) { mutableStateOf(prefill?.restartRetries.orEmpty()) }
-    var tty by remember { mutableStateOf(false) }
     var startNow by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -3326,7 +3338,7 @@ private fun CreateContainerDialog(
     val swapParsed = swapText.toLongOrNull()
     val swapValid = swapText.isBlank() || swapText == "-1" || (swapParsed != null && swapParsed >= 0L)
     val sharesValid = cpuShares.isBlank() ||
-        ((cpuShares.trim().toLongOrNull() ?: -1L) in 2L..262144L)
+        (cpuShares.trim().toLongOrNull()?.let { it == 0L || it in 2L..262144L } == true)
     val intervalValid = healthcheckInterval.isBlank() ||
         ((healthcheckInterval.trim().toIntOrNull() ?: -1) in 0..86400)
     val timeoutValid = healthcheckTimeout.isBlank() ||
@@ -3338,6 +3350,26 @@ private fun CreateContainerDialog(
     val aliasesError = runCatching { parseNetworkAliases(networkAliases) }.exceptionOrNull()?.message
     val aliasesValid = aliasesError == null
     val ipv4Valid = ipv4Address.isBlank() || isValidIpv4Address(ipv4Address)
+    val domainnameValid = isValidDomainname(domainname)
+    val macValid = isValidMacAddress(macAddress)
+    val exposeError = runCatching { parseExposePorts(exposePorts) }.exceptionOrNull()?.message
+    val exposeValid = exposeError == null
+    val volumesFromError = runCatching { parseVolumesFrom(volumesFrom) }.exceptionOrNull()?.message
+    val volumesFromValid = volumesFromError == null
+    val cpuPeriodError = runCatching { validateCpuPeriodText(cpuPeriod) }.exceptionOrNull()?.message
+    val cpuPeriodValid = cpuPeriodError == null
+    val cpuQuotaError = runCatching { validateCpuQuotaText(cpuQuota) }.exceptionOrNull()?.message
+    val cpuQuotaValid = cpuQuotaError == null
+    val cpusetCpusError = runCatching { validateCpuset(cpusetCpus, "CPU set") }.exceptionOrNull()?.message
+    val cpusetCpusValid = cpusetCpusError == null
+    val cpusetMemsError = runCatching { validateCpuset(cpusetMems, "memory node set") }.exceptionOrNull()?.message
+    val cpusetMemsValid = cpusetMemsError == null
+    val blkioWeightError = runCatching { validateBlkioWeightText(blkioWeight) }.exceptionOrNull()?.message
+    val blkioWeightValid = blkioWeightError == null
+    val swappinessError = runCatching { parseMemorySwappinessText(memorySwappiness) }.exceptionOrNull()?.message
+    val swappinessValid = swappinessError == null
+    val networkAllowsMac = networkMode != "host" && networkMode != "none" &&
+        !networkMode.startsWith("container:")
     val healthcheckHasTiming = healthcheckInterval.isNotBlank() || healthcheckTimeout.isNotBlank() ||
         healthcheckStartPeriod.isNotBlank() || healthcheckRetries.isNotBlank()
 
@@ -3464,6 +3496,9 @@ private fun CreateContainerDialog(
                                     networkAliases = ""
                                     ipv4Address = ""
                                 }
+                                if (netName == "host" || netName == "none") {
+                                    macAddress = ""
+                                }
                             },
                             label = { Text(netName, fontSize = 12.sp) },
                         )
@@ -3510,6 +3545,22 @@ private fun CreateContainerDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                if (networkAllowsMac) {
+                    OutlinedTextField(
+                        value = macAddress,
+                        onValueChange = { macAddress = it },
+                        label = { Text("MAC address (optional)") },
+                        placeholder = { Text("02:42:ac:11:00:02") },
+                        singleLine = true,
+                        isError = !macValid,
+                        supportingText = if (!macValid) {
+                            { Text("Use six colon-separated hex pairs.", fontSize = 10.sp) }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Text(
                     text = "Restart policy",
                     fontSize = 12.sp,
@@ -3538,6 +3589,10 @@ private fun CreateContainerDialog(
                     Text("Allocate TTY", fontSize = 13.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = openStdin, onCheckedChange = { openStdin = it })
+                    Text("Keep STDIN open", fontSize = 13.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = startNow, onCheckedChange = { startNow = it })
                     Text("Start after create", fontSize = 13.sp)
                 }
@@ -3546,19 +3601,59 @@ private fun CreateContainerDialog(
                     Text("Advanced options", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
                 if (showAdvanced) {
-                    OutlinedTextField(
-                        value = hostname,
-                        onValueChange = { hostname = it },
-                        label = { Text("Hostname (optional)") },
-                        singleLine = true,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = hostname,
+                            onValueChange = { hostname = it },
+                            label = { Text("Hostname") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = domainname,
+                            onValueChange = { domainname = it },
+                            label = { Text("Domain name") },
+                            placeholder = { Text("example.local") },
+                            singleLine = true,
+                            isError = !domainnameValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                     OutlinedTextField(
                         value = user,
                         onValueChange = { user = it },
                         label = { Text("User / uid:gid (optional)") },
                         placeholder = { Text("1000:1000") },
                         singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = exposePorts,
+                        onValueChange = { exposePorts = it },
+                        label = { Text("Expose ports (guest only, comma separated)") },
+                        placeholder = { Text("80, 8000-8002/udp") },
+                        isError = !exposeValid,
+                        supportingText = if (!exposeValid) {
+                            { Text(exposeError.orEmpty(), fontSize = 10.sp) }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = volumesFrom,
+                        onValueChange = { volumesFrom = it },
+                        label = { Text("Volumes from (container[:ro|rw] per line)") },
+                        placeholder = { Text("data\nbackup:ro") },
+                        isError = !volumesFromValid,
+                        supportingText = if (!volumesFromValid) {
+                            { Text(volumesFromError.orEmpty(), fontSize = 10.sp) }
+                        } else {
+                            null
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -3625,6 +3720,81 @@ private fun CreateContainerDialog(
                             placeholder = { Text("1024") },
                             singleLine = true,
                             isError = !sharesValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cpuPeriod,
+                            onValueChange = { cpuPeriod = it.filter(Char::isDigit).take(7) },
+                            label = { Text("CPU period µs") },
+                            placeholder = { Text("100000") },
+                            singleLine = true,
+                            isError = !cpuPeriodValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = cpuQuota,
+                            onValueChange = { value ->
+                                cpuQuota = if (value.trim() == "-1") "-1"
+                                else value.filter(Char::isDigit).take(8)
+                            },
+                            label = { Text("CPU quota µs") },
+                            placeholder = { Text("-1 unlimited") },
+                            singleLine = true,
+                            isError = !cpuQuotaValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = blkioWeight,
+                            onValueChange = { blkioWeight = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Block I/O weight") },
+                            placeholder = { Text("10–1000") },
+                            singleLine = true,
+                            isError = !blkioWeightValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = cpusetCpus,
+                            onValueChange = { cpusetCpus = it },
+                            label = { Text("CPUs allowed") },
+                            placeholder = { Text("0-1,4") },
+                            singleLine = true,
+                            isError = !cpusetCpusValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = cpusetMems,
+                            onValueChange = { cpusetMems = it },
+                            label = { Text("Memory nodes allowed") },
+                            placeholder = { Text("0") },
+                            singleLine = true,
+                            isError = !cpusetMemsValid,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = memorySwappiness,
+                            onValueChange = { value ->
+                                memorySwappiness = if (value.trim() == "-1") "-1"
+                                else value.filter(Char::isDigit).take(3)
+                            },
+                            label = { Text("Memory swappiness") },
+                            placeholder = { Text("-1 default, 0–100") },
+                            singleLine = true,
+                            isError = !swappinessValid,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
@@ -3789,6 +3959,20 @@ private fun CreateContainerDialog(
                         placeholder = { Text("no-new-privileges:true") },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Text(
+                        text = "Cgroup namespace",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OverflowRow(spacing = 6.dp) {
+                        listOf("" to "default", "private" to "private", "host" to "host").forEach { (value, label) ->
+                            FilterChip(
+                                selected = cgroupnsMode == value,
+                                onClick = { cgroupnsMode = value },
+                                label = { Text(label, fontSize = 12.sp) },
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = ipcMode,
                         onValueChange = { ipcMode = it },
@@ -3893,6 +4077,24 @@ private fun CreateContainerDialog(
                                 throw IllegalArgumentException(aliasesError.orEmpty())
                             }
                             if (!ipv4Valid) throw IllegalArgumentException("Invalid static IPv4 address")
+                            if (!domainnameValid) {
+                                throw IllegalArgumentException(
+                                    "Domain name must start with a letter or digit and use letters, digits, '.' or '-'"
+                                )
+                            }
+                            if (!macValid) {
+                                throw IllegalArgumentException(
+                                    "MAC address must use six colon-separated hex pairs (for example 02:42:ac:11:00:02)"
+                                )
+                            }
+                            val exposeList = parseExposePorts(exposePorts)
+                            val volumesFromList = parseVolumesFrom(volumesFrom)
+                            val parsedCpuPeriod = validateCpuPeriodText(cpuPeriod)
+                            val parsedCpuQuota = validateCpuQuotaText(cpuQuota)
+                            val normalizedCpusetCpus = validateCpuset(cpusetCpus, "CPU set")
+                            val normalizedCpusetMems = validateCpuset(cpusetMems, "memory node set")
+                            val parsedBlkioWeight = validateBlkioWeightText(blkioWeight)
+                            val parsedSwappiness = parseMemorySwappinessText(memorySwappiness)
                             if (pidsLimit.isNotBlank() && (pidsLimit.toLongOrNull() ?: 0L) <= 0L) {
                                 throw IllegalArgumentException("PIDs limit must be a positive number")
                             }
@@ -3936,12 +4138,25 @@ private fun CreateContainerDialog(
                                 .put("image", image.trim())
                                 .put("pullIfMissing", pullIfMissing)
                                 .put("tty", tty)
-                                .put("openStdin", tty)
+                                .put("openStdin", openStdin)
                             if (name.isNotBlank()) req.put("name", name.trim())
                             if (workdir.isNotBlank()) req.put("workdir", workdir.trim())
                             if (hostname.isNotBlank()) req.put("hostname", hostname.trim())
+                            if (domainname.isNotBlank()) req.put("domainname", domainname.trim())
                             if (user.isNotBlank()) req.put("user", user.trim())
                             if (networkMode.isNotBlank()) req.put("networkMode", networkMode)
+                            if (networkAllowsMac && macAddress.isNotBlank()) {
+                                req.put("macAddress", macAddress.trim())
+                            }
+                            if (exposeList.isNotEmpty()) req.put("expose", JSONArray(exposeList))
+                            if (volumesFromList.isNotEmpty()) req.put("volumesFrom", JSONArray(volumesFromList))
+                            if (cgroupnsMode.isNotBlank()) req.put("cgroupnsMode", cgroupnsMode)
+                            if (parsedCpuPeriod > 0) req.put("cpuPeriod", parsedCpuPeriod)
+                            if (parsedCpuQuota != 0L) req.put("cpuQuota", parsedCpuQuota)
+                            if (normalizedCpusetCpus.isNotEmpty()) req.put("cpusetCpus", normalizedCpusetCpus)
+                            if (normalizedCpusetMems.isNotEmpty()) req.put("cpusetMems", normalizedCpusetMems)
+                            if (parsedBlkioWeight > 0) req.put("blkioWeight", parsedBlkioWeight)
+                            if (parsedSwappiness != null) req.put("memorySwappiness", parsedSwappiness)
                             if (restartPolicy.isNotBlank()) {
                                 val policy = if (restartPolicy == "on-failure" && restartRetries.isNotBlank()) {
                                     "on-failure:${restartRetries.trim()}"

@@ -147,6 +147,19 @@ data class ContainerInfo(
     val pid: Int = 0,
     val imageId: String = "",
     val networkAliases: Map<String, List<String>> = emptyMap(),
+    val tty: Boolean = false,
+    val openStdin: Boolean = false,
+    val domainname: String = "",
+    val macAddress: String = "",
+    val exposedPorts: List<String> = emptyList(),
+    val volumesFrom: List<String> = emptyList(),
+    val cgroupnsMode: String = "",
+    val cpuPeriod: Long = 0,
+    val cpuQuota: Long = 0,
+    val cpusetCpus: String = "",
+    val cpusetMems: String = "",
+    val blkioWeight: Long = 0,
+    val memorySwappiness: Int = -1,
 ) {
     val shortId: String get() = id.take(12)
     val isRunning: Boolean get() = state == "running"
@@ -615,6 +628,19 @@ private fun parseContainer(o: JSONObject): ContainerInfo {
         pid = o.optInt("pid", 0),
         imageId = o.str("imageId"),
         networkAliases = parseStringListMap(o.optJSONObject("networkAliases")),
+        tty = o.boolVal("tty"),
+        openStdin = o.boolVal("openStdin"),
+        domainname = o.str("domainname"),
+        macAddress = o.str("macAddress"),
+        exposedPorts = o.arrayVal("exposedPorts").strings(),
+        volumesFrom = o.arrayVal("volumesFrom").strings(),
+        cgroupnsMode = o.str("cgroupnsMode"),
+        cpuPeriod = o.longVal("cpuPeriod"),
+        cpuQuota = o.longVal("cpuQuota"),
+        cpusetCpus = o.str("cpusetCpus"),
+        cpusetMems = o.str("cpusetMems"),
+        blkioWeight = o.longVal("blkioWeight"),
+        memorySwappiness = o.optInt("memorySwappiness", -1),
     )
 }
 
@@ -1109,6 +1135,9 @@ class EngineApi(val handshake: Handshake) {
         dockerfile: String = "Dockerfile",
         buildArgs: Map<String, String> = emptyMap(),
         target: String = "",
+        network: String = "",
+        extraHosts: List<String> = emptyList(),
+        shmSizeBytes: Long = 0L,
         noCache: Boolean = false,
         pull: Boolean = false,
         load: Boolean = true,
@@ -1122,6 +1151,9 @@ class EngineApi(val handshake: Handshake) {
             .put("pull", pull)
             .put("load", load)
         if (target.isNotBlank()) body.put("target", target)
+        if (network.isNotBlank()) body.put("network", network.trim())
+        if (extraHosts.isNotEmpty()) body.put("extraHosts", JSONArray(extraHosts))
+        if (shmSizeBytes > 0L) body.put("shmSizeBytes", shmSizeBytes)
         if (buildArgs.isNotEmpty()) {
             val args = JSONObject()
             for ((key, value) in buildArgs) args.put(key, value)
@@ -1223,6 +1255,12 @@ class EngineApi(val handshake: Handshake) {
         cpuShares: Long? = null,
         nanoCpus: Long? = null,
         pidsLimit: Long? = null,
+        cpuPeriod: Long? = null,
+        cpuQuota: Long? = null,
+        cpusetCpus: String? = null,
+        cpusetMems: String? = null,
+        blkioWeight: Long? = null,
+        memorySwappiness: Int? = null,
     ): ContainerInfo {
         val body = JSONObject()
         if (restartPolicy != null) body.put("restartPolicy", restartPolicy)
@@ -1232,6 +1270,12 @@ class EngineApi(val handshake: Handshake) {
         if (cpuShares != null) body.put("cpuShares", cpuShares)
         if (nanoCpus != null) body.put("nanoCpus", nanoCpus)
         if (pidsLimit != null) body.put("pidsLimit", pidsLimit)
+        if (cpuPeriod != null) body.put("cpuPeriod", cpuPeriod)
+        if (cpuQuota != null) body.put("cpuQuota", cpuQuota)
+        if (cpusetCpus != null) body.put("cpusetCpus", cpusetCpus)
+        if (cpusetMems != null) body.put("cpusetMems", cpusetMems)
+        if (blkioWeight != null) body.put("blkioWeight", blkioWeight)
+        if (memorySwappiness != null) body.put("memorySwappiness", memorySwappiness)
         val resp = JSONObject(request("POST", "/v1/containers/${seg(ref)}/update", body, timeoutMs = 60_000))
         return parseContainer(resp.getJSONObject("container"))
     }
@@ -1482,6 +1526,14 @@ class EngineApi(val handshake: Handshake) {
         JSONObject(
             request("POST", "/v1/compose/projects/${seg(name)}/stop", JSONObject(), timeoutMs = 600_000)
         ).str("output")
+
+    fun composeKill(name: String, signal: String = ""): String {
+        val body = JSONObject()
+        if (signal.isNotBlank()) body.put("signal", signal.trim())
+        return JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/kill", body, timeoutMs = 120_000)
+        ).str("output")
+    }
 
     fun composePause(name: String): String =
         JSONObject(

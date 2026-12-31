@@ -210,6 +210,19 @@ class DockerInputsTest {
             healthcheckRetries = 3,
             networks = mapOf("demo_default" to "172.20.0.2"),
             networkAliases = mapOf("demo_default" to listOf("web", "api.local")),
+            tty = true,
+            openStdin = true,
+            domainname = "example.local",
+            macAddress = "02:42:ac:11:00:02",
+            exposedPorts = listOf("80/tcp", "443/tcp"),
+            volumesFrom = listOf("data:ro", "backup"),
+            cgroupnsMode = "host",
+            cpuPeriod = 100000,
+            cpuQuota = -1,
+            cpusetCpus = "0-1",
+            cpusetMems = "0",
+            blkioWeight = 500,
+            memorySwappiness = 60,
         )
         val p = containerCreatePrefill(source)
         assertEquals("ghcr.io/example/web:2.4", p.image)
@@ -259,6 +272,19 @@ class DockerInputsTest {
         assertEquals("3", p.healthcheckRetries)
         assertEquals("web, api.local", p.networkAliases)
         assertEquals("172.20.0.2", p.ipv4Address)
+        assertEquals(true, p.tty)
+        assertEquals(true, p.openStdin)
+        assertEquals("example.local", p.domainname)
+        assertEquals("02:42:ac:11:00:02", p.macAddress)
+        assertEquals("80/tcp, 443/tcp", p.exposePorts)
+        assertEquals("data:ro\nbackup", p.volumesFrom)
+        assertEquals("host", p.cgroupnsMode)
+        assertEquals("100000", p.cpuPeriod)
+        assertEquals("-1", p.cpuQuota)
+        assertEquals("0-1", p.cpusetCpus)
+        assertEquals("0", p.cpusetMems)
+        assertEquals("500", p.blkioWeight)
+        assertEquals("60", p.memorySwappiness)
         assertEquals(true, p.hasAdvancedOptions)
     }
 
@@ -334,6 +360,27 @@ class DockerInputsTest {
 
         val blankSwap = parseContainerUpdateInputs(restartPolicy = "no", memoryMb = "128")
         assertEquals(null, blankSwap.memorySwapBytes)
+        assertEquals(0L, blankSwap.cpuPeriod)
+        assertEquals(0L, blankSwap.cpuQuota)
+        assertEquals("", blankSwap.cpusetCpus)
+        assertEquals("", blankSwap.cpusetMems)
+        assertEquals(0L, blankSwap.blkioWeight)
+        assertEquals(null, blankSwap.memorySwappiness)
+
+        val extended = parseContainerUpdateInputs(
+            cpuPeriod = "100000",
+            cpuQuota = "-1",
+            cpusetCpus = "0-1,4",
+            cpusetMems = "0",
+            blkioWeight = "500",
+            memorySwappiness = "60",
+        )
+        assertEquals(100000L, extended.cpuPeriod)
+        assertEquals(-1L, extended.cpuQuota)
+        assertEquals("0-1,4", extended.cpusetCpus)
+        assertEquals("0", extended.cpusetMems)
+        assertEquals(500L, extended.blkioWeight)
+        assertEquals(60, extended.memorySwappiness)
     }
 
     @Test
@@ -365,6 +412,55 @@ class DockerInputsTest {
         assertThrows(IllegalArgumentException::class.java) {
             parseContainerUpdateInputs(restartPolicy = "bogus")
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(cpuPeriod = "500")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(cpuPeriod = "1000001")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(cpuQuota = "500")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(blkioWeight = "5")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(blkioWeight = "1001")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(memorySwappiness = "101")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(memorySwappiness = "-2")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(cpusetCpus = "4-1")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            parseContainerUpdateInputs(cpusetMems = "cpu0")
+        }
+    }
+
+    @Test
+    fun validatesContainerNetworkAndRunOptions() {
+        assertEquals(true, isValidDomainname("example.local"))
+        assertEquals(true, isValidDomainname(""))
+        assertEquals(false, isValidDomainname("-bad"))
+        assertEquals(false, isValidDomainname("bad domain"))
+        assertEquals(true, isValidMacAddress("02:42:ac:11:00:02"))
+        assertEquals(false, isValidMacAddress("02:42:ac:11:00"))
+        assertEquals(false, isValidMacAddress("02:42:ac:11:00:zz"))
+        assertEquals(listOf("80/tcp", "53/udp", "8000/udp", "8001/udp", "8002/udp"), parseExposePorts("80, 53/udp\n8000-8002/udp"))
+        assertThrows(IllegalArgumentException::class.java) { parseExposePorts("0") }
+        assertThrows(IllegalArgumentException::class.java) { parseExposePorts("65536") }
+        assertThrows(IllegalArgumentException::class.java) { parseExposePorts("8002-8000") }
+        assertThrows(IllegalArgumentException::class.java) { parseExposePorts("80/sctp-bad") }
+        assertEquals(listOf("data:ro", "backup"), parseVolumesFrom("data:ro\n/backup\n\ndata:ro"))
+        assertThrows(IllegalArgumentException::class.java) { parseVolumesFrom("name:bad") }
+        assertThrows(IllegalArgumentException::class.java) { parseVolumesFrom("a:b:ro") }
+        assertThrows(IllegalArgumentException::class.java) { parseVolumesFrom("bad name") }
+        assertEquals("0-1,4", validateCpuset(" 0-1,4 ", "CPU set"))
+        assertThrows(IllegalArgumentException::class.java) { validateCpuset("4-1", "CPU set") }
     }
 
     @Test

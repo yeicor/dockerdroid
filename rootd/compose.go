@@ -56,6 +56,7 @@ func (b *bridge) registerComposeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/compose/projects/{name}/start", b.handleComposeStart)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/restart", b.handleComposeRestart)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/stop", b.handleComposeStop)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/kill", b.handleComposeKill)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/pause", b.handleComposePause)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/unpause", b.handleComposeUnpause)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/pull", b.handleComposePull)
@@ -788,6 +789,96 @@ func (b *bridge) handleComposeStop(w http.ResponseWriter, r *http.Request) {
 		out = "No running containers for this project."
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+func composeKillArgs(signal string) ([]string, error) {
+	normalized, err := normalizeStopSignal(signal)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"kill"}
+	if normalized != "" {
+		args = append(args, "--signal", normalized)
+	}
+	return args, nil
+}
+
+func (b *bridge) handleComposeKill(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	var req struct {
+		Signal string `json:"signal"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if errors.Is(r.Context().Err(), context.Canceled) {
+			return
+		}
+	}
+	args, err := composeKillArgs(req.Signal)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	if file != "" {
+		out, err := b.runCompose(ctx, name, file, args...)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if strings.TrimSpace(out) == "" {
+			out = "Signal sent to project " + name + " containers."
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"output": out})
+		return
+	}
+	items, err := b.composeContainers(name)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	signal, _ := normalizeStopSignal(req.Signal)
+	killed := 0
+	for _, c := range items {
+		if c.State != "running" {
+			continue
+		}
+		target := "/containers/" + url.PathEscape(c.ID) + "/kill"
+		if signal != "" {
+			target += "?signal=" + url.QueryEscape(signal)
+		}
+		if _, _, err := b.d.doJSON(30*time.Second, "POST", target, nil, nil); err != nil {
+			writeDockerErr(w, err)
+			return
+		}
+		killed++
+	}
+	out := fmt.Sprintf("Sent %s to %d running container(s) for project %s.", signalOrKill(signal), killed, name)
+	if killed == 0 {
+		out = fmt.Sprintf("No running containers to kill for project %s.", name)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+func signalOrKill(signal string) string {
+	if signal == "" {
+		return "SIGKILL"
+	}
+	return signal
 }
 
 func (b *bridge) handleComposeContainerStateAction(w http.ResponseWriter, r *http.Request, action string) {

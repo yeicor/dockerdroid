@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,6 +21,9 @@ const (
 	maxLogOptions       = 64
 	maxLogValueLen      = 4096
 	maxCpuShares        = 262144
+	maxCpuPeriod        = 1000000
+	maxBlkioWeight      = 1000
+	maxExposePorts      = 1024
 )
 
 var (
@@ -28,6 +33,8 @@ var (
 	groupAddRe          = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
 	logDriverRe         = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	networkAliasRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	macAddressRe        = regexp.MustCompile(`^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$`)
+	cpusetRe            = regexp.MustCompile(`^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$`)
 )
 
 type healthcheckRequest struct {
@@ -336,4 +343,186 @@ func mapDeviceSpecs(raw any) []string {
 		out = append(out, spec)
 	}
 	return out
+}
+
+
+func validateCpuPeriod(value int64) error {
+	if value == 0 {
+		return nil
+	}
+	if value < 1000 || value > maxCpuPeriod {
+		return fmt.Errorf("CPU period must be 0 or between 1000 and %d microseconds", maxCpuPeriod)
+	}
+	return nil
+}
+
+func validateCpuQuota(value int64) error {
+	if value == 0 || value == -1 {
+		return nil
+	}
+	if value < 1000 {
+		return fmt.Errorf("CPU quota must be 0, -1 for unlimited, or at least 1000 microseconds")
+	}
+	return nil
+}
+
+func validateBlkioWeight(value int64) error {
+	if value == 0 || (value >= 10 && value <= maxBlkioWeight) {
+		return nil
+	}
+	return fmt.Errorf("block I/O weight must be 0 or between 10 and %d", maxBlkioWeight)
+}
+
+func validateMemorySwappiness(value int64) error {
+	if value < -1 || value > 100 {
+		return fmt.Errorf("memory swappiness must be -1 (default) or between 0 and 100")
+	}
+	return nil
+}
+
+func normalizeCpuset(field, value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", nil
+	}
+	if len(trimmed) > 512 || !cpusetRe.MatchString(trimmed) {
+		return "", fmt.Errorf("%s must be a comma-separated list of numbers or ranges (for example 0-1,4)", field)
+	}
+	for _, part := range strings.Split(trimmed, ",") {
+		bounds := strings.SplitN(part, "-", 2)
+		start, err := strconv.Atoi(bounds[0])
+		if err != nil || start < 0 {
+			return "", fmt.Errorf("invalid %s value %q", field, part)
+		}
+		if len(bounds) == 2 {
+			end, err := strconv.Atoi(bounds[1])
+			if err != nil || end < start {
+				return "", fmt.Errorf("invalid %s range %q", field, part)
+			}
+		}
+	}
+	return trimmed, nil
+}
+
+func normalizeDomainname(value string) (string, error) {
+	domain := strings.TrimSpace(value)
+	if domain == "" {
+		return "", nil
+	}
+	if !hostnameRe.MatchString(domain) {
+		return "", fmt.Errorf("domain name must start with a letter or digit and use letters, digits, '.' or '-'")
+	}
+	return domain, nil
+}
+
+func normalizeMacAddress(value string) (string, error) {
+	mac := strings.TrimSpace(value)
+	if mac == "" {
+		return "", nil
+	}
+	if !macAddressRe.MatchString(mac) {
+		return "", fmt.Errorf("MAC address must use six colon-separated hex pairs (for example 02:42:ac:11:00:02)")
+	}
+	return mac, nil
+}
+
+func normalizeCgroupnsMode(value string) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(value))
+	switch mode {
+	case "", "private", "host":
+		return mode, nil
+	default:
+		return "", fmt.Errorf("cgroup namespace mode must be 'private' or 'host'")
+	}
+}
+
+func normalizeVolumesFrom(values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, raw := range values {
+		spec := strings.TrimSpace(raw)
+		if spec == "" {
+			continue
+		}
+		if strings.ContainsAny(spec, " \t\r\n\x00") {
+			return nil, fmt.Errorf("volumes-from entry %q must not contain whitespace", raw)
+		}
+		parts := strings.Split(spec, ":")
+		if len(parts) > 2 {
+			return nil, fmt.Errorf("volumes-from entry %q must be container[:ro|rw]", raw)
+		}
+		name := strings.TrimPrefix(parts[0], "/")
+		if !containerNameRe.MatchString(name) {
+			return nil, fmt.Errorf("invalid volumes-from container name %q", parts[0])
+		}
+		mode := ""
+		if len(parts) == 2 {
+			mode = strings.ToLower(strings.TrimSpace(parts[1]))
+			if mode != "ro" && mode != "rw" {
+				return nil, fmt.Errorf("volumes-from mode must be 'ro' or 'rw'")
+			}
+		}
+		normalized := name
+		if mode != "" {
+			normalized += ":" + mode
+		}
+		if seen[normalized] {
+			continue
+		}
+		seen[normalized] = true
+		out = append(out, normalized)
+	}
+	return out, nil
+}
+
+// normalizeExposeSpecs validates guest-only port specs such as "80/tcp" or
+// ranges like "8000-8002/udp" and returns the expanded Docker port keys.
+func normalizeExposeSpecs(values []string) (map[string]struct{}, []string, error) {
+	out := map[string]struct{}{}
+	total := 0
+	for _, raw := range values {
+		spec := strings.TrimSpace(raw)
+		if spec == "" {
+			continue
+		}
+		portPart := spec
+		proto := "tcp"
+		if i := strings.LastIndex(spec, "/"); i >= 0 {
+			portPart = spec[:i]
+			proto = strings.ToLower(spec[i+1:])
+			if proto != "tcp" && proto != "udp" && proto != "sctp" {
+				return nil, nil, fmt.Errorf("invalid expose protocol in %q", raw)
+			}
+		}
+		startText := portPart
+		endText := portPart
+		if i := strings.Index(portPart, "-"); i >= 0 {
+			startText = portPart[:i]
+			endText = portPart[i+1:]
+		}
+		start, err := parsePortNumber(startText, "expose")
+		if err != nil {
+			return nil, nil, err
+		}
+		end, err := parsePortNumber(endText, "expose")
+		if err != nil {
+			return nil, nil, err
+		}
+		if end < start {
+			return nil, nil, fmt.Errorf("invalid expose port range %q", raw)
+		}
+		for port := start; port <= end; port++ {
+			total++
+			if total > maxExposePorts {
+				return nil, nil, fmt.Errorf("too many exposed ports (max %d)", maxExposePorts)
+			}
+			out[fmt.Sprintf("%d/%s", port, proto)] = struct{}{}
+		}
+	}
+	keys := make([]string, 0, len(out))
+	for key := range out {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return out, keys, nil
 }

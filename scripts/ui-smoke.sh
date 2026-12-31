@@ -201,7 +201,7 @@ tap_text() {
 # overflow menu. ActionBar keeps as many actions inline as fit, so smoke tests
 # must not assume a fixed split.
 tap_action() {
-  local target="$1" timeout_s="${2:-15}" pick="${3:-bottom}"
+  local target="$1" timeout_s="${2:-15}" pick="${3:-bottom}" only_menu="${4:-}"
   local deadline=$((SECONDS + timeout_s))
   while ((SECONDS < deadline)); do
     if dump_ui; then
@@ -211,6 +211,9 @@ tap_action() {
       fi
       local menu coords
       for menu in Tools More; do
+        if [[ -n "$only_menu" && "$menu" != "$only_menu" ]]; then
+          continue
+        fi
         coords="$(find_node "$menu" contains "$pick")"
         if [[ -n "$coords" ]]; then
           # shellcheck disable=SC2086
@@ -425,6 +428,14 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Project · demo-app" 10 contains
   assert_text "Services" 10
   shot 11a_rooted_compose_detail
+  # Project-level kill sends a selectable signal to all running project containers.
+  tap_action "Kill all" 30 top
+  assert_text "Kill project containers?" 10
+  assert_text "Send SIGKILL" 5
+  shot 11a2_rooted_compose_kill_all
+  tap_text "Cancel"
+  assert_text "Project · demo-app" 10 contains
+  # Per-service signal dialog remains available from the service card overflow.
   tap_action "Kill" 30
   assert_text "Send signal" 10
   tap_text "Cancel"
@@ -467,11 +478,18 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_text "Cancel"
   assert_text "Tools" 10 contains
   # Update exposes memory reservation, swap and CPU shares alongside other limits.
-  tap_action "Update" 30
+  tap_action "Update" 30 bottom More
   assert_text "Update container limits" 10
   assert_text "Reservation MB" 5
   assert_text "Swap MB (-1 unlimited)" 5
   assert_text "CPU shares" 5
+  assert_text "CPU period µs" 5
+  assert_text "CPU quota µs" 5
+  assert_text "CPUs allowed" 5
+  adb_cmd shell input swipe 540 1700 540 800 250
+  sleep 1
+  assert_text "Block I/O weight" 5
+  assert_text "Memory swappiness" 5
   shot 11f2_rooted_container_update
   tap_text "Cancel"
   assert_text "Tools" 10 contains
@@ -506,9 +524,25 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_action "Duplicate"
   assert_text "Duplicate container" 10
   assert_text "Prefilled from" 10 contains
+  assert_text "Keep STDIN open" 5
   shot 11g_rooted_duplicate_container
   tap_text "Cancel"
   assert_text "Resources" 10
+
+  # Build image dialog exposes buildx network, extra hosts and shared memory controls.
+  tap_text "Images"
+  assert_text "Images" 10
+  tap_action "Build" 30
+  assert_text "Build image" 10
+  assert_text "Target stage" 5
+  assert_text "Network (optional)" 5
+  assert_text "Extra hosts (host:ip per line)" 5
+  assert_text "Shared memory MB (optional)" 5
+  shot 11g2_rooted_build_image
+  tap_text "Close"
+  assert_text "Images" 10
+  tap_text "Containers"
+  assert_text "Containers" 10
 
   # Volume details expose backup/restore, copy info and removal.
   tap_text "Volumes"
