@@ -240,6 +240,8 @@ fun DashboardScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var usage by remember { mutableStateOf<SystemUsage?>(null) }
     var usageError by remember { mutableStateOf<String?>(null) }
+    var usageLoading by remember { mutableStateOf(false) }
+    var usageHandshake by remember { mutableStateOf<Handshake?>(null) }
     var usageRefresh by remember { mutableStateOf(0) }
     var showPruneBuild by remember { mutableStateOf(false) }
     var pruneBuildAll by remember { mutableStateOf(false) }
@@ -268,8 +270,16 @@ fun DashboardScreen(
         if (running == null) {
             usage = null
             usageError = null
+            usageLoading = false
+            usageHandshake = null
             return@LaunchedEffect
         }
+        if (usageHandshake != running.handshake) {
+            usage = null
+            usageError = null
+            usageHandshake = running.handshake
+        }
+        usageLoading = true
         val api = EngineApi(running.handshake)
         while (isActive) {
             try {
@@ -279,18 +289,23 @@ fun DashboardScreen(
                 throw e
             } catch (e: Exception) {
                 usageError = e.message ?: e.toString()
+            } finally {
+                usageLoading = false
             }
             delay(15000)
         }
     }
 
     LaunchedEffect(status) {
+        pruneNotice = null
         val running = status as? EngineStatus.Running
         if (running == null) {
             info = null
             error = null
             return@LaunchedEffect
         }
+        info = null
+        error = null
         val api = EngineApi(running.handshake)
         while (isActive) {
             try {
@@ -393,8 +408,8 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         StatTile(
-                            label = "▶ Containers",
-                            value = "${i.runningContainers}/${i.runningContainers + i.stoppedContainers}",
+                            label = "Containers",
+                            value = "${i.runningContainers}/${i.runningContainers + i.stoppedContainers} running",
                             modifier = Modifier.weight(1f),
                             onClick = { onOpenContainers(ResourceSection.Containers) },
                         )
@@ -497,13 +512,37 @@ fun DashboardScreen(
                 }
             }
 
+            if (usage == null && usageLoading) {
+                SectionCard("Disk usage") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text(
+                            "Checking disk usage…",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
             usage?.let { u ->
                 SectionCard(
                     title = "Disk usage",
                     trailing = {
-                        SmallTag("${formatBytes(u.totalBytes)} used", AccentBlue)
+                        SmallTag(
+                            text = if (usageLoading) "Refreshing…" else "${formatBytes(u.totalBytes)} used",
+                            color = AccentBlue,
+                        )
                     },
                 ) {
+                    if (usageLoading) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -540,7 +579,8 @@ fun DashboardScreen(
                     ActionBar(
                         actions = listOf(
                             ActionItem(
-                                label = "Refresh",
+                                label = if (usageLoading) "Refreshing…" else "Refresh",
+                                enabled = !usageLoading,
                                 onClick = { usageRefresh++ },
                             ),
                             ActionItem(
@@ -769,13 +809,14 @@ fun DashboardScreen(
                         onClick = {
                             val running = status as? EngineStatus.Running
                             if (running == null) {
-                                systemPruneError = "Engine is stopped"
+                                systemPruneError = "Start the engine first"
                             } else {
                                 val doContainers = pruneContainers
                                 val doImages = pruneImages
                                 val doNetworks = pruneNetworks
                                 val doBuild = pruneBuild
                                 val doVolumes = pruneVolumes
+                                pruneNotice = null
                                 systemPruneBusy = true
                                 systemPruneError = null
                                 scope.launch {
@@ -880,8 +921,9 @@ fun DashboardScreen(
                         onClick = {
                             val running = status as? EngineStatus.Running
                             if (running == null) {
-                                pruneError = "Engine is stopped"
+                                pruneError = "Start the engine first"
                             } else {
+                                pruneNotice = null
                                 pruneBusy = true
                                 pruneError = null
                                 scope.launch {

@@ -182,6 +182,7 @@ fun SettingsScreen(
     var engineInfoError by remember { mutableStateOf<String?>(null) }
     var engineInfoLoading by remember { mutableStateOf(false) }
     var engineInfoRefresh by remember { mutableStateOf(0) }
+    var engineInfoHandshake by remember { mutableStateOf<Handshake?>(null) }
     val versionName = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
@@ -194,7 +195,13 @@ fun SettingsScreen(
             engineInfo = null
             engineInfoError = null
             engineInfoLoading = false
+            engineInfoHandshake = null
             return@LaunchedEffect
+        }
+        if (engineInfoHandshake != active.handshake) {
+            engineInfo = null
+            engineInfoError = null
+            engineInfoHandshake = active.handshake
         }
         engineInfoLoading = true
         engineInfoError = null
@@ -325,12 +332,15 @@ fun SettingsScreen(
                 onClick = {
                     val path = workspaceRoot.trim()
                     if (path.isEmpty() || !path.startsWith("/")) {
+                        message = null
                         error = "Workspace root must be an absolute path"
                     } else {
                         val dir = File(path)
                         if (!dir.exists() && !dir.mkdirs()) {
+                            message = null
                             error = "Could not create $path"
                         } else if (!dir.isDirectory) {
+                            message = null
                             error = "$path is not a directory"
                         } else {
                             workspaceRoot = dir.absolutePath
@@ -475,6 +485,8 @@ fun SettingsScreen(
                 primary = true,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
+                    message = null
+                    error = null
                     val servers = dns.split(',', ' ', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
                     AppPrefs.setDns(context, servers.joinToString(","))
                     if (running != null) {
@@ -493,6 +505,7 @@ fun SettingsScreen(
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
+                                message = null
                                 error = e.message ?: e.toString()
                             } finally {
                                 busy = false
@@ -556,9 +569,12 @@ fun SettingsScreen(
                 primary = true,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
+                    message = null
+                    error = null
                     if (running == null) {
                         error = "Start the engine before changing registry credentials"
                     } else if (registry.isBlank()) {
+                        message = null
                         error = "Registry host is required"
                     } else if (username.isBlank() && password.isBlank()) {
                         pendingAuthRemoval = registry.trim()
@@ -577,6 +593,7 @@ fun SettingsScreen(
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
+                                message = null
                                 error = e.message ?: e.toString()
                             } finally {
                                 busy = false
@@ -688,7 +705,7 @@ fun SettingsScreen(
                     actions = buildList {
                         add(
                             ActionItem(
-                                label = "Refresh",
+                                label = if (engineInfoLoading) "Refreshing…" else "Refresh",
                                 enabled = !engineInfoLoading,
                                 onClick = { engineInfoRefresh++ },
                             )
@@ -697,6 +714,7 @@ fun SettingsScreen(
                             ActionItem(
                                 label = "Copy details",
                                 color = AccentBlue,
+                                enabled = !engineInfoLoading,
                                 onClick = {
                                     copyTextToClipboard(
                                         context,
@@ -893,6 +911,7 @@ fun SettingsScreen(
                 pendingAuthRemoval = null
                 pendingAuthRemovalFromForm = false
                 if (running == null) {
+                    message = null
                     error = "Start the engine before changing registry credentials"
                 } else {
                     scope.launch {
@@ -911,6 +930,7 @@ fun SettingsScreen(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
+                            message = null
                             error = e.message ?: e.toString()
                         } finally {
                             busy = false

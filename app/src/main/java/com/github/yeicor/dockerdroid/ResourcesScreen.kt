@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,7 +114,7 @@ fun ResourcesScreen(
     val assistantReady = remember(assistantRevision) { assistantConfigured(context) }
     var assistantBusy by remember { mutableStateOf(false) }
 
-    var section by remember { mutableStateOf(ResourceSection.Containers) }
+    var section by rememberSaveable { mutableStateOf(ResourceSection.Containers) }
     var containers by remember { mutableStateOf<List<ContainerInfo>>(emptyList()) }
     var projects by remember { mutableStateOf<List<ComposeProject>>(emptyList()) }
     var volumes by remember { mutableStateOf<List<VolumeInfo>>(emptyList()) }
@@ -143,8 +144,8 @@ fun ResourcesScreen(
     var showCreateVolume by remember { mutableStateOf(false) }
     var showCreateNetwork by remember { mutableStateOf(false) }
     var connectionsFor by remember { mutableStateOf<NetworkInfo?>(null) }
-    var filterQuery by remember { mutableStateOf("") }
-    var containerFilter by remember { mutableStateOf(ContainerStateFilter.All) }
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+    var containerFilter by rememberSaveable { mutableStateOf(ContainerStateFilter.All) }
     var error by remember { mutableStateOf<String?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var busyId by remember { mutableStateOf<String?>(null) }
@@ -160,6 +161,7 @@ fun ResourcesScreen(
     var composeDownRemoveVolumes by remember { mutableStateOf(false) }
     var composeDownRemoveImages by remember { mutableStateOf("") }
     var pendingComposeBuild by remember { mutableStateOf<ComposeProject?>(null) }
+    var pendingComposeScale by remember { mutableStateOf<ComposeProject?>(null) }
     var composeBuildNoCache by remember { mutableStateOf(false) }
     var composeBuildPull by remember { mutableStateOf(false) }
     var pendingComposeDelete by remember { mutableStateOf<ComposeProject?>(null) }
@@ -184,6 +186,8 @@ fun ResourcesScreen(
         section = requested
         filterQuery = ""
         containerFilter = ContainerStateFilter.All
+        message = null
+        error = null
         AppNavigation.consumeResourceSection()
     }
 
@@ -256,11 +260,13 @@ fun ResourcesScreen(
     fun pullImageRef(rawRef: String) {
         val ref = rawRef.trim()
         if (ref.isEmpty()) {
+            message = null
             error = "Enter an image reference"
             return
         }
         val active = api
         if (active == null) {
+            message = null
             error = "Start the engine first"
             return
         }
@@ -270,6 +276,7 @@ fun ResourcesScreen(
             message = "Pulling $ref…"
             try {
                 val img = withContext(Dispatchers.IO) { active.pullImage(ref) }
+                error = null
                 message = "Pulled ${img.repoTags.firstOrNull() ?: img.shortId}"
                 refresh()
             } catch (e: CancellationException) {
@@ -289,6 +296,7 @@ fun ResourcesScreen(
         if (assistantBusy) return
         val active = api
         if (active == null) {
+            message = null
             error = "Start the engine first"
             return
         }
@@ -317,6 +325,7 @@ fun ResourcesScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val active = api
         if (active == null) {
+            message = null
             error = "Start the engine first"
             return@rememberLauncherForActivityResult
         }
@@ -331,6 +340,7 @@ fun ResourcesScreen(
                     input.use { active.loadImage(it) }
                 }
                 val loaded = result.loaded.joinToString(", ")
+                error = null
                 message = if (loaded.isNotBlank()) "Loaded $loaded" else "Image archive loaded"
                 if (result.output.isNotBlank()) {
                     outputDialog = OutputDialogData("Image load", result.output)
@@ -363,6 +373,7 @@ fun ResourcesScreen(
         if (uri == null || img == null) return@rememberLauncherForActivityResult
         val active = api
         if (active == null) {
+            message = null
             error = "Start the engine first"
             return@rememberLauncherForActivityResult
         }
@@ -378,6 +389,7 @@ fun ResourcesScreen(
                     output.use { active.saveImage(ref, it) }
                 }
                 val destination = displayNameForUri(context, uri) ?: "selected file"
+                error = null
                 message = "Saved $ref to $destination"
                 refresh()
             } catch (e: CancellationException) {
@@ -422,13 +434,19 @@ fun ResourcesScreen(
         shellFor = c
     }
 
-    fun runContainerAction(c: ContainerInfo, block: suspend (EngineApi) -> Unit) {
+    fun runContainerAction(
+        c: ContainerInfo,
+        successMessage: String,
+        block: suspend (EngineApi) -> Unit,
+    ) {
         if (api == null) return
         scope.launch {
             busyId = c.id
             error = null
+            message = null
             try {
                 withContext(Dispatchers.IO) { block(api) }
+                message = successMessage
                 refresh()
             } catch (e: CancellationException) {
                 throw e
@@ -449,8 +467,10 @@ fun ResourcesScreen(
         scope.launch {
             busyProject = project.name
             error = null
+            message = null
             try {
                 val output = withContext(Dispatchers.IO) { block(api) }
+                error = null
                 outputDialog = OutputDialogData(
                     title = "Compose · ${project.name}",
                     text = output.ifBlank { successFallback },
@@ -704,6 +724,7 @@ fun ResourcesScreen(
                                 filterQuery = ""
                                 containerFilter = ContainerStateFilter.All
                                 message = null
+                                error = null
                             },
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -711,7 +732,7 @@ fun ResourcesScreen(
                 ) {
                     Icon(
                         painter = painterResource(item.iconRes),
-                        contentDescription = item.label,
+                        contentDescription = null,
                         tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
@@ -1108,7 +1129,7 @@ fun ResourcesScreen(
                                             )
                                             add(
                                                 ActionItem(
-                                                    label = "Save",
+                                                    label = "Save tar",
                                                     color = AccentBlue,
                                                     enabled = !imageTransferBusy && !imageRemoveBusy,
                                                     onClick = {
@@ -1292,7 +1313,9 @@ fun ResourcesScreen(
                                                         color = OkGreen,
                                                         enabled = busyId == null,
                                                         onClick = {
-                                                            runContainerAction(c) { it.startContainer(c.id) }
+                                                            runContainerAction(c, "Started ${c.name}") {
+                                                                it.startContainer(c.id)
+                                                            }
                                                         },
                                                     )
                                                 )
@@ -1304,7 +1327,7 @@ fun ResourcesScreen(
                                                         color = WarnAmber,
                                                         enabled = busyId == null,
                                                         onClick = {
-                                                            runContainerAction(c) {
+                                                            runContainerAction(c, "Stopped ${c.name}") {
                                                                 it.stopContainer(c.id, stopTimeoutFor(c))
                                                             }
                                                         },
@@ -1318,7 +1341,9 @@ fun ResourcesScreen(
                                                         color = OkGreen,
                                                         enabled = busyId == null,
                                                         onClick = {
-                                                            runContainerAction(c) { it.unpauseContainer(c.id) }
+                                                            runContainerAction(c, "Unpaused ${c.name}") {
+                                                                it.unpauseContainer(c.id)
+                                                            }
                                                         },
                                                     )
                                                 )
@@ -1330,6 +1355,17 @@ fun ResourcesScreen(
                                                     onClick = { openLogs(c) },
                                                 )
                                             )
+                                            add(
+                                                ActionItem(
+                                                    label = "Details",
+                                                    color = AccentBlue,
+                                                    enabled = busyId == null,
+                                                    onClick = {
+                                                        detailInspect = null
+                                                        detailFor = c
+                                                    },
+                                                )
+                                            )
                                         },
                                         overflow = buildList {
                                             if (c.isRunning) {
@@ -1339,7 +1375,9 @@ fun ResourcesScreen(
                                                         color = WarnAmber,
                                                         enabled = busyId == null,
                                                         onClick = {
-                                                            runContainerAction(c) { it.pauseContainer(c.id) }
+                                                            runContainerAction(c, "Paused ${c.name}") {
+                                                                it.pauseContainer(c.id)
+                                                            }
                                                         },
                                                     )
                                                 )
@@ -1350,23 +1388,13 @@ fun ResourcesScreen(
                                                         label = "Restart",
                                                         enabled = busyId == null,
                                                         onClick = {
-                                                            runContainerAction(c) {
+                                                            runContainerAction(c, "Restarted ${c.name}") {
                                                                 it.restartContainer(c.id, stopTimeoutFor(c))
                                                             }
                                                         },
                                                     )
                                                 )
                                             }
-                                            add(
-                                                ActionItem(
-                                                    label = "Details",
-                                                    enabled = busyId == null,
-                                                    onClick = {
-                                                        detailInspect = null
-                                                        detailFor = c
-                                                    },
-                                                )
-                                            )
                                             if (c.isRunning && openablePorts.isNotEmpty()) {
                                                 add(
                                                     ActionItem(
@@ -1656,6 +1684,14 @@ fun ResourcesScreen(
                                                                 it.composeUp(project.name, pull = true)
                                                             }
                                                         },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
+                                                        label = "Scale",
+                                                        color = AccentBlue,
+                                                        enabled = busyProject == null,
+                                                        onClick = { pendingComposeScale = project },
                                                     )
                                                 )
                                             }
@@ -2044,7 +2080,7 @@ fun ResourcesScreen(
                                         overflow = buildList {
                                             add(
                                                 ActionItem(
-                                                    label = "Manage",
+                                                    label = "Manage connections",
                                                     color = AccentBlue,
                                                     enabled = busyNetwork == null,
                                                     onClick = { connectionsFor = network },
@@ -2306,7 +2342,7 @@ fun ResourcesScreen(
                         val active = api
                         if (active == null) {
                             pendingImageRemove = null
-                            error = "Engine is stopped"
+                            error = "Start the engine first"
                             message = null
                         } else {
                             imageRemoveBusy = true
@@ -2319,13 +2355,13 @@ fun ResourcesScreen(
                                         active.removeImages(listOf(ref), force = force)
                                     }
                                     pendingImageRemove = null
+                                    error = null
                                     message = "Removed ${removed.joinToString(", ").ifBlank { img.displayName }}"
                                     refresh()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
                                     imageRemoveError = e.message ?: e.toString()
-                                    error = e.message ?: e.toString()
                                     message = null
                                 } finally {
                                     imageRemoveBusy = false
@@ -2352,10 +2388,12 @@ fun ResourcesScreen(
                 createSeed = ""
                 createFrom = null
             },
-            onCreated = {
+            onCreated = { createdName ->
                 showCreate = false
                 createSeed = ""
                 createFrom = null
+                error = null
+                message = "Created container '$createdName'"
                 refresh()
             },
         )
@@ -2365,8 +2403,10 @@ fun ResourcesScreen(
         CreateVolumeDialog(
             api = api,
             onDismiss = { showCreateVolume = false },
-            onCreated = {
+            onCreated = { createdName ->
                 showCreateVolume = false
+                error = null
+                message = "Created volume '$createdName'"
                 refresh()
             },
         )
@@ -2376,8 +2416,10 @@ fun ResourcesScreen(
         CreateNetworkDialog(
             api = api,
             onDismiss = { showCreateNetwork = false },
-            onCreated = {
+            onCreated = { createdName ->
                 showCreateNetwork = false
+                error = null
+                message = "Created network '$createdName'"
                 refresh()
             },
         )
@@ -2931,6 +2973,32 @@ fun ResourcesScreen(
         )
     }
 
+    pendingComposeScale?.let { project ->
+        val related = containers.filter { it.composeProject == project.name }
+        val services = (project.services + related.map { it.composeService })
+            .filter { it.isNotBlank() }
+            .distinct()
+        val currentReplicas = related
+            .map { it.composeService }
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+        ComposeScaleDialog(
+            projectName = project.name,
+            services = services,
+            initialService = services.firstOrNull().orEmpty(),
+            currentReplicas = currentReplicas,
+            enabled = busyProject == null,
+            onDismiss = { pendingComposeScale = null },
+            onScale = { service, replicas ->
+                pendingComposeScale = null
+                runComposeAction(project, "Scaled ${project.name}/$service to $replicas.") {
+                    it.composeScale(project.name, service, replicas)
+                }
+            },
+        )
+    }
+
     pendingComposeBuild?.let { project ->
         CompactDialog(
             onDismissRequest = { pendingComposeBuild = null },
@@ -2978,13 +3046,17 @@ fun ResourcesScreen(
             onConfirm = {
                 pendingComposeDelete = null
                 if (api == null) {
-                    error = "Engine is stopped"
+                    message = null
+                    error = "Start the engine first"
                 } else {
                     scope.launch {
                         busyProject = project.name
                         error = null
+                        message = null
                         try {
                             withContext(Dispatchers.IO) { api.deleteComposeProject(project.name) }
+                            error = null
+                            message = "Deleted compose file for ${project.name}"
                             refresh()
                         } catch (e: CancellationException) {
                             throw e
@@ -3028,15 +3100,18 @@ fun ResourcesScreen(
                         val force = pendingVolumeForce
                         pendingVolumeRemove = null
                         if (api == null) {
-                            error = "Engine is stopped"
+                            message = null
+                            error = "Start the engine first"
                         } else {
                             scope.launch {
                                 busyVolume = volume.name
                                 error = null
+                                message = null
                                 try {
                                     withContext(Dispatchers.IO) {
                                         api.removeVolume(volume.name, force = force)
                                     }
+                                    error = null
                                     message = "Removed volume ${volume.name}"
                                     refresh()
                                 } catch (e: CancellationException) {
@@ -3066,13 +3141,17 @@ fun ResourcesScreen(
             onConfirm = {
                 pendingNetworkRemove = null
                 if (api == null) {
-                    error = "Engine is stopped"
+                    message = null
+                    error = "Start the engine first"
                 } else {
                     scope.launch {
                         busyNetwork = network.name
                         error = null
+                        message = null
                         try {
                             withContext(Dispatchers.IO) { api.removeNetwork(network.name) }
+                            error = null
+                            message = "Removed network ${network.name}"
                             refresh()
                         } catch (e: CancellationException) {
                             throw e
@@ -3096,7 +3175,7 @@ fun ResourcesScreen(
             onConfirm = {
                 confirmPruneVolumes = false
                 if (api == null) {
-                    error = "Engine is stopped"
+                    error = "Start the engine first"
                 } else {
                     scope.launch {
                         busyVolume = "*"
@@ -3219,7 +3298,7 @@ fun ResourcesScreen(
             onConfirm = {
                 confirmPruneNetworks = false
                 if (api == null) {
-                    error = "Engine is stopped"
+                    error = "Start the engine first"
                 } else {
                     scope.launch {
                         busyNetwork = "*"
@@ -3256,7 +3335,7 @@ fun ResourcesScreen(
             onConfirm = {
                 confirmPruneContainers = false
                 if (api == null) {
-                    error = "Engine is stopped"
+                    error = "Start the engine first"
                 } else {
                     scope.launch {
                         busyId = "*"
@@ -3292,7 +3371,7 @@ private fun CreateContainerDialog(
     initialImage: String = "",
     initialContainer: ContainerInfo? = null,
     onDismiss: () -> Unit,
-    onCreated: () -> Unit,
+    onCreated: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val prefill = remember(initialContainer?.id, initialContainer?.name, initialImage) {
@@ -4386,11 +4465,12 @@ private fun CreateContainerDialog(
                                 req.put("overrideCmd", true)
                                 req.put("cmd", JSONArray(commandTokens))
                             }
-                            withContext(Dispatchers.IO) {
+                            val createdName = withContext(Dispatchers.IO) {
                                 val c = api.createContainer(req)
                                 if (startNow) api.startContainer(c.id)
+                                c.name
                             }
-                            onCreated()
+                            onCreated(createdName.ifBlank { name.trim().ifBlank { image.trim() } })
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -4400,7 +4480,7 @@ private fun CreateContainerDialog(
                         }
                     }
                 },
-            ) { Text(if (busy) "Working…" else "Create") }
+            ) { Text(if (busy) "Creating…" else "Create") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
@@ -4412,7 +4492,7 @@ private fun CreateContainerDialog(
 private fun CreateVolumeDialog(
     api: EngineApi,
     onDismiss: () -> Unit,
-    onCreated: () -> Unit,
+    onCreated: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
@@ -4499,7 +4579,7 @@ private fun CreateVolumeDialog(
                                     labels = labelMap,
                                 )
                             }
-                            onCreated()
+                            onCreated(trimmedName)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -4509,7 +4589,7 @@ private fun CreateVolumeDialog(
                         }
                     }
                 },
-            ) { Text(if (busy) "Working…" else "Create") }
+            ) { Text(if (busy) "Creating…" else "Create") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
@@ -4521,7 +4601,7 @@ private fun CreateVolumeDialog(
 private fun CreateNetworkDialog(
     api: EngineApi,
     onDismiss: () -> Unit,
-    onCreated: () -> Unit,
+    onCreated: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
@@ -4679,7 +4759,7 @@ private fun CreateNetworkDialog(
                                     labels = labelMap,
                                 )
                             }
-                            onCreated()
+                            onCreated(trimmedName)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -4689,7 +4769,7 @@ private fun CreateNetworkDialog(
                         }
                     }
                 },
-            ) { Text(if (busy) "Working…" else "Create") }
+            ) { Text(if (busy) "Creating…" else "Create") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }

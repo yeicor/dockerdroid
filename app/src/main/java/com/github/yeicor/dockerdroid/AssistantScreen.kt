@@ -76,6 +76,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var settingsMessage by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmReprovision by remember { mutableStateOf(false) }
     var confirmUpdate by remember { mutableStateOf(false) }
@@ -124,21 +125,23 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
         workspace = AppPrefs.assistantWorkspace(context, selected)
     }
 
-    fun selectProvider(selected: AssistantProvider) {
-        if (selected == provider) return
-        AppPrefs.setAssistantProvider(context, selected)
-        AssistantState.notifyChanged()
-        loadProviderFields(selected)
-        message = null
-        error = null
-        confirmUpdate = false
-    }
-
     fun persist() {
         val current = AssistantPresets.forProvider(provider) ?: return
         AppPrefs.setAssistantImage(context, current.provider, image)
         AppPrefs.setAssistantName(context, current.provider, name)
         AppPrefs.setAssistantWorkspace(context, current.provider, workspace)
+    }
+
+    fun selectProvider(selected: AssistantProvider) {
+        if (selected == provider) return
+        persist()
+        AppPrefs.setAssistantProvider(context, selected)
+        AssistantState.notifyChanged()
+        loadProviderFields(selected)
+        message = null
+        error = null
+        settingsMessage = null
+        confirmUpdate = false
     }
 
     fun launchTask(block: suspend (EngineApi) -> Unit) {
@@ -274,6 +277,13 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             )
         }
 
+        message?.let {
+            NoticeBanner(it, OkGreen)
+        }
+        error?.let {
+            NoticeBanner(it, ErrRed)
+        }
+
         SectionCard("Provider") {
             AdaptiveActions(
                 actions = AssistantPresets.selectable.map { item ->
@@ -403,32 +413,35 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 if (busy) {
                     LinearProgressSpinnerRow()
                 }
-                message?.let {
-                    NoticeBanner(it, OkGreen)
-                }
-                error?.let {
-                    NoticeBanner(it, ErrRed)
-                }
             }
 
             SectionCard(title = "${basePreset.provider.label} settings") {
                 OutlinedTextField(
                     value = image,
-                    onValueChange = { image = it },
+                    onValueChange = {
+                        image = it
+                        settingsMessage = null
+                    },
                     label = { Text("Image") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = {
+                        name = it
+                        settingsMessage = null
+                    },
                     label = { Text("Container name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = workspace,
-                    onValueChange = { workspace = it },
+                    onValueChange = {
+                        workspace = it
+                        settingsMessage = null
+                    },
                     label = { Text("Default workspace path") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -440,10 +453,14 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         persist()
-                        message = "Saved ${basePreset.provider.label} settings"
+                        message = null
                         error = null
+                        settingsMessage = "Saved ${basePreset.provider.label} settings"
                     },
                 )
+                settingsMessage?.let {
+                    NoticeBanner(it, OkGreen)
+                }
             }
 
             if (basePreset.provider == AssistantProvider.OPENCODE && AppPrefs.developerMode(context)) {
@@ -808,6 +825,7 @@ private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit)
     var sessionMessage by remember { mutableStateOf<String?>(null) }
     var sessionError by remember { mutableStateOf<String?>(null) }
     var sessionBusy by remember { mutableStateOf(false) }
+    var confirmDisableForget by remember { mutableStateOf(false) }
 
     LaunchedEffect(status) {
         val active = status as? EngineStatus.Running
@@ -843,6 +861,63 @@ private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit)
         secureEnabled -> (secureStatus?.state?.ifBlank { "starting" } ?: "starting") to WarnAmber
         secureStatus?.configured == true -> "disabled" to DimText
         else -> "off" to DimText
+    }
+
+    fun disableAndForget() {
+        val api = running?.let { EngineApi(it.handshake) }
+        if (api == null) {
+            sessionMessage = null
+            sessionError = "Start the engine first"
+            return
+        }
+        val port = securePort.trim().toIntOrNull() ?: AppPrefs.secureSessionProxyPort(context)
+        val containerName = AppPrefs.openCodeName(context)
+        val workflowName = secureWorkflow.trim().ifBlank { "session.yml" }
+        val gitRef = secureRef.trim().ifBlank { "main" }
+        scope.launch {
+            sessionBusy = true
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    api.configureSecureSession(
+                        enabled = false,
+                        repository = secureRepo.trim(),
+                        workflow = workflowName,
+                        ref = gitRef,
+                        container = containerName,
+                        proxyPort = port,
+                        clearCredentials = true,
+                    )
+                }
+                secureStatus = result
+                secureEnabled = false
+                secureToken = ""
+                secureVaultKey = ""
+                AppPrefs.setSecureSessionEnabled(context, false)
+                sessionMessage = "Disabled; credentials cleared"
+                sessionError = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                sessionMessage = null
+                sessionError = e.message ?: e.toString()
+            } finally {
+                sessionBusy = false
+            }
+        }
+    }
+
+    if (confirmDisableForget) {
+        ConfirmActionDialog(
+            title = "Disable & forget dev session?",
+            message = "Disables the dev session and clears the saved GitHub token and vault key. " +
+                "The proxy and session are removed; this cannot be undone.",
+            confirmLabel = "Disable & forget",
+            onDismiss = { confirmDisableForget = false },
+            onConfirm = {
+                confirmDisableForget = false
+                disableAndForget()
+            },
+        )
     }
 
     CollapsibleCard(
@@ -995,6 +1070,7 @@ private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit)
                                         } catch (e: CancellationException) {
                                             throw e
                                         } catch (e: Exception) {
+                                            sessionMessage = null
                                             sessionError = e.message ?: e.toString()
                                         } finally {
                                             sessionBusy = false
@@ -1030,6 +1106,7 @@ private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit)
                     onClick = {
                         val api = running?.let { EngineApi(it.handshake) }
                         if (api == null) {
+                            sessionMessage = null
                             sessionError = "Start the engine first"
                         } else {
                             scope.launch {
@@ -1042,6 +1119,7 @@ private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
+                                    sessionMessage = null
                                     sessionError = e.message ?: e.toString()
                                 } finally {
                                     sessionBusy = false
@@ -1052,48 +1130,10 @@ private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit)
                 ),
                 ActionItem(
                     label = "Disable & forget",
+                    color = ErrRed,
                     enabled = !sessionBusy && running != null,
                     primary = false,
-                    onClick = {
-                        val api = running?.let { EngineApi(it.handshake) }
-                        if (api == null) {
-                            sessionError = "Start the engine first"
-                        } else {
-                            val port = securePort.trim().toIntOrNull() ?: AppPrefs.secureSessionProxyPort(context)
-                            val containerName = AppPrefs.openCodeName(context)
-                            val workflowName = secureWorkflow.trim().ifBlank { "session.yml" }
-                            val gitRef = secureRef.trim().ifBlank { "main" }
-                            scope.launch {
-                                sessionBusy = true
-                                try {
-                                    val result = withContext(Dispatchers.IO) {
-                                        api.configureSecureSession(
-                                            enabled = false,
-                                            repository = secureRepo.trim(),
-                                            workflow = workflowName,
-                                            ref = gitRef,
-                                            container = containerName,
-                                            proxyPort = port,
-                                            clearCredentials = true,
-                                        )
-                                    }
-                                    secureStatus = result
-                                    secureEnabled = false
-                                    secureToken = ""
-                                    secureVaultKey = ""
-                                    AppPrefs.setSecureSessionEnabled(context, false)
-                                    sessionMessage = "Disabled; credentials cleared"
-                                    sessionError = null
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    sessionError = e.message ?: e.toString()
-                                } finally {
-                                    sessionBusy = false
-                                }
-                            }
-                        }
-                    },
+                    onClick = { confirmDisableForget = true },
                 ),
             ),
             maxPerRow = 2,

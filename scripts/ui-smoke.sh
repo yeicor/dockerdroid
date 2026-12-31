@@ -216,6 +216,15 @@ reveal_text() {
   return 1
 }
 
+assert_reveal_text() {
+  local target="$1" mode="${2:-exact}"
+  if ! reveal_text "$target" "$mode"; then
+    echo "error: expected UI text not found after scrolling: $target" >&2
+    shot "failure_missing_${target//[^A-Za-z0-9_-]/_}" || true
+    exit 1
+  fi
+}
+
 tap_text() {
   local target="$1" timeout_s="${2:-15}" mode="${3:-exact}" pick="${4:-bottom}"
   local deadline=$((SECONDS + timeout_s))
@@ -272,8 +281,10 @@ tap_action() {
               return 0
             fi
           done
-          # Close this menu before trying another overflow bar.
-          adb_cmd shell input keyevent 4
+          # Close this menu before trying another overflow bar. Tap a safe
+          # left margin instead of Back so a missed popup can never exit the
+          # activity or navigate away from the current screen.
+          adb_cmd shell input tap 20 1500
           sleep 1
           dump_ui || true
         fi
@@ -314,7 +325,7 @@ assert_text "Resources" 10
 shot 01_engine
 tap_text "Settings"
 assert_text "Settings" 10
-reveal_text "Engine details" contains
+assert_reveal_text "Engine details" contains
 tap_text "Engine details" 10 contains
 assert_text "Live log" 10
 tap_text "Open"
@@ -362,7 +373,7 @@ fi
 shot 04_terminal
 tap_text "Settings"
 assert_text "Settings" 10
-reveal_text "Engine details" contains
+assert_reveal_text "Engine details" contains
 tap_text "Engine details" 10 contains
 tap_text "Open"
 assert_text "logs · Engine" 30
@@ -405,7 +416,7 @@ if [[ "$ROOTED" == "1" ]]; then
   # Settings registry credentials hide secrets and removal asks for confirmation.
   tap_text "Settings"
   assert_text "Settings" 10
-  reveal_text "Registry auth" contains
+  assert_reveal_text "Registry auth" contains
   tap_text "Registry auth" 10 contains
   assert_text "ghcr.io" 10 contains
   assert_text "demo-user" 5 contains
@@ -433,12 +444,12 @@ if [[ "$ROOTED" == "1" ]]; then
   if ! reveal_text "Dev session" contains; then
     tap_text "Settings"
     assert_text "Settings" 10
-    reveal_text "About" contains
+    assert_reveal_text "About" contains
     tap_text "About" 10 contains
-    wait_for_text "Version" 5 contains
-    # The About card can leave Version at the very bottom of the scrolling
-    # viewport, overlapping the bottom navigation touch area. Scroll it up
-    # before tapping the clickable version row seven times.
+    sleep 1
+    # Wait for the expanded About content (scrolling if needed) before moving
+    # the clickable version row clear of the bottom navigation touch area.
+    assert_scrolled_text "Version" 20 contains
     adb_cmd shell input swipe 540 1900 540 900 250
     sleep 1
     if dump_ui && coords="$(find_node "Version" contains)"; then
@@ -450,13 +461,13 @@ if [[ "$ROOTED" == "1" ]]; then
     fi
     tap_text "Assistant"
     assert_text "Assistant" 10
-    reveal_text "Dev session" contains
+    assert_reveal_text "Dev session" contains
   fi
   if ! dump_ui || [[ -z "$(find_node "Repository")" ]]; then
     tap_text "Dev session" 10 contains
     sleep 1
   fi
-  reveal_text "Logs"
+  assert_reveal_text "Logs"
   shot 09_dev_session
   tap_text "Logs"
   assert_text "logs · Dev session" 20
@@ -511,7 +522,17 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_text "Cancel"
   assert_text "Project · demo-app" 10 contains
   tap_text "Close"
+  wait_for_no_text "Project · demo-app" 10 contains
   assert_text "Resources" 10
+  # Compose cards expose Scale directly alongside the project detail dialog.
+  tap_action "Scale" 30 top More
+  assert_text "Scale service" 10
+  assert_text "Replicas (0" 5 contains
+  assert_text "Currently" 5 contains
+  shot 11a3_rooted_compose_scale
+  tap_text "Cancel"
+  wait_for_no_text "Scale service" 10
+  assert_text "demo-app" 10
   tap_text "Containers"
   sleep 2
   assert_text "All (" 10 contains
@@ -554,10 +575,8 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "CPU period µs" 5
   assert_text "CPU quota µs" 5
   assert_text "CPUs allowed" 5
-  adb_cmd shell input swipe 540 1700 540 800 250
-  sleep 1
-  assert_text "Block I/O weight" 5
-  assert_text "Memory swappiness" 5
+  assert_scrolled_text "Block I/O weight" 15
+  assert_scrolled_text "Memory swappiness" 10
   shot 11f2_rooted_container_update
   tap_text "Cancel"
   wait_for_no_text "Update container limits" 10

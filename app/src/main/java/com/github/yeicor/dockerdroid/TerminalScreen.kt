@@ -52,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -304,6 +306,7 @@ fun TerminalScreen(active: Boolean = true) {
                                         }
                                         Box(
                                             modifier = Modifier
+                                                .semantics { contentDescription = "Close tab ${tab.label}" }
                                                 .clickable { TerminalController.closeTab(tab.id) }
                                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                                             contentAlignment = Alignment.Center,
@@ -347,11 +350,13 @@ fun TerminalScreen(active: Boolean = true) {
                         CompactAction(
                             text = "A-",
                             enabled = fontSize > AppPrefs.MIN_TERMINAL_FONT_SIZE,
+                            modifier = Modifier.semantics { contentDescription = "Decrease font size" },
                             onClick = { applyTerminalFontSize(fontSize - 1) },
                         )
                         CompactAction(
                             text = "A+",
                             enabled = fontSize < AppPrefs.MAX_TERMINAL_FONT_SIZE,
+                            modifier = Modifier.semantics { contentDescription = "Increase font size" },
                             onClick = { applyTerminalFontSize(fontSize + 1) },
                         )
                         when (active.kind) {
@@ -449,7 +454,7 @@ fun TerminalScreen(active: Boolean = true) {
                                     )
                                     if (active.log?.kind != TerminalLogKind.ENGINE) {
                                         MenuActionItem(
-                                            text = if (active.timestamps) "Timestamps on" else "Timestamps",
+                                            text = if (active.timestamps) "Hide timestamps" else "Show timestamps",
                                             onClick = {
                                                 dismiss()
                                                 webViewRef?.evaluateJavascript(

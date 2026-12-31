@@ -841,7 +841,7 @@ fun ContainerDetailDialog(
         if (uri == null) return@rememberLauncherForActivityResult
         val engine = api
         if (engine == null) {
-            actionError = "Engine is stopped"
+            actionError = "Start the engine first"
             return@rememberLauncherForActivityResult
         }
         scope.launch {
@@ -871,7 +871,7 @@ fun ContainerDetailDialog(
         block: suspend (EngineApi) -> Unit,
     ) {
         if (api == null) {
-            actionError = "Engine is stopped"
+            actionError = "Start the engine first"
             return
         }
         scope.launch {
@@ -2003,7 +2003,6 @@ fun ComposeProjectDetailDialog(
     var upForceRecreate by remember(project.name) { mutableStateOf(false) }
     var showScale by remember(project.name) { mutableStateOf(false) }
     var scaleService by remember(project.name) { mutableStateOf("") }
-    var scaleReplicas by remember(project.name) { mutableStateOf("1") }
     var portChooserFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
     var execFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
     var killFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
@@ -2250,7 +2249,6 @@ fun ComposeProjectDetailDialog(
                                     scaleService = sortedContainers.firstOrNull { it.composeService.isNotBlank() }
                                         ?.composeService
                                         ?: project.services.firstOrNull().orEmpty()
-                                    scaleReplicas = "1"
                                     showScale = true
                                 },
                             ))
@@ -2566,7 +2564,7 @@ fun ComposeProjectDetailDialog(
                                         ))
                                         if (openablePorts.isNotEmpty()) {
                                             add(ActionItem(
-                                                label = "Open",
+                                                label = "Open port",
                                                 color = AccentBlue,
                                                 enabled = busy == null,
                                                 onClick = {
@@ -2869,65 +2867,123 @@ fun ComposeProjectDetailDialog(
         val services = (project.services + sortedContainers.map { it.composeService })
             .filter { it.isNotBlank() }
             .distinct()
-        val parsedReplicas = scaleReplicas.trim().toIntOrNull()
-        CompactDialog(
-            onDismissRequest = { showScale = false },
-            title = { Text("Scale service", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (services.isNotEmpty()) {
-                        OverflowRow(spacing = 5.dp) {
-                            services.forEach { service ->
-                                FilterChip(
-                                    selected = scaleService == service,
-                                    onClick = { scaleService = service },
-                                    label = { Text(service, fontSize = 11.sp) },
-                                )
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = scaleService,
-                        onValueChange = { scaleService = it },
-                        label = { Text("Service") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = scaleReplicas,
-                        onValueChange = {
-                            scaleReplicas = it.filter(Char::isDigit).take(2)
-                        },
-                        label = { Text("Replicas (0–64)") },
-                        singleLine = true,
-                        isError = parsedReplicas == null || parsedReplicas !in 0..64,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        "Uses docker compose scale; other services are left untouched.",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        val currentReplicas = sortedContainers
+            .map { it.composeService }
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+        ComposeScaleDialog(
+            projectName = project.name,
+            services = services,
+            initialService = scaleService,
+            currentReplicas = currentReplicas,
+            enabled = busy == null,
+            onDismiss = { showScale = false },
+            onScale = { service, replicas ->
+                showScale = false
+                runProjectAction("scale", "Scaled ${project.name}/$service to $replicas.") {
+                    api.composeScale(project.name, service, replicas)
                 }
-            },
-            confirmButton = {
-                Button(
-                    enabled = busy == null && scaleService.isNotBlank() &&
-                        parsedReplicas != null && parsedReplicas in 0..64,
-                    onClick = {
-                        val service = scaleService.trim()
-                        val replicas = parsedReplicas ?: return@Button
-                        showScale = false
-                        runProjectAction("scale", "Scaled ${project.name}/$service to $replicas.") {
-                            api.composeScale(project.name, service, replicas)
-                        }
-                    },
-                ) { Text("Scale") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showScale = false }) { Text("Cancel") }
             },
         )
     }
 
+}
+
+private val composeScaleServiceRegex = Regex("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+@Composable
+fun ComposeScaleDialog(
+    projectName: String,
+    services: List<String>,
+    initialService: String,
+    currentReplicas: Map<String, Int>,
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+    onScale: (String, Int) -> Unit,
+) {
+    val availableServices = remember(services) {
+        services.filter { it.isNotBlank() }.distinct()
+    }
+    fun replicasFor(service: String): String =
+        (currentReplicas[service] ?: 0).takeIf { it > 0 }?.toString() ?: "1"
+    var service by remember(projectName, initialService) { mutableStateOf(initialService) }
+    var replicas by remember(projectName, initialService) { mutableStateOf(replicasFor(initialService)) }
+    val trimmedService = service.trim()
+    val serviceValid = composeScaleServiceRegex.matches(trimmedService)
+    val parsedReplicas = replicas.trim().toIntOrNull()
+    val replicasValid = parsedReplicas != null && parsedReplicas in 0..64
+    val currentCount = currentReplicas[trimmedService]
+
+    CompactDialog(
+        onDismissRequest = { if (enabled) onDismiss() },
+        title = { Text("Scale service", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (availableServices.isNotEmpty()) {
+                    OverflowRow(spacing = 5.dp) {
+                        availableServices.forEach { item ->
+                            FilterChip(
+                                selected = service == item,
+                                onClick = {
+                                    service = item
+                                    replicas = replicasFor(item)
+                                },
+                                label = { Text(item, fontSize = 11.sp) },
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = service,
+                    onValueChange = { service = it },
+                    label = { Text("Service") },
+                    singleLine = true,
+                    enabled = enabled,
+                    isError = service.isNotEmpty() && !serviceValid,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (service.isNotEmpty() && !serviceValid) {
+                    Text(
+                        "Start with a letter or digit; use letters, digits, '.', '-' or '_'.",
+                        fontSize = 11.sp,
+                        color = ErrRed,
+                    )
+                }
+                OutlinedTextField(
+                    value = replicas,
+                    onValueChange = { replicas = it.filter(Char::isDigit).take(2) },
+                    label = { Text("Replicas (0–64)") },
+                    singleLine = true,
+                    enabled = enabled,
+                    isError = !replicasValid,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (currentCount != null && serviceValid) {
+                    Text(
+                        "Currently $currentCount container${if (currentCount == 1) "" else "s"} for this service.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    "Uses docker compose scale; other services are left untouched.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = enabled && serviceValid && replicasValid,
+                onClick = {
+                    val target = parsedReplicas ?: return@Button
+                    onScale(trimmedService, target)
+                },
+            ) { Text("Scale") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = enabled) { Text("Cancel") }
+        },
+    )
 }
