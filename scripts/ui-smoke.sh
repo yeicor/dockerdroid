@@ -163,13 +163,17 @@ assert_text() {
 }
 
 assert_scrolled_text() {
-  local target="$1" timeout_s="${2:-10}" mode="${3:-exact}"
+  local target="$1" timeout_s="${2:-15}" mode="${3:-exact}"
   local deadline=$((SECONDS + timeout_s))
-  while ((SECONDS < deadline)); do
-    if dump_ui; then
-      if [[ -n "$(find_node "$target" "$mode")" ]]; then
-        return 0
-      fi
+  # Always inspect the hierarchy once after a swipe even if slow hosted
+  # emulators push us past the deadline; otherwise the final scrolled state
+  # can be captured by the failure screenshot without ever being checked.
+  while true; do
+    if dump_ui && [[ -n "$(find_node "$target" "$mode")" ]]; then
+      return 0
+    fi
+    if ((SECONDS >= deadline)); then
+      break
     fi
     adb_cmd shell input swipe 540 1500 540 700 300
     sleep 1
@@ -439,7 +443,11 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_text "Resources"
   assert_text "Resources" 10
   tap_text "Compose"
-  sleep 1
+  assert_text "Resources" 10
+  # Wait for the Compose project list before opening its overflow menu; during
+  # slow emulator startups the previous tab can still be composed for a moment
+  # and opening the wrong overflow menu then pressing Back drops to launcher.
+  assert_text "demo-app" 20
   # Open the topmost (running) fixture project so the service detail exposes Kill.
   tap_action "Manage" 30 top
   assert_text "Project · demo-app" 10 contains
@@ -559,8 +567,8 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Build image" 10
   assert_text "Target stage" 5
   assert_text "Network (optional)" 5
-  assert_scrolled_text "Extra hosts (host:ip per line)" 5
-  assert_scrolled_text "Shared memory MB (optional)" 5
+  assert_scrolled_text "Extra hosts (host:ip per line)" 15
+  assert_scrolled_text "Shared memory MB (optional)" 15
   shot 11g2_rooted_build_image
   tap_text "Close"
   assert_text "Images" 10
