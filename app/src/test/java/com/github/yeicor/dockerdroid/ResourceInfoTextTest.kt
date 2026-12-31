@@ -170,6 +170,42 @@ class ResourceInfoTextTest {
     }
 
     @Test
+    fun networkInfoTextIncludesEndpointAliasesAndMetadata() {
+        val network = NetworkInfo(
+            id = "net-id",
+            name = "app-net",
+            driver = "bridge",
+            scope = "local",
+            createdAt = "2026-01-02T03:04:05Z",
+            internal = true,
+            attachable = true,
+            ipv6 = false,
+            builtin = false,
+            ipam = listOf(NetworkIpamConfig("172.20.0.0/16", "172.20.0.1", "172.20.5.0/24")),
+            endpoints = listOf(
+                NetworkEndpoint(
+                    id = "abc1234567890",
+                    name = "web",
+                    ipv4 = "172.20.0.2",
+                    ipv6 = "",
+                    aliases = listOf("web", "api.local"),
+                )
+            ),
+            usedBy = listOf("web"),
+            project = "demo",
+            labels = mapOf("custom" to "yes"),
+            options = mapOf("com.docker.network.bridge.name" to "br-app"),
+        )
+        val text = networkInfoText(network)
+        assertTrue(text.contains("Network: app-net"))
+        assertTrue(text.contains("range 172.20.5.0/24"))
+        assertTrue(text.contains("gateway 172.20.0.1"))
+        assertTrue(text.contains("web · 172.20.0.2 · aliases: web, api.local"))
+        assertTrue(text.contains("custom=yes"))
+        assertTrue(text.contains("com.docker.network.bridge.name=br-app"))
+    }
+
+    @Test
     fun composeProjectInfoTextListsContainers() {
         val project = ComposeProject(
             name = "demo-app",

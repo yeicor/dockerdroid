@@ -2000,9 +2000,15 @@ fun ResourcesScreen(
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             network.endpoints.forEach { ep ->
                                                 val address = ep.ipv4.ifBlank { ep.ipv6 }
+                                                val details = listOfNotNull(
+                                                    address.takeIf { it.isNotBlank() },
+                                                    ep.aliases.takeIf { it.isNotEmpty() }
+                                                        ?.joinToString(", ")
+                                                        ?.let { "aliases: $it" },
+                                                ).joinToString(" · ")
                                                 Text(
                                                     text = ep.name +
-                                                        if (address.isNotBlank()) " · $address" else "",
+                                                        if (details.isNotBlank()) " · $details" else "",
                                                     fontFamily = FontFamily.Monospace,
                                                     fontSize = 12.sp,
                                                     lineHeight = 16.sp,
@@ -2740,6 +2746,8 @@ fun ResourcesScreen(
                                         ep.name.ifBlank { ep.id.take(12) },
                                         ep.ipv4.takeIf { it.isNotBlank() },
                                         ep.ipv6.takeIf { it.isNotBlank() },
+                                        ep.aliases.takeIf { it.isNotEmpty() }?.joinToString(", ")
+                                            ?.let { "aliases: $it" },
                                     ).joinToString(" · ")
                                 },
                                 fontFamily = FontFamily.Monospace,

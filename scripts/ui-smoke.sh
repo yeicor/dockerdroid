@@ -503,7 +503,7 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_text "Cancel"
   assert_text "Tools" 10 contains
   # Update exposes memory reservation, swap and CPU shares alongside other limits.
-  tap_action "Update" 30 bottom More
+  tap_action "Update" 30 top More
   assert_text "Update container limits" 10
   assert_text "Reservation MB" 5
   assert_text "Swap MB (-1 unlimited)" 5
@@ -595,6 +595,15 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Choose tar" 5
   tap_text "Cancel"
   assert_text "Volumes" 10
+  tap_text "Containers"
+  assert_text "Containers" 10
+
+  # Network cards show connected endpoint aliases alongside addresses.
+  tap_text "Networks"
+  assert_text "Networks" 10
+  sleep 1
+  assert_scrolled_text "aliases: web, frontend" 15 contains
+  shot 11h2_rooted_network_aliases
   tap_text "Containers"
   assert_text "Containers" 10
 

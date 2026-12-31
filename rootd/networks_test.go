@@ -81,7 +81,7 @@ func TestMapNetworkFromRaw(t *testing.T) {
 		},
 		"Containers": map[string]any{
 			"bbbb": map[string]any{"Name": "web", "IPv4Address": "172.20.0.2/16"},
-			"aaaa": map[string]any{"Name": "api", "IPv4Address": "172.20.0.3/16", "IPv6Address": ""},
+			"aaaa": map[string]any{"Name": "api", "IPv4Address": "172.20.0.3/16", "IPv6Address": "", "Aliases": []any{"api", "api.local"}},
 		},
 		"Labels": map[string]any{
 			"com.docker.compose.project": "demo",
@@ -103,7 +103,8 @@ func TestMapNetworkFromRaw(t *testing.T) {
 		t.Fatalf("ipam = %#v", got.IPAM)
 	}
 	if len(got.Endpoints) != 2 || got.Endpoints[0].Name != "api" ||
-		got.Endpoints[0].IPv4 != "172.20.0.3" || got.Endpoints[1].Name != "web" {
+		got.Endpoints[0].IPv4 != "172.20.0.3" || got.Endpoints[1].Name != "web" ||
+		!reflect.DeepEqual(got.Endpoints[0].Aliases, []string{"api", "api.local"}) {
 		t.Fatalf("endpoints = %#v", got.Endpoints)
 	}
 	if !reflect.DeepEqual(got.UsedBy, []string{"api", "web"}) || got.Project != "demo" ||

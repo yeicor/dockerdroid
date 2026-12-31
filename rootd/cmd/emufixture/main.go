@@ -1059,9 +1059,9 @@ func (f *fixture) handleNetworks(w http.ResponseWriter, r *http.Request) {
 			"createdAt": "2026-12-30T09:10:00Z", "attachable": true,
 			"ipam": []map[string]any{{"subnet": "172.20.0.0/16", "gateway": "172.20.0.1"}},
 			"endpoints": []map[string]any{
-				{"id": webID, "name": "web", "ipv4": "172.20.0.3"},
-				{"id": apiID, "name": "api", "ipv4": "172.20.0.2"},
-				{"id": dbID, "name": "db", "ipv4": "172.20.0.4"},
+				{"id": webID, "name": "web", "ipv4": "172.20.0.3", "aliases": []string{"web", "frontend"}},
+				{"id": apiID, "name": "api", "ipv4": "172.20.0.2", "aliases": []string{"api"}},
+				{"id": dbID, "name": "db", "ipv4": "172.20.0.4", "aliases": []string{"db", "database"}},
 			},
 			"usedBy":  []string{"api", "db", "web"},
 			"labels":  map[string]string{"com.docker.compose.project": "demo-app", "com.docker.compose.network": "default"},

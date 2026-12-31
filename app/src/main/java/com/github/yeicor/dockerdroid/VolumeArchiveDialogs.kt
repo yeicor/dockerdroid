@@ -231,6 +231,7 @@ fun networkInfoText(network: NetworkInfo): String = buildString {
                 ep.name.ifBlank { ep.id.take(12) },
                 ep.ipv4.takeIf { it.isNotBlank() },
                 ep.ipv6.takeIf { it.isNotBlank() },
+                ep.aliases.takeIf { it.isNotEmpty() }?.joinToString(", ")?.let { "aliases: $it" },
             ).joinToString(" · ")
             appendLine("  $parts")
         }
