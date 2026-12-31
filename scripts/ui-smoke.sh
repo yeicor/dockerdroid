@@ -533,6 +533,13 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_text "Cancel"
   wait_for_no_text "Scale service" 10
   assert_text "demo-app" 10
+  # Compose cards also expose project-level kill-all with the shared signal dialog.
+  tap_action "Kill all" 30 top More
+  assert_text "Kill project containers?" 10
+  assert_text "Send SIGKILL" 5
+  tap_text "Cancel"
+  wait_for_no_text "Kill project containers?" 10
+  assert_text "demo-app" 10
   tap_text "Containers"
   sleep 2
   assert_text "All (" 10 contains

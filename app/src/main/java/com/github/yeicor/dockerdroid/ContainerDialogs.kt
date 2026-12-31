@@ -391,6 +391,59 @@ private val killSignalOptions = listOf(
 )
 
 @Composable
+fun ComposeKillDialog(
+    projectName: String,
+    enabled: Boolean = true,
+    onDismiss: () -> Unit,
+    onKill: (String) -> Unit,
+) {
+    var signal by remember(projectName) { mutableStateOf("KILL") }
+    CompactDialog(
+        onDismissRequest = { if (enabled) onDismiss() },
+        title = { Text("Kill project containers?", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Sends a signal to all running containers in '$projectName'.",
+                    fontSize = 12.sp,
+                )
+                OverflowRow(spacing = 5.dp) {
+                    killSignalOptions.forEach { (value, _) ->
+                        FilterChip(
+                            selected = signal == value,
+                            onClick = { signal = value },
+                            enabled = enabled,
+                            label = { Text(value, fontSize = 11.sp) },
+                        )
+                    }
+                }
+                Text(
+                    text = killSignalOptions.firstOrNull { it.first == signal }?.second.orEmpty(),
+                    fontSize = 12.sp,
+                    color = if (signal == "KILL" || signal == "STOP") {
+                        WarnAmber
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = enabled,
+                onClick = { onKill(signal) },
+            ) { Text("Send SIG$signal", color = ErrRed, fontWeight = FontWeight.SemiBold) }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = enabled,
+            ) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
 fun KillContainerDialog(
     api: EngineApi,
     container: ContainerInfo,
@@ -1988,7 +2041,6 @@ fun ComposeProjectDetailDialog(
     var loadingContent by remember(project.name) { mutableStateOf(true) }
     var showConfig by remember(project.name) { mutableStateOf(false) }
     var confirmProjectKill by remember(project.name) { mutableStateOf(false) }
-    var projectKillSignal by remember(project.name) { mutableStateOf("KILL") }
     var confirmDown by remember(project.name) { mutableStateOf(false) }
     var downRemoveVolumes by remember(project.name) { mutableStateOf(false) }
     var downRemoveImages by remember(project.name) { mutableStateOf("") }
@@ -2259,10 +2311,7 @@ fun ComposeProjectDetailDialog(
                                     label = "Kill all",
                                     color = ErrRed,
                                     enabled = busy == null,
-                                    onClick = {
-                                        projectKillSignal = "KILL"
-                                        confirmProjectKill = true
-                                    },
+                                    onClick = { confirmProjectKill = true },
                                 ))
                             }
                             add(ActionItem(
@@ -2672,53 +2721,15 @@ fun ComposeProjectDetailDialog(
     }
 
     if (confirmProjectKill) {
-        CompactDialog(
-            onDismissRequest = { if (busy == null) confirmProjectKill = false },
-            title = { Text("Kill project containers?", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "Sends a signal to all running containers in '${project.name}'.",
-                        fontSize = 12.sp,
-                    )
-                    OverflowRow(spacing = 5.dp) {
-                        killSignalOptions.forEach { (value, _) ->
-                            FilterChip(
-                                selected = projectKillSignal == value,
-                                onClick = { projectKillSignal = value },
-                                enabled = busy == null,
-                                label = { Text(value, fontSize = 11.sp) },
-                            )
-                        }
-                    }
-                    Text(
-                        text = killSignalOptions.firstOrNull { it.first == projectKillSignal }?.second.orEmpty(),
-                        fontSize = 12.sp,
-                        color = if (projectKillSignal == "KILL" || projectKillSignal == "STOP") {
-                            WarnAmber
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
+        ComposeKillDialog(
+            projectName = project.name,
+            enabled = busy == null,
+            onDismiss = { confirmProjectKill = false },
+            onKill = { signal ->
+                confirmProjectKill = false
+                runProjectAction("kill", "Signal sent to project ${project.name} containers.") {
+                    api.composeKill(project.name, signal)
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = busy == null,
-                    onClick = {
-                        val signal = projectKillSignal
-                        confirmProjectKill = false
-                        runProjectAction("kill", "Signal sent to project ${project.name} containers.") {
-                            api.composeKill(project.name, signal)
-                        }
-                    },
-                ) { Text("Send SIG$projectKillSignal", color = ErrRed, fontWeight = FontWeight.SemiBold) }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { confirmProjectKill = false },
-                    enabled = busy == null,
-                ) { Text("Cancel") }
             },
         )
     }

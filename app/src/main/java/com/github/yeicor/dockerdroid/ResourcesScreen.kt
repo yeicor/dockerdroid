@@ -162,6 +162,7 @@ fun ResourcesScreen(
     var composeDownRemoveImages by remember { mutableStateOf("") }
     var pendingComposeBuild by remember { mutableStateOf<ComposeProject?>(null) }
     var pendingComposeScale by remember { mutableStateOf<ComposeProject?>(null) }
+    var pendingComposeKill by remember { mutableStateOf<ComposeProject?>(null) }
     var composeBuildNoCache by remember { mutableStateOf(false) }
     var composeBuildPull by remember { mutableStateOf(false) }
     var pendingComposeDelete by remember { mutableStateOf<ComposeProject?>(null) }
@@ -1707,6 +1708,16 @@ fun ResourcesScreen(
                                                         },
                                                     )
                                                 )
+                                                if (project.activeCount > 0) {
+                                                    add(
+                                                        ActionItem(
+                                                            label = "Kill all",
+                                                            color = ErrRed,
+                                                            enabled = busyProject == null,
+                                                            onClick = { pendingComposeKill = project },
+                                                        )
+                                                    )
+                                                }
                                                 add(
                                                     ActionItem(
                                                         label = "Down",
@@ -2969,6 +2980,20 @@ fun ResourcesScreen(
                     composeDownRemoveVolumes = false
                     composeDownRemoveImages = ""
                 }) { Text("Cancel") }
+            },
+        )
+    }
+
+    pendingComposeKill?.let { project ->
+        ComposeKillDialog(
+            projectName = project.name,
+            enabled = busyProject == null,
+            onDismiss = { pendingComposeKill = null },
+            onKill = { signal ->
+                pendingComposeKill = null
+                runComposeAction(project, "Signal sent to project ${project.name} containers.") {
+                    it.composeKill(project.name, signal)
+                }
             },
         )
     }
