@@ -108,6 +108,33 @@ internal fun engineDetailsText(handshake: Handshake, info: EngineInfo?): String 
     }
 }.trimEnd()
 
+internal fun bundledProvenanceText(handshake: Handshake?, info: EngineInfo?): String = buildString {
+    append(
+        "Bundled userspace: patched Moby dockerd, containerd, runc, Docker CLI, " +
+            "Docker Compose, Buildx, docker-proxy, docker-init, rootd and xterm.js (MIT)."
+    )
+    val versions = buildList {
+        if (handshake != null && handshake.apiVersion.isNotBlank()) {
+            add("rootd API ${handshake.apiVersion}")
+        }
+        if (info != null) {
+            if (info.containerdVersion.isNotBlank()) {
+                add("containerd ${info.containerdVersion.take(12)}")
+            }
+            if (info.runcVersion.isNotBlank()) add("runc ${info.runcVersion.take(12)}")
+            if (info.initVersion.isNotBlank()) {
+                add("docker-init ${info.initVersion.take(12)}")
+            }
+        }
+    }
+    if (versions.isNotEmpty()) append("\nLive components: ${versions.joinToString(" · ")}")
+    append(
+        "\nBinaries, engine data, third-party notices and checksums live under " +
+            "app-private filesDir/docker-engine; bundled terminal assets stay in app-private storage. " +
+            "Legacy /data/local/tmp/dockerdroid data is migrated on first start."
+    )
+}
+
 @Composable
 fun SettingsScreen(
     status: EngineStatus,
@@ -146,6 +173,8 @@ fun SettingsScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirmRestart by remember { mutableStateOf(false) }
+    var pendingAuthRemoval by remember { mutableStateOf<String?>(null) }
+    var pendingAuthRemovalFromForm by remember { mutableStateOf(false) }
 
     var devMode by remember { mutableStateOf(AppPrefs.developerMode(context)) }
     var versionTaps by remember { mutableStateOf(0) }
@@ -531,20 +560,18 @@ fun SettingsScreen(
                         error = "Start the engine before changing registry credentials"
                     } else if (registry.isBlank()) {
                         error = "Registry host is required"
+                    } else if (username.isBlank() && password.isBlank()) {
+                        pendingAuthRemoval = registry.trim()
+                        pendingAuthRemovalFromForm = true
                     } else {
                         scope.launch {
                             busy = true
                             try {
-                                val removing = username.isBlank() && password.isBlank()
                                 withContext(Dispatchers.IO) {
                                     EngineApi(running.handshake).setAuth(registry.trim(), username, password)
                                 }
                                 password = ""
-                                message = if (removing) {
-                                    "Removed registry credentials for ${registry.trim()}"
-                                } else {
-                                    "Saved registry credentials"
-                                }
+                                message = "Saved registry credentials"
                                 error = null
                                 authReload++
                             } catch (e: CancellationException) {
@@ -608,24 +635,8 @@ fun SettingsScreen(
                             color = ErrRed,
                             enabled = !busy,
                             onClick = {
-                                scope.launch {
-                                    busy = true
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            EngineApi(running.handshake)
-                                                .removeAuthCredential(cred.registry)
-                                        }
-                                        message = "Removed registry credentials for ${cred.registry}"
-                                        error = null
-                                        authReload++
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        error = e.message ?: e.toString()
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
+                                pendingAuthRemoval = cred.registry
+                                pendingAuthRemovalFromForm = false
                             },
                         )
                     }
@@ -816,10 +827,20 @@ fun SettingsScreen(
             },
         ) {
             Text(
-                "Bundled userspace: patched Moby dockerd, containerd, runc, Docker CLI/Compose, docker-proxy, docker-init and rootd. Docker binaries and engine data live under app-private filesDir/docker-engine; xterm.js (MIT) and bundled assets live in the same app-private storage. Legacy /data/local/tmp/dockerdroid data is migrated on first start.",
+                "Bundled components",
+                fontSize = 11.sp,
+                color = DimText,
+            )
+            Text(
+                bundledProvenanceText(running?.handshake, engineInfo),
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Warnings",
+                fontSize = 11.sp,
+                color = DimText,
             )
             Text(
                 "Requires root via su (Magisk, KernelSU or APatch). Containers run as root and share the host PID/IPC context, so they are not a security boundary. Uninstall or clear storage is detected by rootd, which stops Docker and removes runtime data, credentials and /data/resolv.conf. Stopping the engine stops containers and removes its network rules.",
@@ -854,6 +875,48 @@ fun SettingsScreen(
             onConfirm = {
                 confirmRestart = false
                 EngineService.restart(context)
+            },
+        )
+    }
+
+    pendingAuthRemoval?.let { target ->
+        ConfirmActionDialog(
+            title = "Remove registry credentials?",
+            message = "Removes saved credentials for '$target'. Future pulls and pushes will no longer authenticate with them; existing images and containers are unaffected.",
+            confirmLabel = "Remove",
+            onDismiss = {
+                pendingAuthRemoval = null
+                pendingAuthRemovalFromForm = false
+            },
+            onConfirm = {
+                val fromForm = pendingAuthRemovalFromForm
+                pendingAuthRemoval = null
+                pendingAuthRemovalFromForm = false
+                if (running == null) {
+                    error = "Start the engine before changing registry credentials"
+                } else {
+                    scope.launch {
+                        busy = true
+                        try {
+                            withContext(Dispatchers.IO) {
+                                EngineApi(running.handshake).removeAuthCredential(target)
+                            }
+                            if (fromForm) {
+                                username = ""
+                                password = ""
+                            }
+                            message = "Removed registry credentials for $target"
+                            error = null
+                            authReload++
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
             },
         )
     }

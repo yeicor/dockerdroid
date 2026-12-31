@@ -43,6 +43,7 @@ type fixture struct {
 	mu         sync.Mutex
 	sessions   map[string]*session
 	files      map[string]*fixtureFile
+	authCreds  map[string]string
 	seq        int
 	ws         websocket.Upgrader
 	shutdown   chan struct{}
@@ -121,6 +122,7 @@ func main() {
 		uid:        cfg.uid,
 		sessions:   map[string]*session{},
 		files:      defaultFixtureFiles(),
+		authCreds:  map[string]string{"ghcr.io": "demo-user"},
 		ws: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
@@ -248,9 +250,8 @@ func (f *fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/volumes/{name}/archive", f.handleVolumeArchivePut)
 	mux.HandleFunc("GET /v1/networks", f.handleNetworks)
 	f.registerFileRoutes(mux)
-	mux.HandleFunc("GET /v1/auth", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"credentials": []any{}})
-	})
+	mux.HandleFunc("GET /v1/auth", f.handleAuthList)
+	mux.HandleFunc("POST /v1/auth", f.handleAuthSet)
 	mux.HandleFunc("GET /v1/sessions", f.handleSessions)
 	mux.HandleFunc("DELETE /v1/sessions/{id}", f.handleSessionKill)
 	mux.HandleFunc("GET /v1/sessions/{id}/attach", f.handleAttach)
@@ -292,6 +293,64 @@ func (f *fixture) routes(mux *http.ServeMux) {
 }
 
 func (f *fixture) shutdownChan() <-chan struct{} { return f.shutdown }
+
+func fixtureRegistryKey(raw string) string {
+	h := strings.ToLower(strings.TrimSpace(raw))
+	h = strings.TrimPrefix(h, "https://")
+	h = strings.TrimPrefix(h, "http://")
+	h = strings.TrimSuffix(h, "/")
+	switch h {
+	case "registry-1.docker.io", "index.docker.io", "docker.io":
+		return "docker.io"
+	}
+	if i := strings.IndexByte(h, '/'); i > 0 {
+		h = h[:i]
+	}
+	return h
+}
+
+func (f *fixture) handleAuthList(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	registries := make([]string, 0, len(f.authCreds))
+	for registry := range f.authCreds {
+		registries = append(registries, registry)
+	}
+	sort.Strings(registries)
+	creds := make([]map[string]any, 0, len(registries))
+	for _, registry := range registries {
+		creds = append(creds, map[string]any{
+			"registry": registry,
+			"username": f.authCreds[registry],
+		})
+	}
+	f.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"credentials": creds})
+}
+
+func (f *fixture) handleAuthSet(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Registry string `json:"registry"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Registry) == "" {
+		writeErr(w, http.StatusBadRequest, "registry is required")
+		return
+	}
+	key := fixtureRegistryKey(req.Registry)
+	f.mu.Lock()
+	if req.Username == "" && req.Password == "" {
+		delete(f.authCreds, key)
+	} else {
+		f.authCreds[key] = req.Username
+	}
+	f.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
 
 func (f *fixture) handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{

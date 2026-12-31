@@ -170,6 +170,53 @@ class ResourceInfoTextTest {
     }
 
     @Test
+    fun bundledProvenanceTextListsComponentsAndLiveVersions() {
+        val info = EngineInfo(
+            version = "29.10.2",
+            dataDir = "/data",
+            runtimeDir = "/run",
+            operatingSystem = "Linux (Android)",
+            architecture = "arm64",
+            nativeDockerSupported = true,
+            nativeDockerReason = "native",
+            hostNetworking = false,
+            emulation = false,
+            pidNamespace = "shared",
+            runningContainers = 1,
+            stoppedContainers = 0,
+            images = 1,
+            volumes = 1,
+            storageFreeBytes = 1024,
+            storageTotalBytes = 2048,
+            checks = emptyList(),
+            features = emptyList(),
+            containerdVersion = "0123456789abcdef",
+            runcVersion = "abcdef0123456789",
+            initVersion = "1111222233334444",
+        )
+        val text = bundledProvenanceText(
+            Handshake(
+                token = "secret",
+                listenAddr = "127.0.0.1:1234",
+                pid = 42,
+                version = "29.10.2",
+                apiVersion = "1.58",
+                unixSocket = "/data/docker.sock",
+                dataDir = "/data",
+                startedAt = "",
+            ),
+            info,
+        )
+        assertTrue(text.contains("Bundled userspace"))
+        assertTrue(text.contains("rootd API 1.58"))
+        assertTrue(text.contains("containerd 0123456789ab"))
+        assertTrue(text.contains("runc abcdef012345"))
+        assertTrue(text.contains("docker-init 111122223333"))
+        assertTrue(text.contains("filesDir/docker-engine"))
+        assertTrue(text.contains("Legacy /data/local/tmp/dockerdroid"))
+    }
+
+    @Test
     fun networkInfoTextIncludesEndpointAliasesAndMetadata() {
         val network = NetworkInfo(
             id = "net-id",

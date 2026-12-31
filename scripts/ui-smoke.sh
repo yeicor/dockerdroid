@@ -153,6 +153,24 @@ wait_for_text() {
   return 1
 }
 
+wait_for_no_text() {
+  local target="$1" timeout_s="${2:-10}" mode="${3:-exact}"
+  local deadline=$((SECONDS + timeout_s))
+  while ((SECONDS < deadline)); do
+    if dump_ui; then
+      local coords
+      coords="$(find_node "$target" "$mode")"
+      if [[ -z "$coords" ]]; then
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  echo "error: UI text still present: $target" >&2
+  shot "failure_still_present_${target//[^A-Za-z0-9_-]/_}" || true
+  exit 1
+}
+
 assert_text() {
   local target="$1" timeout_s="${2:-15}" mode="${3:-exact}"
   if ! wait_for_text "$target" "$timeout_s" "$mode"; then
@@ -384,6 +402,29 @@ if [[ "$ROOTED" == "1" ]]; then
   fi
   shot 10_rooted_engine_running
 
+  # Settings registry credentials hide secrets and removal asks for confirmation.
+  tap_text "Settings"
+  assert_text "Settings" 10
+  reveal_text "Registry auth" contains
+  tap_text "Registry auth" 10 contains
+  assert_text "ghcr.io" 10 contains
+  assert_text "demo-user" 5 contains
+  shot 10a_rooted_registry_auth
+  tap_action "Remove" 20
+  assert_text "Remove registry credentials?" 10
+  shot 10a2_rooted_registry_remove_confirm
+  tap_text "Cancel"
+  wait_for_no_text "Remove registry credentials?" 10
+  assert_text "ghcr.io" 10 contains
+  tap_action "Remove" 20
+  assert_text "Remove registry credentials?" 10
+  tap_text "Remove"
+  assert_text "Removed registry credentials for ghcr.io" 15
+  assert_text "None" 10
+  assert_scrolled_text "No saved registry credentials." 10 contains
+  tap_text "Engine"
+  assert_text "Engine" 10
+
   # Developer mode exposes the OpenCode dev-session card whose Logs action
   # opens a standard live log tab in Terminal.
   echo "==> assistant dev session logs"
@@ -495,12 +536,14 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Save tar" 10
   shot 11e_rooted_container_copy_out
   tap_text "Cancel"
+  wait_for_no_text "Copy from container" 10
   assert_text "Tools" 10 contains
   tap_action "Copy in" 30
   assert_text "Copy to container" 10
   assert_text "Choose tar" 10
   shot 11f_rooted_container_copy_in
   tap_text "Cancel"
+  wait_for_no_text "Copy to container" 10
   assert_text "Tools" 10 contains
   # Update exposes memory reservation, swap and CPU shares alongside other limits.
   tap_action "Update" 30 top More
@@ -517,6 +560,7 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Memory swappiness" 5
   shot 11f2_rooted_container_update
   tap_text "Cancel"
+  wait_for_no_text "Update container limits" 10
   assert_text "Tools" 10 contains
   # Container details manage networks and remove the container with confirmation.
   tap_action "Manage networks" 30
@@ -525,12 +569,14 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Connect network" 5
   shot 11f3_rooted_container_networks
   tap_text "Close"
+  wait_for_no_text "Networks ·" 10 contains
   assert_text "Tools" 10 contains
   tap_action "Remove" 30
   assert_text "Remove container?" 10
   assert_text "Force remove" 5 contains
   shot 11f4_rooted_container_remove
   tap_text "Cancel"
+  wait_for_no_text "Remove container?" 10
   assert_text "Tools" 10 contains
   # Published TCP ports expose a browser action when the container is running.
   if ! dump_ui || [[ -z "$(find_node "Open port")" ]]; then
@@ -558,6 +604,7 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Keep STDIN open" 5
   shot 11g_rooted_duplicate_container
   tap_text "Cancel"
+  wait_for_no_text "Duplicate container" 10
   assert_text "Resources" 10
 
   # Image details expose curated metadata, sized layer history and Pull latest.
@@ -604,6 +651,7 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Save tar" 5
   shot 11h_rooted_volume_backup
   tap_text "Cancel"
+  wait_for_no_text "Back up volume" 10
   assert_text "Volumes" 10
   tap_action "Details" 30
   assert_text "Volume ·" 10 contains
@@ -611,6 +659,7 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Restore volume" 10
   assert_text "Choose tar" 5
   tap_text "Cancel"
+  wait_for_no_text "Restore volume" 10
   assert_text "Volumes" 10
   tap_text "Containers"
   assert_text "Containers" 10

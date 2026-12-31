@@ -297,6 +297,7 @@ fun ImageDetailsDialog(
     var detail by remember(image.id) { mutableStateOf<ImageDetail?>(null) }
     var loading by remember(image.id) { mutableStateOf(true) }
     var error by remember(image.id) { mutableStateOf<String?>(null) }
+    var inspectReload by remember(image.id) { mutableStateOf(0) }
     var history by remember(image.id) { mutableStateOf<List<ImageHistoryEntry>?>(null) }
     var historyBusy by remember(image.id) { mutableStateOf(false) }
     var historyError by remember(image.id) { mutableStateOf<String?>(null) }
@@ -331,7 +332,7 @@ fun ImageDetailsDialog(
         }
     }
 
-    LaunchedEffect(image.id) {
+    LaunchedEffect(image.id, inspectReload) {
         loading = true
         error = null
         try {
@@ -361,53 +362,60 @@ fun ImageDetailsDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                error?.let { NoticeBanner(it, ErrRed) }
-                detail?.let { d ->
-                    ActionBar(
-                        actions = buildList {
-                            if (onRun != null) {
-                                add(ActionItem(
-                                    label = "Run",
-                                    color = OkGreen,
-                                    onClick = onRun,
-                                ))
-                            }
-                        },
-                        overflow = buildList {
-                            if (onTag != null) {
-                                add(ActionItem(
-                                    label = "Tag",
-                                    color = AccentBlue,
-                                    onClick = onTag,
-                                ))
-                            }
+                val currentDetail = detail
+                ActionBar(
+                    actions = buildList {
+                        if (onRun != null) {
                             add(ActionItem(
-                                label = if (showHistory) "Hide history" else "History",
-                                enabled = !historyBusy,
-                                onClick = {
-                                    if (showHistory) {
-                                        showHistory = false
-                                    } else {
-                                        showHistory = true
-                                        if (history == null) {
-                                            historyBusy = true
-                                            historyError = null
-                                            scope.launch {
-                                                try {
-                                                    history = withContext(Dispatchers.IO) { api.imageHistory(ref) }
-                                                } catch (e: CancellationException) {
-                                                    throw e
-                                                } catch (e: Exception) {
-                                                    historyError = e.message ?: e.toString()
-                                                } finally {
-                                                    historyBusy = false
-                                                }
+                                label = "Run",
+                                color = OkGreen,
+                                onClick = onRun,
+                            ))
+                        }
+                        if (error != null) {
+                            add(ActionItem(
+                                label = "Retry",
+                                color = AccentBlue,
+                                enabled = !loading,
+                                onClick = { inspectReload++ },
+                            ))
+                        }
+                    },
+                    overflow = buildList {
+                        if (onTag != null) {
+                            add(ActionItem(
+                                label = "Tag",
+                                color = AccentBlue,
+                                onClick = onTag,
+                            ))
+                        }
+                        add(ActionItem(
+                            label = if (showHistory) "Hide history" else "History",
+                            enabled = !historyBusy,
+                            onClick = {
+                                if (showHistory) {
+                                    showHistory = false
+                                } else {
+                                    showHistory = true
+                                    if (history == null) {
+                                        historyBusy = true
+                                        historyError = null
+                                        scope.launch {
+                                            try {
+                                                history = withContext(Dispatchers.IO) { api.imageHistory(ref) }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                historyError = e.message ?: e.toString()
+                                            } finally {
+                                                historyBusy = false
                                             }
                                         }
                                     }
-                                },
-                            ))
+                                }
+                            },
+                        ))
+                        if (currentDetail != null) {
                             add(ActionItem(
                                 label = "Copy info",
                                 color = AccentBlue,
@@ -415,74 +423,78 @@ fun ImageDetailsDialog(
                                     copyTextToClipboard(
                                         context,
                                         "Image ${image.displayName}",
-                                        imageDetailText(d),
+                                        imageDetailText(currentDetail),
                                     )
                                 },
                             ))
-                            if (image.repoTags.isNotEmpty()) {
-                                add(ActionItem(
-                                    label = "Push",
-                                    color = WarnAmber,
-                                    onClick = { showPush = true },
-                                ))
-                            }
-                            if (onPullLatest != null) {
-                                add(ActionItem(
-                                    label = "Pull latest",
-                                    color = AccentBlue,
-                                    onClick = onPullLatest,
-                                ))
-                            }
+                        }
+                        if (image.repoTags.isNotEmpty()) {
                             add(ActionItem(
-                                label = if (saveBusy) "Saving…" else "Save tar",
-                                color = AccentBlue,
-                                enabled = !saveBusy,
-                                onClick = { saveLauncher.launch(archiveFileName("image", ref)) },
+                                label = "Push",
+                                color = WarnAmber,
+                                onClick = { showPush = true },
                             ))
-                            if (onAssistant != null) {
-                                add(ActionItem(
-                                    label = "Assistant",
-                                    color = AccentBlue,
-                                    onClick = onAssistant,
-                                ))
-                            }
-                            if (onRemove != null) {
-                                add(ActionItem(
-                                    label = "Remove",
-                                    color = ErrRed,
-                                    onClick = onRemove,
-                                ))
-                            }
-                        },
-                    )
-                    if (saveBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    saveError?.let { NoticeBanner(it, ErrRed) }
-                    saveNotice?.let { NoticeBanner(it, OkGreen) }
-                    if (showHistory) {
-                        if (historyBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        historyError?.let { NoticeBanner(it, ErrRed) }
-                        history?.let { entries ->
-                            if (entries.isEmpty()) {
+                        }
+                        if (onPullLatest != null) {
+                            add(ActionItem(
+                                label = "Pull latest",
+                                color = AccentBlue,
+                                onClick = onPullLatest,
+                            ))
+                        }
+                        add(ActionItem(
+                            label = if (saveBusy) "Saving…" else "Save tar",
+                            color = AccentBlue,
+                            enabled = !saveBusy,
+                            onClick = { saveLauncher.launch(archiveFileName("image", ref)) },
+                        ))
+                        if (onAssistant != null) {
+                            add(ActionItem(
+                                label = "Assistant",
+                                color = AccentBlue,
+                                onClick = onAssistant,
+                            ))
+                        }
+                        if (onRemove != null) {
+                            add(ActionItem(
+                                label = "Remove",
+                                color = ErrRed,
+                                onClick = onRemove,
+                            ))
+                        }
+                    },
+                )
+                if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                error?.let { NoticeBanner(it, ErrRed) }
+                if (saveBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                saveError?.let { NoticeBanner(it, ErrRed) }
+                saveNotice?.let { NoticeBanner(it, OkGreen) }
+                if (showHistory) {
+                    if (historyBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    historyError?.let { NoticeBanner(it, ErrRed) }
+                    history?.let { entries ->
+                        if (entries.isEmpty()) {
+                            Text(
+                                "No image history.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            SelectionContainer {
                                 Text(
-                                    "No image history.",
+                                    text = imageHistoryText(entries),
+                                    fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 16.sp,
                                 )
-                            } else {
-                                SelectionContainer {
-                                    Text(
-                                        text = imageHistoryText(entries),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        lineHeight = 16.sp,
-                                    )
-                                }
                             }
                         }
                     }
+                }
+                if (currentDetail != null) {
                     SelectionContainer {
                         Text(
-                            text = imageDetailText(d),
+                            text = imageDetailText(currentDetail),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
