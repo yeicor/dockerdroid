@@ -13,6 +13,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -266,6 +267,274 @@ fun NetworkConnectionDialog(
                                 }
                             },
                         )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, enabled = busyKey == null) { Text("Close") }
+        },
+    )
+}
+
+private fun NetworkInfo.isAttachedTo(container: ContainerInfo): Boolean =
+    endpoints.any { it.id == container.id || it.name == container.name } ||
+        container.networks.containsKey(name) ||
+        container.networkAliases.containsKey(name)
+
+@Composable
+fun ContainerNetworkDialog(
+    api: EngineApi,
+    container: ContainerInfo,
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var networks by remember(container.id) { mutableStateOf<List<NetworkInfo>?>(null) }
+    var loadError by remember(container.id) { mutableStateOf<String?>(null) }
+    var activeError by remember(container.id) { mutableStateOf<String?>(null) }
+    var busyKey by remember(container.id) { mutableStateOf<String?>(null) }
+    var reloadTick by remember(container.id) { mutableStateOf(0) }
+    var staticIpv4 by remember(container.id) { mutableStateOf("") }
+    var aliasesText by remember(container.id) { mutableStateOf("") }
+    val trimmedIpv4 = staticIpv4.trim()
+    val ipv4Valid = trimmedIpv4.isEmpty() || isValidIpv4Address(trimmedIpv4)
+    val aliasesError = runCatching { parseNetworkAliases(aliasesText) }.exceptionOrNull()?.message
+    val aliasesValid = aliasesError == null
+    val trimmedAliases = if (aliasesValid) parseNetworkAliases(aliasesText) else emptyList()
+    val allNetworks = networks.orEmpty()
+    val attached = allNetworks.filter { it.isAttachedTo(container) }.sortedBy { it.name }
+    val available = allNetworks
+        .filter { it.name != "host" && it.name != "none" && !it.isAttachedTo(container) }
+        .sortedBy { it.name }
+
+    LaunchedEffect(container.id, reloadTick) {
+        try {
+            networks = withContext(Dispatchers.IO) { api.listNetworks() }
+            loadError = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            loadError = e.message ?: e.toString()
+        }
+    }
+
+    fun runAction(key: String, onSuccess: () -> Unit = {}, block: suspend () -> Unit) {
+        scope.launch {
+            busyKey = key
+            activeError = null
+            try {
+                withContext(Dispatchers.IO) { block() }
+                onSuccess()
+                reloadTick++
+                onChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                activeError = e.message ?: e.toString()
+            } finally {
+                busyKey = null
+            }
+        }
+    }
+
+    CompactDialog(
+        onDismissRequest = { if (busyKey == null) onDismiss() },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Networks · ${container.name}",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${attached.size} connected · ${container.state}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (busyKey != null) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                activeError?.let { NoticeBanner(it, ErrRed) }
+                loadError?.let { NoticeBanner(it, ErrRed) }
+                if (networks == null && loadError == null) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                Text(
+                    text = "Connected networks",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (networks != null && attached.isEmpty()) {
+                    Text(
+                        text = "No user networks connected.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                attached.forEach { net ->
+                    val endpoint = net.endpoints.firstOrNull { it.id == container.id || it.name == container.name }
+                    val address = endpoint?.ipv4?.takeIf { it.isNotBlank() }
+                        ?: endpoint?.ipv6.orEmpty().ifBlank { container.networks[net.name].orEmpty() }
+                    val aliases = endpoint?.aliases?.takeIf { it.isNotEmpty() }
+                        ?: container.networkAliases[net.name].orEmpty()
+                    val restricted = net.name == "host" || net.name == "none"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = net.name,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val details = buildList {
+                                add(net.driver)
+                                if (address.isNotBlank()) add(address)
+                                if (aliases.isNotEmpty()) add(aliases.joinToString(", "))
+                                if (restricted) add("built-in")
+                            }.joinToString(" · ")
+                            Text(
+                                text = details,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        CompactAction(
+                            text = "Disconnect",
+                            color = WarnAmber,
+                            enabled = busyKey == null && !restricted,
+                            onClick = {
+                                runAction("dis:${net.name}") {
+                                    api.disconnectNetwork(net.name, container.id)
+                                }
+                            },
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Connect network",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (networks != null && available.isEmpty()) {
+                    Text(
+                        text = "No other networks available.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (available.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = aliasesText,
+                        onValueChange = { aliasesText = it },
+                        label = { Text("Network aliases (optional)") },
+                        placeholder = { Text("web, api.local") },
+                        supportingText = if (!aliasesValid) {
+                            { Text(aliasesError.orEmpty(), fontSize = 10.sp) }
+                        } else {
+                            null
+                        },
+                        singleLine = true,
+                        enabled = busyKey == null,
+                        isError = !aliasesValid,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = staticIpv4,
+                        onValueChange = { staticIpv4 = it.trim() },
+                        label = { Text("Static IPv4 (optional)") },
+                        placeholder = { Text("172.20.0.10") },
+                        supportingText = {
+                            Text(
+                                text = if (!ipv4Valid) {
+                                    "Enter a valid IPv4 address without a prefix length."
+                                } else {
+                                    "Leave blank for automatic IPAM."
+                                },
+                                fontSize = 10.sp,
+                                color = if (!ipv4Valid) ErrRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        singleLine = true,
+                        enabled = busyKey == null,
+                        isError = !ipv4Valid,
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontSize = 12.sp,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    available.forEach { net ->
+                        val subnet = net.ipam.firstOrNull { it.subnet.isNotBlank() }?.subnet.orEmpty()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                Text(
+                                    text = net.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = buildList {
+                                        add(net.driver)
+                                        if (subnet.isNotBlank()) add(subnet)
+                                        if (net.project.isNotBlank()) add("compose ${net.project}")
+                                    }.joinToString(" · "),
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            CompactAction(
+                                text = "Connect",
+                                color = AccentBlue,
+                                enabled = busyKey == null && ipv4Valid && aliasesValid,
+                                onClick = {
+                                    val requestedIp = trimmedIpv4
+                                    val requestedAliases = trimmedAliases
+                                    runAction(
+                                        key = "con:${net.name}",
+                                        onSuccess = {
+                                            if (requestedIp.isNotEmpty()) staticIpv4 = ""
+                                            if (requestedAliases.isNotEmpty()) aliasesText = ""
+                                        },
+                                    ) {
+                                        api.connectNetwork(net.name, container.id, requestedIp, requestedAliases)
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }

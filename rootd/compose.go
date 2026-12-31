@@ -53,6 +53,7 @@ func (b *bridge) registerComposeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/compose/projects/{name}", b.handleComposeDelete)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/up", b.handleComposeUp)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/down", b.handleComposeDown)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/start", b.handleComposeStart)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/restart", b.handleComposeRestart)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/stop", b.handleComposeStop)
 	mux.HandleFunc("POST /v1/compose/projects/{name}/pause", b.handleComposePause)
@@ -617,6 +618,59 @@ func (b *bridge) handleComposeDown(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"output": out})
+}
+
+func composeContainerCanStart(state string) bool {
+	return state == "created" || state == "exited" || state == "dead"
+}
+
+func (b *bridge) handleComposeStart(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !composeProjectRe.MatchString(name) {
+		writeErr(w, http.StatusBadRequest, "invalid compose project name")
+		return
+	}
+	file, _, err := b.composeTargetFile(name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeErr(w, http.StatusNotFound, "compose project not found")
+		} else {
+			writeDockerErr(w, err)
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
+	defer cancel()
+	if file != "" {
+		out, err := b.runCompose(ctx, name, file, "start")
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"output": out})
+		return
+	}
+	items, err := b.composeContainers(name)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	started := 0
+	for _, c := range items {
+		if !composeContainerCanStart(c.State) {
+			continue
+		}
+		if _, _, err := b.d.doJSON(90*time.Second, "POST", "/containers/"+url.PathEscape(c.ID)+"/start", nil, nil); err != nil {
+			writeDockerErr(w, err)
+			return
+		}
+		started++
+	}
+	out := fmt.Sprintf("Started %d container(s) for project %s.", started, name)
+	if started == 0 {
+		out = "No stopped containers for this project."
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"output": out})
 }

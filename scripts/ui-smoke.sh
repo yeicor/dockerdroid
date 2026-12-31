@@ -100,13 +100,13 @@ dump_ui() {
 # Finds a node whose text/content-desc exactly matches $1. Among matches, picks
 # the bottommost one so bottom navigation labels win over page content.
 find_node() {
-  local target="$1" mode="${2:-exact}"
-  python3 - "$TMP_XML" "$target" "$mode" <<'PY'
+  local target="$1" mode="${2:-exact}" pick="${3:-bottom}"
+  python3 - "$TMP_XML" "$target" "$mode" "$pick" <<'PY'
 import re
 import sys
 from xml.etree import ElementTree as ET
 
-path, target, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+path, target, mode, pick = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 try:
     root = ET.parse(path).getroot()
 except Exception:
@@ -128,9 +128,11 @@ for node in root.iter("node"):
         continue
     candidates.append(((y1 + y2) // 2, (x1 + x2) // 2))
 if candidates:
-    # Prefer bottommost node, then rightmost for bottom navigation.
-    _, x = max(candidates)
-    y = max(candidates)[0]
+    if pick == "top":
+        y, x = min(candidates)
+    else:
+        # Prefer bottommost node, then rightmost for bottom navigation.
+        y, x = max(candidates)
     print(x, y)
 PY
 }
@@ -199,7 +201,7 @@ tap_text() {
 # overflow menu. ActionBar keeps as many actions inline as fit, so smoke tests
 # must not assume a fixed split.
 tap_action() {
-  local target="$1" timeout_s="${2:-15}"
+  local target="$1" timeout_s="${2:-15}" pick="${3:-bottom}"
   local deadline=$((SECONDS + timeout_s))
   while ((SECONDS < deadline)); do
     if dump_ui; then
@@ -209,7 +211,7 @@ tap_action() {
       fi
       local menu coords
       for menu in Tools More; do
-        coords="$(find_node "$menu" contains)"
+        coords="$(find_node "$menu" contains "$pick")"
         if [[ -n "$coords" ]]; then
           # shellcheck disable=SC2086
           adb_cmd shell input tap $coords
@@ -416,6 +418,23 @@ if [[ "$ROOTED" == "1" ]]; then
 
   tap_text "Resources"
   assert_text "Resources" 10
+  tap_text "Compose"
+  sleep 1
+  # Open the topmost (running) fixture project so the service detail exposes Kill.
+  tap_action "Manage" 30 top
+  assert_text "Project · demo-app" 10 contains
+  assert_text "Services" 10
+  shot 11a_rooted_compose_detail
+  tap_action "Kill" 30
+  assert_text "Send signal" 10
+  tap_text "Cancel"
+  assert_text "Project · demo-app" 10 contains
+  tap_action "Remove" 30
+  assert_text "Remove container?" 10
+  tap_text "Cancel"
+  assert_text "Project · demo-app" 10 contains
+  tap_text "Close"
+  assert_text "Resources" 10
   tap_text "Containers"
   sleep 2
   assert_text "All (" 10 contains
@@ -452,6 +471,20 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Swap MB (-1 unlimited)" 5
   assert_text "CPU shares" 5
   shot 11f2_rooted_container_update
+  tap_text "Cancel"
+  assert_text "Tools" 10 contains
+  # Container details manage networks and remove the container with confirmation.
+  tap_action "Manage networks" 30
+  assert_text "Networks ·" 10 contains
+  assert_text "Connected networks" 5
+  assert_text "Connect network" 5
+  shot 11f3_rooted_container_networks
+  tap_text "Close"
+  assert_text "Tools" 10 contains
+  tap_action "Remove" 30
+  assert_text "Remove container?" 10
+  assert_text "Force remove" 5 contains
+  shot 11f4_rooted_container_remove
   tap_text "Cancel"
   assert_text "Tools" 10 contains
   # Published TCP ports expose a browser action when the container is running.

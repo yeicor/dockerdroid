@@ -234,6 +234,9 @@ func (f *fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/compose/projects", f.handleCompose)
 	mux.HandleFunc("GET /v1/compose/projects/{name}", f.handleComposeGet)
 	mux.HandleFunc("GET /v1/compose/projects/{name}/logs", f.handleComposeLogs)
+	mux.HandleFunc("POST /v1/compose/projects/{name}/start", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"output": "Started compose project " + r.PathValue("name") + "."})
+	})
 	mux.HandleFunc("GET /v1/volumes", f.handleVolumes)
 	mux.HandleFunc("GET /v1/volumes/{name}/archive", f.handleVolumeArchiveGet)
 	mux.HandleFunc("PUT /v1/volumes/{name}/archive", f.handleVolumeArchivePut)
@@ -791,11 +794,21 @@ func (f *fixture) handleComposeGet(w http.ResponseWriter, r *http.Request) {
 			"configFile": filepath.Join(f.runtimeDir, "compose", "demo-app.yaml"),
 			"running":    3, "paused": 0, "total": 3,
 			"services": []string{"api", "db", "web"}, "updatedAt": 1767085800000,
+			"content": demoCompose,
+		},
+		{
+			"name": "scratch", "status": "stopped", "managed": true,
+			"configFile": filepath.Join(f.runtimeDir, "compose", "scratch.yaml"),
+			"running":    0, "paused": 0, "total": 1,
+			"services": []string{"runner"}, "updatedAt": 1767031200000,
+			"content": "services:\n  runner:\n    image: alpine:3.20\n    command: echo hello\n",
 		},
 	}
 	for _, p := range projects {
 		if p["name"] == name {
-			writeJSON(w, http.StatusOK, map[string]any{"project": p, "content": demoCompose})
+			content := p["content"]
+			delete(p, "content")
+			writeJSON(w, http.StatusOK, map[string]any{"project": p, "content": content})
 			return
 		}
 	}

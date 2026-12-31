@@ -93,6 +93,78 @@ private fun DetailLine(label: String, value: String, mono: Boolean = false) {
 }
 
 @Composable
+fun RemoveContainerDialog(
+    api: EngineApi,
+    container: ContainerInfo,
+    onDismiss: () -> Unit,
+    onRemoved: (ContainerInfo) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var force by remember(container.id) { mutableStateOf(true) }
+    var removeVolumes by remember(container.id) { mutableStateOf(false) }
+    var busy by remember(container.id) { mutableStateOf(false) }
+    var error by remember(container.id) { mutableStateOf<String?>(null) }
+
+    CompactDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Remove container?", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Removes '${container.name}'." +
+                        if (force && (container.isRunning || container.isPaused)) " Running containers are stopped first." else "",
+                    fontSize = 12.sp,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = force,
+                        onCheckedChange = { force = it },
+                        enabled = !busy,
+                    )
+                    Text("Force remove (stops if running)", fontSize = 12.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = removeVolumes,
+                        onCheckedChange = { removeVolumes = it },
+                        enabled = !busy,
+                    )
+                    Text("Remove anonymous volumes", fontSize = 12.sp, color = WarnAmber)
+                }
+                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                error?.let { NoticeBanner(it, ErrRed) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        error = null
+                        try {
+                            withContext(Dispatchers.IO) {
+                                api.removeContainer(container.id, force = force, volumes = removeVolumes)
+                            }
+                            onRemoved(container)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = e.message ?: e.toString()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(if (busy) "Removing…" else "Remove", color = ErrRed, fontWeight = FontWeight.SemiBold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
 fun KillContainerDialog(
     api: EngineApi,
     container: ContainerInfo,
@@ -466,6 +538,7 @@ fun ContainerDetailDialog(
     onAssistant: (() -> Unit)? = null,
     onChanged: () -> Unit = {},
     onDuplicate: ((ContainerInfo) -> Unit)? = null,
+    onRemoved: ((ContainerInfo) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -529,6 +602,8 @@ fun ContainerDetailDialog(
     var showChanges by remember(target.id) { mutableStateOf(false) }
     var showCopyOut by remember(target.id) { mutableStateOf(false) }
     var showCopyIn by remember(target.id) { mutableStateOf(false) }
+    var showNetworks by remember(target.id) { mutableStateOf(false) }
+    var showRemove by remember(target.id) { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/x-tar")
@@ -751,6 +826,26 @@ fun ContainerDetailDialog(
                                     exportLauncher.launch(archiveFileName("container", target.name))
                                 },
                             ))
+                            add(ActionItem(
+                                label = "Manage networks",
+                                color = AccentBlue,
+                                enabled = busyAction == null,
+                                onClick = {
+                                    actionError = null
+                                    showNetworks = true
+                                },
+                            ))
+                            if (onRemoved != null) {
+                                add(ActionItem(
+                                    label = "Remove",
+                                    color = ErrRed,
+                                    enabled = busyAction == null,
+                                    onClick = {
+                                        actionError = null
+                                        showRemove = true
+                                    },
+                                ))
+                            }
                         }
                     },
                     overflowLabel = "Tools",
@@ -981,10 +1076,19 @@ fun ContainerDetailDialog(
                     if (target.utsMode.isNotBlank()) add("UTS ${target.utsMode}")
                 }
                 if (namespaceModes.isNotEmpty()) DetailLine("Namespaces", namespaceModes.joinToString("\n"), mono = true)
-                if (target.networks.isNotEmpty()) {
+                val networkNames = (target.networks.keys + target.networkAliases.keys).toSortedSet()
+                if (networkNames.isNotEmpty()) {
                     DetailLine(
                         "Networks",
-                        target.networks.toSortedMap().entries.joinToString("\n") { "${it.key} · ${it.value}" },
+                        networkNames.joinToString("\n") { name ->
+                            val address = target.networks[name].orEmpty()
+                            val aliases = target.networkAliases[name].orEmpty()
+                            buildList {
+                                add(name)
+                                if (address.isNotBlank()) add(address)
+                                if (aliases.isNotEmpty()) add("aliases: ${aliases.joinToString(", ")}")
+                            }.joinToString(" · ")
+                        },
                         mono = true,
                     )
                 }
@@ -1082,6 +1186,30 @@ fun ContainerDetailDialog(
                 showCopyOut = false
                 actionError = null
                 actionNotice = notice
+            },
+        )
+    }
+
+    if (showNetworks && api != null) {
+        ContainerNetworkDialog(
+            api = api,
+            container = target,
+            onDismiss = { showNetworks = false },
+            onChanged = {
+                refreshTick++
+                onChanged()
+            },
+        )
+    }
+
+    if (showRemove && api != null && onRemoved != null) {
+        RemoveContainerDialog(
+            api = api,
+            container = target,
+            onDismiss = { showRemove = false },
+            onRemoved = { removed ->
+                showRemove = false
+                onRemoved(removed)
             },
         )
     }
@@ -1446,6 +1574,8 @@ fun ComposeProjectDetailDialog(
     var scaleReplicas by remember(project.name) { mutableStateOf("1") }
     var portChooserFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
     var execFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
+    var killFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
+    var removeFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
 
     LaunchedEffect(project.name) {
         try {
@@ -1549,14 +1679,20 @@ fun ComposeProjectDetailDialog(
 
                 ActionBar(
                     actions = buildList {
-                        if (!project.isRunning && !project.isPaused && project.configFile.isNotBlank()) {
+                        if (!project.isRunning && !project.isPaused &&
+                            (project.configFile.isNotBlank() || project.hasContainers)
+                        ) {
                             add(ActionItem(
                                 label = "Start",
                                 color = OkGreen,
                                 enabled = busy == null,
                                 onClick = {
-                                    runProjectAction("up", "Project ${project.name} started.") {
-                                        api.composeUp(project.name)
+                                    runProjectAction("start", "Project ${project.name} started.") {
+                                        if (project.hasContainers) {
+                                            api.composeStart(project.name)
+                                        } else {
+                                            api.composeUp(project.name)
+                                        }
                                     }
                                 },
                             ))
@@ -2005,10 +2141,24 @@ fun ComposeProjectDetailDialog(
                                             },
                                         ))
                                     }
+                                    if (c.isRunning || c.isPaused) {
+                                        add(ActionItem(
+                                            label = "Kill",
+                                            color = ErrRed,
+                                            enabled = busy == null,
+                                            onClick = { killFor = c },
+                                        ))
+                                    }
                                     add(ActionItem(
                                         label = "Details",
                                         enabled = busy == null,
                                         onClick = { onOpenContainerDetail(c) },
+                                    ))
+                                    add(ActionItem(
+                                        label = "Remove",
+                                        color = ErrRed,
+                                        enabled = busy == null,
+                                        onClick = { removeFor = c },
                                     ))
                                 },
                             )
@@ -2035,6 +2185,32 @@ fun ComposeProjectDetailDialog(
             api = api,
             container = target,
             onDismiss = { execFor = null },
+        )
+    }
+
+    killFor?.let { target ->
+        KillContainerDialog(
+            api = api,
+            container = target,
+            onDismiss = { killFor = null },
+            onKilled = {
+                killFor = null
+                error = null
+                onChanged()
+            },
+        )
+    }
+
+    removeFor?.let { target ->
+        RemoveContainerDialog(
+            api = api,
+            container = target,
+            onDismiss = { removeFor = null },
+            onRemoved = {
+                removeFor = null
+                error = null
+                onChanged()
+            },
         )
     }
 

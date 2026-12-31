@@ -63,6 +63,19 @@ func TestCombineComposeOutput(t *testing.T) {
 	}
 }
 
+func TestComposeContainerCanStart(t *testing.T) {
+	for _, state := range []string{"created", "exited", "dead"} {
+		if !composeContainerCanStart(state) {
+			t.Fatalf("composeContainerCanStart(%q) = false, want true", state)
+		}
+	}
+	for _, state := range []string{"running", "paused", "restarting", "removing", ""} {
+		if composeContainerCanStart(state) {
+			t.Fatalf("composeContainerCanStart(%q) = true, want false", state)
+		}
+	}
+}
+
 func TestComposeProjectViewSortsServices(t *testing.T) {
 	summary := &composeProjectSummary{
 		project:    composeProject{Name: "demo", Managed: true},

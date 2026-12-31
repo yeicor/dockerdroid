@@ -1464,6 +1464,11 @@ class EngineApi(val handshake: Handshake) {
             )
         ).str("output")
 
+    fun composeStart(name: String): String =
+        JSONObject(
+            request("POST", "/v1/compose/projects/${seg(name)}/start", JSONObject(), timeoutMs = 600_000)
+        ).str("output")
+
     fun composeRestart(name: String): String =
         JSONObject(
             request("POST", "/v1/compose/projects/${seg(name)}/restart", JSONObject(), timeoutMs = 600_000)

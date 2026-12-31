@@ -150,8 +150,6 @@ fun ResourcesScreen(
     var busyNetwork by remember { mutableStateOf<String?>(null) }
     var refreshTick by remember { mutableStateOf(0) }
     var pendingRemove by remember { mutableStateOf<ContainerInfo?>(null) }
-    var pendingRemoveForce by remember { mutableStateOf(true) }
-    var pendingRemoveVolumes by remember { mutableStateOf(false) }
     var pendingImageForce by remember { mutableStateOf(false) }
     var pendingKill by remember { mutableStateOf<ContainerInfo?>(null) }
     var editorState by remember { mutableStateOf<ComposeEditorState?>(null) }
@@ -925,7 +923,7 @@ fun ResourcesScreen(
 
         if (section == ResourceSection.Compose && projects.isNotEmpty()) {
             val startableProjects = filteredProjects.filter {
-                !it.isRunning && !it.isPaused && it.configFile.isNotBlank()
+                !it.isRunning && !it.isPaused && (it.configFile.isNotBlank() || it.hasContainers)
             }
             val stoppableProjects = filteredProjects.filter { it.activeCount > 0 }
             val restartableProjects = filteredProjects.filter {
@@ -947,7 +945,11 @@ fun ResourcesScreen(
                         onClick = {
                             dismiss()
                             runBulkComposeAction("Started", startableProjects) { engine, project ->
-                                engine.composeUp(project.name)
+                                if (project.hasContainers) {
+                                    engine.composeStart(project.name)
+                                } else {
+                                    engine.composeUp(project.name)
+                                }
                             }
                         },
                     )
@@ -1402,11 +1404,7 @@ fun ResourcesScreen(
                                                     label = "Remove",
                                                     color = ErrRed,
                                                     enabled = busyId == null,
-                                                    onClick = {
-                                                        pendingRemoveForce = true
-                                                        pendingRemoveVolumes = false
-                                                        pendingRemove = c
-                                                    },
+                                                    onClick = { pendingRemove = c },
                                                 )
                                             )
                                         },
@@ -1515,10 +1513,15 @@ fun ResourcesScreen(
                                                     ActionItem(
                                                         label = "Start",
                                                         color = OkGreen,
-                                                        enabled = busyProject == null && project.configFile.isNotBlank(),
+                                                        enabled = busyProject == null &&
+                                                            (project.configFile.isNotBlank() || project.hasContainers),
                                                         onClick = {
                                                             runComposeAction(project, "Project ${project.name} started.") {
-                                                                it.composeUp(project.name)
+                                                                if (project.hasContainers) {
+                                                                    it.composeStart(project.name)
+                                                                } else {
+                                                                    it.composeUp(project.name)
+                                                                }
                                                             }
                                                         },
                                                     )
@@ -2377,6 +2380,13 @@ fun ResourcesScreen(
                     }
                 }
             },
+            onRemoved = { removed ->
+                detailFor = null
+                detailInspect = null
+                error = null
+                message = "Removed ${removed.name}"
+                refresh()
+            },
         )
     }
 
@@ -3028,62 +3038,20 @@ fun ResourcesScreen(
     }
 
     pendingRemove?.let { target ->
-        CompactDialog(
-            onDismissRequest = { pendingRemove = null },
-            title = { Text("Remove container?", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Removes '${target.name}'.", fontSize = 12.sp)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = pendingRemoveForce,
-                            onCheckedChange = { pendingRemoveForce = it },
-                        )
-                        Text("Force remove (stops if running)", fontSize = 12.sp)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = pendingRemoveVolumes,
-                            onCheckedChange = { pendingRemoveVolumes = it },
-                        )
-                        Text("Remove anonymous volumes", fontSize = 12.sp, color = WarnAmber)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val force = pendingRemoveForce
-                        val volumes = pendingRemoveVolumes
-                        pendingRemove = null
-                        if (api == null) {
-                            error = "Engine is stopped"
-                        } else {
-                            scope.launch {
-                                busyId = target.id
-                                error = null
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        api.removeContainer(target.id, force = force, volumes = volumes)
-                                    }
-                                    message = "Removed ${target.name}"
-                                    refresh()
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    error = e.message ?: e.toString()
-                                } finally {
-                                    busyId = null
-                                }
-                            }
-                        }
-                    },
-                ) { Text("Remove", color = ErrRed, fontWeight = FontWeight.SemiBold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingRemove = null }) { Text("Cancel") }
-            },
-        )
+        val active = api
+        if (active != null) {
+            RemoveContainerDialog(
+                api = active,
+                container = target,
+                onDismiss = { pendingRemove = null },
+                onRemoved = { removed ->
+                    pendingRemove = null
+                    error = null
+                    message = "Removed ${removed.name}"
+                    refresh()
+                },
+            )
+        }
     }
 
     pendingKill?.let { target ->
