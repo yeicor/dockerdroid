@@ -452,6 +452,8 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Tools" 10 contains
   assert_text "Logs" 10
   shot 11d_rooted_container_detail
+  tap_action "Copy info" 20
+  assert_text "Tools" 10 contains
   tap_action "Copy out" 30
   assert_text "Copy from container" 10
   assert_text "Save tar" 10

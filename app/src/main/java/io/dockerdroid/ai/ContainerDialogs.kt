@@ -73,6 +73,192 @@ private fun formatProcessTable(p: ContainerProcesses): String {
 private fun mbField(bytes: Long): String =
     if (bytes > 0) ((bytes + 1024 * 1024 - 1) / (1024 * 1024)).toString() else ""
 
+fun healthcheckConfigText(c: ContainerInfo): String = buildList {
+    if (c.healthcheckTest.isNotEmpty()) {
+        val test = when (c.healthcheckTest[0].uppercase()) {
+            "NONE" -> "disabled"
+            "CMD-SHELL" -> "CMD-SHELL " + c.healthcheckTest.drop(1).joinToString(" ")
+            "CMD" -> "CMD " + c.healthcheckTest.drop(1).joinToString(" ")
+            else -> c.healthcheckTest.joinToString(" ")
+        }
+        add("test $test")
+    }
+    if (c.healthcheckIntervalSeconds > 0) add("interval ${c.healthcheckIntervalSeconds}s")
+    if (c.healthcheckTimeoutSeconds > 0) add("timeout ${c.healthcheckTimeoutSeconds}s")
+    if (c.healthcheckStartPeriodSeconds > 0) add("start period ${c.healthcheckStartPeriodSeconds}s")
+    if (c.healthcheckRetries > 0) add("retries ${c.healthcheckRetries}")
+}.joinToString("\n")
+
+fun healthLogText(log: List<ContainerHealthLog>, limit: Int = 5): String {
+    if (log.isEmpty()) return ""
+    val recent = log.takeLast(limit.coerceAtLeast(1))
+    return recent.joinToString("\n") { entry ->
+        val time = formatTimestamp(entry.end.ifBlank { entry.start })
+        val header = buildList {
+            if (time.isNotBlank()) add(time)
+            add("exit ${entry.exitCode}")
+        }.joinToString(" · ")
+        val output = entry.output.trim().lineSequence()
+            .filter { it.isNotBlank() }
+            .take(4)
+            .joinToString("\n  ")
+        if (output.isBlank()) header else "$header\n  $output"
+    }
+}
+
+fun containerInfoText(c: ContainerInfo): String = buildString {
+    appendLine("Container: ${c.name}")
+    appendLine("ID: ${c.id}")
+    appendLine("Image: ${c.image}")
+    if (c.imageId.isNotBlank()) appendLine("Image ID: ${c.imageId}")
+    appendLine("State: ${c.state}" + if (c.state == "exited") " (${c.exitCode})" else "")
+    if (c.status.isNotBlank()) appendLine("Status: ${c.status}")
+    if (c.health.isNotBlank()) appendLine("Health: ${c.health}")
+    if (c.command.isNotBlank()) appendLine("Command: ${c.command}")
+    if (c.entrypoint.isNotEmpty()) appendLine("Entrypoint: ${joinCommandTokens(c.entrypoint)}")
+    if (c.cmd.isNotEmpty()) appendLine("Cmd: ${joinCommandTokens(c.cmd)}")
+    if (c.composeProject.isNotBlank()) {
+        appendLine(
+            "Compose project: ${c.composeProject}" +
+                if (c.composeService.isNotBlank()) " / ${c.composeService}" else ""
+        )
+    }
+    if (c.hostname.isNotBlank()) appendLine("Hostname: ${c.hostname}")
+    if (c.user.isNotBlank()) appendLine("User: ${c.user}")
+    if (c.workingDir.isNotBlank()) appendLine("Working dir: ${c.workingDir}")
+    if (c.createdAt.isNotBlank()) appendLine("Created: ${formatTimestamp(c.createdAt)}")
+    if (c.startedAt.isNotBlank()) appendLine("Started: ${formatTimestamp(c.startedAt)}")
+    if (c.finishedAt.isNotBlank()) appendLine("Finished: ${formatTimestamp(c.finishedAt)}")
+    if (c.restartCount > 0) appendLine("Restarts: ${c.restartCount}")
+    if (c.restartPolicy.isNotBlank()) appendLine("Restart policy: ${c.restartPolicy}")
+    if (c.pid > 0) appendLine("PID: ${c.pid}")
+    if (c.oomKilled) appendLine("OOM killed: yes")
+    if (c.error.isNotBlank()) appendLine("Error: ${c.error}")
+    if (c.memoryBytes > 0) appendLine("Memory limit: ${formatBytes(c.memoryBytes)}")
+    if (c.memoryReservationBytes > 0) {
+        appendLine("Memory reservation: ${formatBytes(c.memoryReservationBytes)}")
+    }
+    if (c.memorySwapBytes == -1L) {
+        appendLine("Memory swap: unlimited")
+    } else if (c.memorySwapBytes > 0) {
+        appendLine("Memory swap: ${formatBytes(c.memorySwapBytes)}")
+    }
+    if (c.nanoCpus > 0) {
+        appendLine("CPU limit: " + String.format(Locale.US, "%.2f cores", c.cpuLimitCores))
+    }
+    if (c.cpuShares > 0) appendLine("CPU shares: ${c.cpuShares}")
+    if (c.pidsLimit > 0) appendLine("PIDs limit: ${c.pidsLimit}")
+    val flags = buildList {
+        if (c.readOnlyRootfs) add("read-only rootfs")
+        if (c.autoRemove) add("auto-remove")
+        if (c.privileged) add("privileged")
+        if (c.init) add("docker-init")
+    }
+    if (flags.isNotEmpty()) appendLine("Runtime flags: ${flags.joinToString(", ")}")
+    if (c.capAdd.isNotEmpty()) appendLine("Cap add: ${c.capAdd.joinToString(", ")}")
+    if (c.capDrop.isNotEmpty()) appendLine("Cap drop: ${c.capDrop.joinToString(", ")}")
+    if (c.groupAdd.isNotEmpty()) appendLine("Supplementary groups: ${c.groupAdd.joinToString(", ")}")
+    if (c.logDriver.isNotBlank()) appendLine("Log driver: ${c.logDriver}")
+    if (c.logOptions.isNotEmpty()) {
+        appendLine("Log options:")
+        c.logOptions.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+    }
+    if (c.networkMode.isNotBlank()) appendLine("Network mode: ${c.networkMode}")
+    val networkNames = (c.networks.keys + c.networkAliases.keys).toSortedSet()
+    if (networkNames.isNotEmpty()) {
+        appendLine("Networks:")
+        networkNames.forEach { name ->
+            val address = c.networks[name].orEmpty()
+            val aliases = c.networkAliases[name].orEmpty()
+            val parts = buildList {
+                add(name)
+                if (address.isNotBlank()) add(address)
+                if (aliases.isNotEmpty()) add("aliases: ${aliases.joinToString(", ")}")
+            }.joinToString(" · ")
+            appendLine("  $parts")
+        }
+    }
+    if (c.extraHosts.isNotEmpty()) {
+        appendLine("Extra hosts:")
+        c.extraHosts.forEach { appendLine("  $it") }
+    }
+    if (c.dns.isNotEmpty()) appendLine("DNS: ${c.dns.joinToString(", ")}")
+    if (c.sysctls.isNotEmpty()) {
+        appendLine("Sysctls:")
+        c.sysctls.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+    }
+    if (c.tmpfs.isNotEmpty()) {
+        appendLine("Tmpfs:")
+        c.tmpfs.toSortedMap().forEach { (path, opts) ->
+            appendLine("  " + if (opts.isBlank()) path else "$path=$opts")
+        }
+    }
+    if (c.devices.isNotEmpty()) {
+        appendLine("Devices:")
+        c.devices.forEach { appendLine("  $it") }
+    }
+    if (c.securityOpt.isNotEmpty()) {
+        appendLine("Security options:")
+        c.securityOpt.forEach { appendLine("  $it") }
+    }
+    if (c.shmSizeBytes > 0) appendLine("Shared memory: ${formatBytes(c.shmSizeBytes)}")
+    if (c.stopSignal.isNotBlank()) appendLine("Stop signal: ${c.stopSignal}")
+    if (c.stopTimeout > 0) appendLine("Stop timeout: ${c.stopTimeout}s")
+    val namespaceModes = buildList {
+        if (c.ipcMode.isNotBlank()) add("IPC ${c.ipcMode}")
+        if (c.pidMode.isNotBlank()) add("PID ${c.pidMode}")
+        if (c.utsMode.isNotBlank()) add("UTS ${c.utsMode}")
+    }
+    if (namespaceModes.isNotEmpty()) appendLine("Namespaces: ${namespaceModes.joinToString(", ")}")
+    if (c.ports.isNotEmpty()) {
+        appendLine("Ports:")
+        c.ports.forEach { appendLine("  $it") }
+    }
+    if (c.mounts.isNotEmpty()) {
+        appendLine("Mounts:")
+        c.mounts.forEach { appendLine("  ${it.summary}") }
+    }
+    if (c.env.isNotEmpty()) {
+        appendLine("Environment:")
+        c.env.forEach { appendLine("  $it") }
+    }
+    if (c.labels.isNotEmpty()) {
+        appendLine("Labels:")
+        c.labels.toSortedMap().forEach { (k, v) -> appendLine("  $k=$v") }
+    }
+    val healthcheck = healthcheckConfigText(c)
+    if (healthcheck.isNotBlank()) {
+        appendLine("Healthcheck:")
+        healthcheck.lineSequence().forEach { appendLine("  $it") }
+    }
+    val healthLog = healthLogText(c.healthLog, c.healthLog.size)
+    if (healthLog.isNotBlank()) {
+        appendLine("Health log:")
+        healthLog.lineSequence().forEach { appendLine("  $it") }
+    }
+}.trimEnd()
+
+fun composeProjectInfoText(project: ComposeProject, containers: List<ContainerInfo>): String = buildString {
+    appendLine("Compose project: ${project.name}")
+    appendLine("Status: ${project.status}")
+    appendLine("Containers: ${project.running}/${project.total} running" +
+        if (project.paused > 0) " · ${project.paused} paused" else "")
+    if (project.managed) appendLine("Managed: yes")
+    if (project.configFile.isNotBlank()) appendLine("Compose file: ${project.configFile}")
+    if (project.services.isNotEmpty()) appendLine("Services: ${project.services.joinToString(", ")}")
+    if (containers.isNotEmpty()) {
+        appendLine("Project containers:")
+        containers.sortedWith(compareBy<ContainerInfo> { it.composeService }.thenBy { it.name })
+            .forEach { c ->
+                appendLine(
+                    "  ${c.composeService.ifBlank { c.name }} · ${c.name} · ${c.state}" +
+                        (if (c.health.isNotBlank()) " (${c.health})" else "") +
+                        " · ${c.image}"
+                )
+            }
+    }
+}.trimEnd()
+
 @Composable
 private fun DetailLine(label: String, value: String, mono: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -747,6 +933,17 @@ fun ContainerDetailDialog(
                         ActionItem(label = "Logs", onClick = onLogs),
                     ),
                     overflow = buildList {
+                        add(ActionItem(
+                            label = "Copy info",
+                            color = AccentBlue,
+                            onClick = {
+                                copyTextToClipboard(
+                                    context,
+                                    "Container ${target.name}",
+                                    containerInfoText(target),
+                                )
+                            },
+                        ))
                         if (target.isRunning && openablePorts.isNotEmpty()) {
                             add(ActionItem(
                                 label = "Open port",
@@ -872,7 +1069,7 @@ fun ContainerDetailDialog(
                                     enabled = busyAction == null,
                                     onClick = {
                                         runAction("stop", "Stopped ${target.name}") { engine ->
-                                            engine.stopContainer(target.id, 8)
+                                            engine.stopContainer(target.id, stopTimeoutFor(target))
                                         }
                                     },
                                 ))
@@ -909,7 +1106,7 @@ fun ContainerDetailDialog(
                                     enabled = busyAction == null,
                                     onClick = {
                                         runAction("restart", "Restarted ${target.name}") { engine ->
-                                            engine.restartContainer(target.id, 8)
+                                            engine.restartContainer(target.id, stopTimeoutFor(target))
                                         }
                                     },
                                 ))
@@ -982,6 +1179,15 @@ fun ContainerDetailDialog(
                 }
                 DetailLine("ID", target.id, mono = true)
                 DetailLine("Image", target.image)
+                if (target.imageId.isNotBlank()) DetailLine("Image ID", target.imageId, mono = true)
+                val healthcheckConfig = healthcheckConfigText(target)
+                if (healthcheckConfig.isNotBlank()) {
+                    DetailLine("Healthcheck", healthcheckConfig, mono = true)
+                }
+                val healthLog = healthLogText(target.healthLog)
+                if (healthLog.isNotBlank()) {
+                    DetailLine("Health log (${target.healthLog.size})", healthLog, mono = true)
+                }
                 if (target.command.isNotBlank()) {
                     DetailLine("Command", target.command, mono = true)
                 }
@@ -1010,11 +1216,25 @@ fun ContainerDetailDialog(
                 if (target.restartPolicy.isNotBlank()) {
                     DetailLine("Restart policy", target.restartPolicy)
                 }
+                if (target.pid > 0) DetailLine("PID", target.pid.toString())
+                if (target.oomKilled) DetailLine("OOM killed", "yes")
+                if (target.error.isNotBlank()) DetailLine("Error", target.error)
                 if (target.memoryBytes > 0) {
                     DetailLine("Memory limit", formatBytes(target.memoryBytes))
                 }
+                if (target.memoryReservationBytes > 0) {
+                    DetailLine("Memory reservation", formatBytes(target.memoryReservationBytes))
+                }
+                if (target.memorySwapBytes == -1L) {
+                    DetailLine("Memory swap", "unlimited")
+                } else if (target.memorySwapBytes > 0) {
+                    DetailLine("Memory swap", formatBytes(target.memorySwapBytes))
+                }
                 if (target.nanoCpus > 0) {
                     DetailLine("CPU limit", String.format(Locale.US, "%.2f cores", target.cpuLimitCores))
+                }
+                if (target.cpuShares > 0) {
+                    DetailLine("CPU shares", target.cpuShares.toString())
                 }
                 if (target.pidsLimit > 0) {
                     DetailLine("PIDs limit", target.pidsLimit.toString())
@@ -1028,6 +1248,17 @@ fun ContainerDetailDialog(
                 if (flags.isNotEmpty()) DetailLine("Runtime flags", flags.joinToString(", "))
                 if (target.capAdd.isNotEmpty()) DetailLine("Cap add", target.capAdd.joinToString(", "), mono = true)
                 if (target.capDrop.isNotEmpty()) DetailLine("Cap drop", target.capDrop.joinToString(", "), mono = true)
+                if (target.groupAdd.isNotEmpty()) {
+                    DetailLine("Supplementary groups", target.groupAdd.joinToString(", "), mono = true)
+                }
+                if (target.logDriver.isNotBlank()) DetailLine("Log driver", target.logDriver, mono = true)
+                if (target.logOptions.isNotEmpty()) {
+                    DetailLine(
+                        "Log options",
+                        target.logOptions.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
+                        mono = true,
+                    )
+                }
                 if (target.networkMode.isNotBlank()) DetailLine("Network mode", target.networkMode, mono = true)
                 if (target.extraHosts.isNotEmpty()) {
                     DetailLine("Extra hosts", target.extraHosts.joinToString("\n"), mono = true)
@@ -1728,6 +1959,18 @@ fun ComposeProjectDetailDialog(
                         ))
                     },
                     overflow = buildList {
+                        add(ActionItem(
+                            label = "Copy info",
+                            color = AccentBlue,
+                            enabled = busy == null,
+                            onClick = {
+                                copyTextToClipboard(
+                                    context,
+                                    "Compose project ${project.name}",
+                                    composeProjectInfoText(project, sortedContainers),
+                                )
+                            },
+                        ))
                         if (project.running > 0) {
                             add(ActionItem(
                                 label = "Pause",
@@ -2077,7 +2320,9 @@ fun ComposeProjectDetailDialog(
                                             color = WarnAmber,
                                             enabled = busy == null,
                                             onClick = {
-                                                runContainerAction(c, "stop") { api.stopContainer(c.id, 8) }
+                                                runContainerAction(c, "stop") {
+                                                    api.stopContainer(c.id, stopTimeoutFor(c))
+                                                }
                                             },
                                         ))
                                     }
@@ -2137,7 +2382,9 @@ fun ComposeProjectDetailDialog(
                                             label = "Restart",
                                             enabled = busy == null,
                                             onClick = {
-                                                runContainerAction(c, "restart") { api.restartContainer(c.id, 8) }
+                                                runContainerAction(c, "restart") {
+                                                    api.restartContainer(c.id, stopTimeoutFor(c))
+                                                }
                                             },
                                         ))
                                     }

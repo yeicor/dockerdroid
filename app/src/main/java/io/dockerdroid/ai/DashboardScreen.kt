@@ -47,7 +47,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private fun diagnosticsReport(info: EngineInfo): String = buildString {
+fun diagnosticsReport(info: EngineInfo): String = buildString {
     appendLine("DockerDroid diagnostics")
     appendLine("Engine: ${info.version}")
     appendLine("OS/arch: ${info.operatingSystem}/${info.architecture}")

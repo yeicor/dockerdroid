@@ -154,6 +154,10 @@ data class ContainerInfo(
     val cpuLimitCores: Double get() = nanoCpus / 1_000_000_000.0
 }
 
+/** Uses the container's configured stop timeout when set, preserving the 8s default. */
+fun stopTimeoutFor(container: ContainerInfo): Int =
+    if (container.stopTimeout > 0) container.stopTimeout else 8
+
 data class ImagePruneResult(
     val deleted: List<String>,
     val reclaimedBytes: Long,

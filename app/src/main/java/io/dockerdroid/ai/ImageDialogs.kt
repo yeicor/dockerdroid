@@ -399,6 +399,17 @@ fun ImageDetailsDialog(
                                     }
                                 },
                             ))
+                            add(ActionItem(
+                                label = "Copy info",
+                                color = AccentBlue,
+                                onClick = {
+                                    copyTextToClipboard(
+                                        context,
+                                        "Image ${image.displayName}",
+                                        imageDetailText(d),
+                                    )
+                                },
+                            ))
                             if (image.repoTags.isNotEmpty()) {
                                 add(ActionItem(
                                     label = "Push",

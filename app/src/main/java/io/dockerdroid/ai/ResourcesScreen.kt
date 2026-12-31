@@ -131,6 +131,7 @@ fun ResourcesScreen(
     var pendingImageSave by remember { mutableStateOf<ImageInfo?>(null) }
     var imageDetailsFor by remember { mutableStateOf<ImageInfo?>(null) }
     var tagForImage by remember { mutableStateOf<ImageInfo?>(null) }
+    var pushImageFor by remember { mutableStateOf<ImageInfo?>(null) }
     var pendingImageRemove by remember { mutableStateOf<ImageInfo?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var createSeed by remember { mutableStateOf("") }
@@ -156,6 +157,9 @@ fun ResourcesScreen(
     var pendingComposeDown by remember { mutableStateOf<ComposeProject?>(null) }
     var composeDownRemoveVolumes by remember { mutableStateOf(false) }
     var composeDownRemoveImages by remember { mutableStateOf("") }
+    var pendingComposeBuild by remember { mutableStateOf<ComposeProject?>(null) }
+    var composeBuildNoCache by remember { mutableStateOf(false) }
+    var composeBuildPull by remember { mutableStateOf(false) }
     var pendingComposeDelete by remember { mutableStateOf<ComposeProject?>(null) }
     var pendingVolumeRemove by remember { mutableStateOf<VolumeInfo?>(null) }
     var pendingVolumeForce by remember { mutableStateOf(false) }
@@ -875,7 +879,7 @@ fun ResourcesScreen(
                         onClick = {
                             dismiss()
                             runBulkContainerAction("Stopped", stoppable) { engine, c ->
-                                engine.stopContainer(c.id, 8)
+                                engine.stopContainer(c.id, stopTimeoutFor(c))
                             }
                         },
                     )
@@ -886,7 +890,7 @@ fun ResourcesScreen(
                         onClick = {
                             dismiss()
                             runBulkContainerAction("Restarted", restartable) { engine, c ->
-                                engine.restartContainer(c.id, 8)
+                                engine.restartContainer(c.id, stopTimeoutFor(c))
                             }
                         },
                     )
@@ -1110,6 +1114,14 @@ fun ResourcesScreen(
                                             if (img.repoTags.isNotEmpty()) {
                                                 add(
                                                     ActionItem(
+                                                        label = "Push",
+                                                        color = WarnAmber,
+                                                        enabled = !pulling && !imageTransferBusy,
+                                                        onClick = { pushImageFor = img },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
                                                         label = "Pull latest",
                                                         color = AccentBlue,
                                                         enabled = !pulling && !imageTransferBusy,
@@ -1282,7 +1294,9 @@ fun ResourcesScreen(
                                                         color = WarnAmber,
                                                         enabled = busyId == null,
                                                         onClick = {
-                                                            runContainerAction(c) { it.stopContainer(c.id, 8) }
+                                                            runContainerAction(c) {
+                                                                it.stopContainer(c.id, stopTimeoutFor(c))
+                                                            }
                                                         },
                                                     )
                                                 )
@@ -1326,7 +1340,9 @@ fun ResourcesScreen(
                                                         label = "Restart",
                                                         enabled = busyId == null,
                                                         onClick = {
-                                                            runContainerAction(c) { it.restartContainer(c.id, 8) }
+                                                            runContainerAction(c) {
+                                                                it.restartContainer(c.id, stopTimeoutFor(c))
+                                                            }
                                                         },
                                                     )
                                                 )
@@ -1589,6 +1605,33 @@ fun ResourcesScreen(
                                                         onClick = {
                                                             runComposeAction(project, "Images pulled.") {
                                                                 it.composePull(project.name)
+                                                            }
+                                                        },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
+                                                        label = "Build",
+                                                        color = AccentBlue,
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            composeBuildNoCache = false
+                                                            composeBuildPull = false
+                                                            pendingComposeBuild = project
+                                                        },
+                                                    )
+                                                )
+                                                add(
+                                                    ActionItem(
+                                                        label = "Create",
+                                                        color = AccentBlue,
+                                                        enabled = busyProject == null,
+                                                        onClick = {
+                                                            runComposeAction(
+                                                                project,
+                                                                "Project ${project.name} containers created.",
+                                                            ) {
+                                                                it.composeCreate(project.name)
                                                             }
                                                         },
                                                     )
@@ -2196,6 +2239,16 @@ fun ResourcesScreen(
                     error = null
                     refresh()
                 },
+            )
+        }
+    }
+
+    pushImageFor?.let { img ->
+        if (api != null) {
+            PushImageDialog(
+                api = api,
+                ref = img.repoTags.firstOrNull() ?: img.id,
+                onDismiss = { pushImageFor = null },
             )
         }
     }
@@ -2838,6 +2891,44 @@ fun ResourcesScreen(
                     composeDownRemoveVolumes = false
                     composeDownRemoveImages = ""
                 }) { Text("Cancel") }
+            },
+        )
+    }
+
+    pendingComposeBuild?.let { project ->
+        CompactDialog(
+            onDismissRequest = { pendingComposeBuild = null },
+            title = { Text("Build compose images", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = composeBuildNoCache,
+                            onCheckedChange = { composeBuildNoCache = it },
+                        )
+                        Text("Do not use build cache", fontSize = 12.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = composeBuildPull,
+                            onCheckedChange = { composeBuildPull = it },
+                        )
+                        Text("Always attempt to pull newer base images", fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val noCache = composeBuildNoCache
+                    val pull = composeBuildPull
+                    pendingComposeBuild = null
+                    runComposeAction(project, "Project ${project.name} images built.") {
+                        it.composeBuild(project.name, noCache = noCache, pull = pull)
+                    }
+                }) { Text("Build") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingComposeBuild = null }) { Text("Cancel") }
             },
         )
     }

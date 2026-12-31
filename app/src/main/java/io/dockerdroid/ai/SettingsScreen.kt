@@ -50,6 +50,36 @@ private fun isBatteryUnrestricted(context: Context): Boolean =
     (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
         ?.isIgnoringBatteryOptimizations(context.packageName) ?: true
 
+private fun engineDetailsText(handshake: Handshake, info: EngineInfo?): String = buildString {
+    appendLine("DockerDroid engine")
+    appendLine("Version: ${handshake.version}")
+    appendLine("API version: ${handshake.apiVersion}")
+    appendLine("Unix socket: ${handshake.unixSocket}")
+    appendLine("Data dir: ${handshake.dataDir}")
+    appendLine("PID: ${handshake.pid}")
+    if (handshake.startedAt.isNotBlank()) appendLine("Started: ${handshake.startedAt}")
+    if (info != null) {
+        if (info.operatingSystem.isNotBlank()) appendLine("OS: ${info.operatingSystem}")
+        if (info.architecture.isNotBlank()) appendLine("Architecture: ${info.architecture}")
+        if (info.runtimeDir.isNotBlank()) appendLine("Runtime dir: ${info.runtimeDir}")
+        appendLine("Host networking: ${if (info.hostNetworking) "yes" else "no"}")
+        if (info.pidNamespace.isNotBlank()) appendLine("PID namespace: ${info.pidNamespace}")
+        if (info.emulation) appendLine("Emulation: yes")
+        appendLine(
+            "Containers: ${info.runningContainers} running, ${info.stoppedContainers} stopped"
+        )
+        appendLine("Images: ${info.images}")
+        appendLine("Volumes: ${info.volumes}")
+        appendLine(
+            "Storage: ${formatBytes(info.storageFreeBytes)} free of ${formatBytes(info.storageTotalBytes)}"
+        )
+        if (info.features.isNotEmpty()) {
+            appendLine("Features:")
+            info.features.forEach { appendLine("  $it") }
+        }
+    }
+}.trimEnd()
+
 @Composable
 fun SettingsScreen(
     status: EngineStatus,
@@ -91,10 +121,37 @@ fun SettingsScreen(
 
     var devMode by remember { mutableStateOf(AppPrefs.developerMode(context)) }
     var versionTaps by remember { mutableStateOf(0) }
+    var engineInfo by remember { mutableStateOf<EngineInfo?>(null) }
+    var engineInfoError by remember { mutableStateOf<String?>(null) }
+    var engineInfoLoading by remember { mutableStateOf(false) }
+    var engineInfoRefresh by remember { mutableStateOf(0) }
     val versionName = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull().orEmpty()
+    }
+
+    LaunchedEffect(running?.handshake, engineInfoRefresh) {
+        val active = running
+        if (active == null) {
+            engineInfo = null
+            engineInfoError = null
+            engineInfoLoading = false
+            return@LaunchedEffect
+        }
+        engineInfoLoading = true
+        engineInfoError = null
+        try {
+            engineInfo = withContext(Dispatchers.IO) {
+                EngineApi(active.handshake).info()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            engineInfoError = e.message ?: e.toString()
+        } finally {
+            engineInfoLoading = false
+        }
     }
 
     LaunchedEffect(running?.handshake, authReload) {
@@ -552,20 +609,6 @@ fun SettingsScreen(
                 )
             },
         ) {
-            val handshake = running?.handshake
-            if (handshake != null) {
-                KV("Version", handshake.version)
-                KV("API version", handshake.apiVersion)
-                KV("Unix socket", handshake.unixSocket)
-                KV("Data dir", handshake.dataDir)
-                KV("PID", handshake.pid.toString())
-            } else {
-                Text(
-                    "Start the engine to view engine details.",
-                    fontSize = 12.sp,
-                    color = DimText,
-                )
-            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -592,6 +635,92 @@ fun SettingsScreen(
                         )
                         onOpenTerminal()
                     },
+                )
+            }
+            val handshake = running?.handshake
+            if (handshake != null) {
+                val info = engineInfo
+                ActionBar(
+                    actions = buildList {
+                        add(
+                            ActionItem(
+                                label = "Refresh",
+                                enabled = !engineInfoLoading,
+                                onClick = { engineInfoRefresh++ },
+                            )
+                        )
+                        add(
+                            ActionItem(
+                                label = "Copy details",
+                                color = AccentBlue,
+                                onClick = {
+                                    copyTextToClipboard(
+                                        context,
+                                        "Engine details",
+                                        engineDetailsText(handshake, info),
+                                    )
+                                },
+                            )
+                        )
+                    },
+                    overflow = if (info != null) {
+                        listOf(
+                            ActionItem(
+                                label = "Share diagnostics",
+                                onClick = {
+                                    shareText(context, "DockerDroid diagnostics", diagnosticsReport(info))
+                                },
+                            )
+                        )
+                    } else {
+                        emptyList()
+                    },
+                )
+                if (engineInfoLoading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                engineInfoError?.let { NoticeBanner("Engine info unavailable: $it", WarnAmber) }
+                KV("Version", handshake.version)
+                KV("API version", handshake.apiVersion)
+                KV("Unix socket", handshake.unixSocket)
+                KV("Data dir", handshake.dataDir)
+                if (info != null) {
+                    if (info.operatingSystem.isNotBlank()) KV("OS", info.operatingSystem)
+                    if (info.architecture.isNotBlank()) KV("Architecture", info.architecture)
+                    if (info.runtimeDir.isNotBlank()) KV("Runtime dir", info.runtimeDir)
+                    KV("Host networking", if (info.hostNetworking) "yes" else "no")
+                    if (info.pidNamespace.isNotBlank()) KV("PID namespace", info.pidNamespace)
+                    if (info.emulation) KV("Emulation", "yes")
+                    KV(
+                        "Containers",
+                        "${info.runningContainers} running · ${info.stoppedContainers} stopped",
+                    )
+                    KV("Images", info.images.toString())
+                    KV("Volumes", info.volumes.toString())
+                    KV(
+                        "Storage",
+                        "${formatBytes(info.storageFreeBytes)} free of ${formatBytes(info.storageTotalBytes)}",
+                    )
+                    if (info.features.isNotEmpty()) {
+                        Text(
+                            "Features",
+                            fontSize = 11.sp,
+                            color = DimText,
+                        )
+                        Text(
+                            text = info.features.joinToString("\n") { "• $it" },
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                KV("PID", handshake.pid.toString())
+            } else {
+                Text(
+                    "Start the engine to view engine details.",
+                    fontSize = 12.sp,
+                    color = DimText,
                 )
             }
         }
