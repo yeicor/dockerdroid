@@ -24,6 +24,10 @@ const (
 	maxCpuPeriod        = 1000000
 	maxBlkioWeight      = 1000
 	maxExposePorts      = 1024
+	maxUlimitEntries    = 64
+	maxUlimitValue      = int64(1) << 40
+	maxDnsSearchEntries = 32
+	maxDnsOptions       = 32
 )
 
 var (
@@ -35,7 +39,16 @@ var (
 	networkAliasRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 	macAddressRe        = regexp.MustCompile(`^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$`)
 	cpusetRe            = regexp.MustCompile(`^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$`)
+	ulimitNameRe        = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+	dnsOptionRe         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
+	cgroupParentRe      = regexp.MustCompile(`^[A-Za-z0-9_./:-]{1,255}$`)
 )
+
+type ulimitRequest struct {
+	Name string `json:"name"`
+	Soft int64  `json:"soft"`
+	Hard int64  `json:"hard"`
+}
 
 type healthcheckRequest struct {
 	Test               []string `json:"test"`
@@ -345,6 +358,28 @@ func mapDeviceSpecs(raw any) []string {
 	return out
 }
 
+func mapUlimits(raw any) []map[string]any {
+	out := make([]map[string]any, 0)
+	for _, entry := range asSlice(raw) {
+		m := asMap(entry)
+		if m == nil {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(asString(m["Name"])))
+		if name == "" {
+			continue
+		}
+		out = append(out, map[string]any{
+			"name": name,
+			"soft": int64(asNum(m["Soft"])),
+			"hard": int64(asNum(m["Hard"])),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i]["name"].(string) < out[j]["name"].(string)
+	})
+	return out
+}
 
 func validateCpuPeriod(value int64) error {
 	if value == 0 {
@@ -477,6 +512,119 @@ func normalizeVolumesFrom(values []string) ([]string, error) {
 
 // normalizeExposeSpecs validates guest-only port specs such as "80/tcp" or
 // ranges like "8000-8002/udp" and returns the expanded Docker port keys.
+func normalizeUlimits(values []ulimitRequest) ([]map[string]any, error) {
+	if len(values) > maxUlimitEntries {
+		return nil, fmt.Errorf("too many ulimit entries (max %d)", maxUlimitEntries)
+	}
+	normalized := make(map[string]ulimitRequest, len(values))
+	for _, raw := range values {
+		name := strings.ToLower(strings.TrimSpace(raw.Name))
+		if !ulimitNameRe.MatchString(name) {
+			return nil, fmt.Errorf("invalid ulimit name %q", raw.Name)
+		}
+		if _, exists := normalized[name]; exists {
+			return nil, fmt.Errorf("duplicate ulimit %q", name)
+		}
+		if raw.Soft < -1 || raw.Hard < -1 {
+			return nil, fmt.Errorf("ulimit %s limits must be -1 (unlimited) or non-negative", name)
+		}
+		if raw.Soft > maxUlimitValue || raw.Hard > maxUlimitValue {
+			return nil, fmt.Errorf("ulimit %s limit is too large", name)
+		}
+		if raw.Soft == -1 && raw.Hard != -1 {
+			return nil, fmt.Errorf("ulimit %s soft limit cannot be unlimited with a finite hard limit", name)
+		}
+		if raw.Hard != -1 && raw.Soft > raw.Hard {
+			return nil, fmt.Errorf("ulimit %s soft limit cannot exceed its hard limit", name)
+		}
+		normalized[name] = ulimitRequest{Name: name, Soft: raw.Soft, Hard: raw.Hard}
+	}
+	names := make([]string, 0, len(normalized))
+	for name := range normalized {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		item := normalized[name]
+		out = append(out, map[string]any{
+			"Name": item.Name,
+			"Soft": item.Soft,
+			"Hard": item.Hard,
+		})
+	}
+	return out, nil
+}
+
+func normalizeCgroupParent(value string) (string, error) {
+	parent := strings.TrimSpace(value)
+	if parent == "" {
+		return "", nil
+	}
+	if !cgroupParentRe.MatchString(parent) {
+		return "", fmt.Errorf("cgroup parent may use letters, digits, '_', '.', '/', ':' or '-' (max 255 characters)")
+	}
+	for _, segment := range strings.Split(parent, "/") {
+		if segment == "." || segment == ".." {
+			return "", fmt.Errorf("cgroup parent must not contain '.' or '..' path segments")
+		}
+	}
+	return parent, nil
+}
+
+func validateOomScoreAdj(value int64) error {
+	if value < -1000 || value > 1000 {
+		return fmt.Errorf("OOM score adjustment must be between -1000 and 1000")
+	}
+	return nil
+}
+
+func normalizeDnsSearch(values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, raw := range values {
+		domain := strings.TrimSpace(raw)
+		if domain == "" {
+			continue
+		}
+		if !hostnameRe.MatchString(domain) {
+			return nil, fmt.Errorf("invalid DNS search domain %q", raw)
+		}
+		if seen[domain] {
+			continue
+		}
+		seen[domain] = true
+		if len(out) >= maxDnsSearchEntries {
+			return nil, fmt.Errorf("too many DNS search domains (max %d)", maxDnsSearchEntries)
+		}
+		out = append(out, domain)
+	}
+	return out, nil
+}
+
+func normalizeDnsOptions(values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, raw := range values {
+		opt := strings.TrimSpace(raw)
+		if opt == "" {
+			continue
+		}
+		if !dnsOptionRe.MatchString(opt) {
+			return nil, fmt.Errorf("invalid DNS option %q", raw)
+		}
+		if seen[opt] {
+			continue
+		}
+		seen[opt] = true
+		if len(out) >= maxDnsOptions {
+			return nil, fmt.Errorf("too many DNS options (max %d)", maxDnsOptions)
+		}
+		out = append(out, opt)
+	}
+	return out, nil
+}
+
 func normalizeExposeSpecs(values []string) (map[string]struct{}, []string, error) {
 	out := map[string]struct{}{}
 	total := 0

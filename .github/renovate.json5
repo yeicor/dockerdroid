@@ -37,8 +37,8 @@
       "customType": "regex",
       "description": "Update default assistant container image tags",
       "managerFilePatterns": [
-        "/^app/src/main/java/io/dockerdroid/ai/AppPrefs\\.kt$/",
-        "/^app/src/main/java/io/dockerdroid/ai/Assistant\\.kt$/"
+        "/^app/src/main/java/com/github/yeicor/dockerdroid/AppPrefs\\.kt$/",
+        "/^app/src/main/java/com/github/yeicor/dockerdroid/Assistant\\.kt$/"
       ],
       "matchStrings": [
         "// renovate: datasource=(?<datasource>docker) depName=(?<depName>[^\\s]+)\\n\\s*(?:const val )?[A-Za-z_]+ = \"[^\"]*:(?<currentValue>[^\"]+)\""

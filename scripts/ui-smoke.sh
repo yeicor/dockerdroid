@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APK="${APK:-$ROOT/app/build/outputs/apk/release/app-release.apk}"
 SHOTS_DIR="${SHOTS_DIR:-$ROOT/build/ui-smoke}"
 SERIAL="${ANDROID_SERIAL:-}"
-PKG="io.dockerdroid.ai"
+PKG="com.github.yeicor.dockerdroid"
 ROOTED=0
 
 while [[ $# -gt 0 ]]; do
@@ -160,6 +160,23 @@ assert_text() {
     shot "failure_missing_${target//[^A-Za-z0-9_-]/_}" || true
     exit 1
   fi
+}
+
+assert_scrolled_text() {
+  local target="$1" timeout_s="${2:-10}" mode="${3:-exact}"
+  local deadline=$((SECONDS + timeout_s))
+  while ((SECONDS < deadline)); do
+    if dump_ui; then
+      if [[ -n "$(find_node "$target" "$mode")" ]]; then
+        return 0
+      fi
+    fi
+    adb_cmd shell input swipe 540 1500 540 700 300
+    sleep 1
+  done
+  echo "error: expected scrolled UI text not found: $target" >&2
+  shot "failure_missing_${target//[^A-Za-z0-9_-]/_}" || true
+  exit 1
 }
 
 reveal_text() {
@@ -524,6 +541,12 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_action "Duplicate"
   assert_text "Duplicate container" 10
   assert_text "Prefilled from" 10 contains
+  assert_text "db-copy" 5
+  for _ in 1 2 3; do
+    if dump_ui && [[ -n "$(find_node "Keep STDIN open")" ]]; then break; fi
+    adb_cmd shell input swipe 540 1700 540 700 300
+    sleep 1
+  done
   assert_text "Keep STDIN open" 5
   shot 11g_rooted_duplicate_container
   tap_text "Cancel"
@@ -532,12 +555,12 @@ if [[ "$ROOTED" == "1" ]]; then
   # Build image dialog exposes buildx network, extra hosts and shared memory controls.
   tap_text "Images"
   assert_text "Images" 10
-  tap_action "Build" 30
+  tap_action "Build image" 30
   assert_text "Build image" 10
   assert_text "Target stage" 5
   assert_text "Network (optional)" 5
-  assert_text "Extra hosts (host:ip per line)" 5
-  assert_text "Shared memory MB (optional)" 5
+  assert_scrolled_text "Extra hosts (host:ip per line)" 5
+  assert_scrolled_text "Shared memory MB (optional)" 5
   shot 11g2_rooted_build_image
   tap_text "Close"
   assert_text "Images" 10

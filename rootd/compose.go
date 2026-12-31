@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -1271,6 +1272,11 @@ func (b *bridge) handleComposeLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	timestamps := r.URL.Query().Get("timestamps") == "1" || r.URL.Query().Get("timestamps") == "true"
+	follow := r.URL.Query().Get("follow") == "1" || r.URL.Query().Get("follow") == "true"
+	if follow && file != "" {
+		b.streamComposeLogs(w, r, name, file, tail, timestamps)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 	if file != "" {
@@ -1310,4 +1316,65 @@ func (b *bridge) handleComposeLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = fmt.Fprint(w, capOutput(out, 256*1024))
+}
+
+type composeStreamWriter struct {
+	w       http.ResponseWriter
+	flusher http.Flusher
+	mu      sync.Mutex
+}
+
+func (s *composeStreamWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, err := s.w.Write(p)
+	if n > 0 {
+		s.flusher.Flush()
+	}
+	return n, err
+}
+
+func (b *bridge) streamComposeLogs(w http.ResponseWriter, r *http.Request, project, file string, tail int, timestamps bool) {
+	composeBin := filepath.Join(binDir, "docker-compose")
+	if info, err := os.Stat(composeBin); err != nil || info.IsDir() {
+		writeErr(w, http.StatusInternalServerError, "docker-compose binary is not staged")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	args := []string{"logs", "--no-color", "--tail", strconv.Itoa(tail), "--follow"}
+	if timestamps {
+		args = append(args, "--timestamps")
+	}
+	cmdArgs := []string{"--project-name", project, "--file", file}
+	cmdArgs = append(cmdArgs, args...)
+	cmd := exec.CommandContext(r.Context(), composeBin, cmdArgs...)
+	cmd.Dir = filepath.Dir(file)
+	cmd.Env = []string{
+		"PATH=" + binDir + ":/system/bin:/system/xbin:/vendor/bin:/sbin:/usr/sbin:/usr/bin",
+		"HOME=" + runtimeDir,
+		"TMPDIR=" + runtimeDir + "/tmp",
+		"DOCKER_HOST=unix://" + sockPath,
+		"DOCKER_CONFIG=" + filepath.Join(runtimeDir, ".docker"),
+		"COMPOSE_ANSI=never",
+		"NO_COLOR=1",
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+	stream := &composeStreamWriter{w: w, flusher: flusher}
+	cmd.Stdout = stream
+	cmd.Stderr = stream
+	if err := cmd.Start(); err != nil {
+		_, _ = fmt.Fprintf(stream, "compose logs failed: %v\n", err)
+		return
+	}
+	if err := cmd.Wait(); err != nil && r.Context().Err() == nil {
+		_, _ = fmt.Fprintf(stream, "compose logs failed: %v\n", err)
+	}
 }

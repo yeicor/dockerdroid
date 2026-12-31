@@ -471,3 +471,99 @@ func TestContainerInspectAdditionalRuntimeFields(t *testing.T) {
 		t.Fatalf("volumesFrom = %#v", c["volumesFrom"])
 	}
 }
+
+func TestNormalizeContainerProcessAndDnsOptions(t *testing.T) {
+	ulimits, err := normalizeUlimits([]ulimitRequest{
+		{Name: " NPROC ", Soft: 512, Hard: 512},
+		{Name: "NOFILE", Soft: 1024, Hard: 2048},
+		{Name: "memlock", Soft: -1, Hard: -1},
+	})
+	if err != nil {
+		t.Fatalf("normalizeUlimits() error = %v", err)
+	}
+	want := []map[string]any{
+		{"Name": "memlock", "Soft": int64(-1), "Hard": int64(-1)},
+		{"Name": "nofile", "Soft": int64(1024), "Hard": int64(2048)},
+		{"Name": "nproc", "Soft": int64(512), "Hard": int64(512)},
+	}
+	if !reflect.DeepEqual(ulimits, want) {
+		t.Fatalf("normalizeUlimits() = %#v, want %#v", ulimits, want)
+	}
+	for _, bad := range [][]ulimitRequest{
+		{{Name: "Bad-Name", Soft: 1, Hard: 1}},
+		{{Name: "nofile", Soft: -2, Hard: -2}},
+		{{Name: "nofile", Soft: 500, Hard: 100}},
+		{{Name: "nofile", Soft: -1, Hard: 100}},
+		{{Name: "nofile", Soft: 1, Hard: 1}, {Name: "NOFILE", Soft: 1, Hard: 1}},
+	} {
+		if _, err := normalizeUlimits(bad); err == nil {
+			t.Fatalf("normalizeUlimits(%#v) expected error", bad)
+		}
+	}
+	parent, err := normalizeCgroupParent(" /docker.slice ")
+	if err != nil || parent != "/docker.slice" {
+		t.Fatalf("normalizeCgroupParent() = %q, %v", parent, err)
+	}
+	for _, bad := range []string{"../escape", "bad parent", "host/.."} {
+		if _, err := normalizeCgroupParent(bad); err == nil {
+			t.Fatalf("normalizeCgroupParent(%q) expected error", bad)
+		}
+	}
+	for _, value := range []int64{-1000, 0, 1000} {
+		if err := validateOomScoreAdj(value); err != nil {
+			t.Fatalf("validateOomScoreAdj(%d) = %v", value, err)
+		}
+	}
+	for _, value := range []int64{-1001, 1001} {
+		if err := validateOomScoreAdj(value); err == nil {
+			t.Fatalf("validateOomScoreAdj(%d) expected error", value)
+		}
+	}
+	search, err := normalizeDnsSearch([]string{" example.local ", "corp.internal", "example.local"})
+	if err != nil || !reflect.DeepEqual(search, []string{"example.local", "corp.internal"}) {
+		t.Fatalf("normalizeDnsSearch() = %#v, %v", search, err)
+	}
+	if _, err := normalizeDnsSearch([]string{"bad domain"}); err == nil {
+		t.Fatal("expected invalid DNS search domain error")
+	}
+	options, err := normalizeDnsOptions([]string{" ndots:2 ", "edns0", "ndots:2"})
+	if err != nil || !reflect.DeepEqual(options, []string{"ndots:2", "edns0"}) {
+		t.Fatalf("normalizeDnsOptions() = %#v, %v", options, err)
+	}
+	if _, err := normalizeDnsOptions([]string{"bad option"}); err == nil {
+		t.Fatal("expected invalid DNS option error")
+	}
+}
+
+func TestContainerInspectProcessAndDnsFields(t *testing.T) {
+	c := containerFromInspect(map[string]any{
+		"Id":     "abc",
+		"Config": map[string]any{"Image": "alpine:3.20"},
+		"HostConfig": map[string]any{
+			"DnsSearch":    []any{"example.local"},
+			"DnsOptions":   []any{"ndots:2", "edns0"},
+			"OomScoreAdj":  float64(-250),
+			"CgroupParent": "docker.slice",
+			"Ulimits": []any{
+				map[string]any{"Name": "nproc", "Soft": float64(512), "Hard": float64(512)},
+				map[string]any{"Name": "nofile", "Soft": float64(1024), "Hard": float64(2048)},
+			},
+		},
+	})
+	if !reflect.DeepEqual(c["dnsSearch"], []string{"example.local"}) {
+		t.Fatalf("dnsSearch = %#v", c["dnsSearch"])
+	}
+	if !reflect.DeepEqual(c["dnsOptions"], []string{"ndots:2", "edns0"}) {
+		t.Fatalf("dnsOptions = %#v", c["dnsOptions"])
+	}
+	if c["oomScoreAdj"] != -250 || c["cgroupParent"] != "docker.slice" {
+		t.Fatalf("oomScoreAdj=%#v cgroupParent=%#v", c["oomScoreAdj"], c["cgroupParent"])
+	}
+	wantUlimits := []map[string]any{
+		{"name": "nofile", "soft": int64(1024), "hard": int64(2048)},
+		{"name": "nproc", "soft": int64(512), "hard": int64(512)},
+	}
+	if !reflect.DeepEqual(c["ulimits"], wantUlimits) {
+		t.Fatalf("ulimits = %#v, want %#v", c["ulimits"], wantUlimits)
+	}
+}

@@ -608,6 +608,33 @@ func (f *fixture) handleContainer(w http.ResponseWriter, r *http.Request) {
 	writeErr(w, http.StatusNotFound, "container not found")
 }
 
+func writeFixtureLogStream(w http.ResponseWriter, r *http.Request, text string) {
+	follow := r.URL.Query().Get("follow") == "1" || r.URL.Query().Get("follow") == "true"
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if !follow {
+		_, _ = w.Write([]byte(text))
+		return
+	}
+	// Follow connections send the requested initial tail (unless tail=0) and
+	// then stay open until the client disconnects, matching rootd's stream API.
+	if r.URL.Query().Get("tail") == "0" {
+		text = ""
+	}
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	if flusher != nil {
+		flusher.Flush()
+	}
+	if text != "" {
+		_, _ = w.Write([]byte(text))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	<-r.Context().Done()
+}
+
 func (f *fixture) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
 	ref := r.PathValue("ref")
 	name := ref
@@ -617,7 +644,6 @@ func (f *fixture) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	var text string
 	switch name {
 	case "web":
@@ -629,10 +655,7 @@ func (f *fixture) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
 	default:
 		text = fmt.Sprintf("2026-12-30T09:10:01Z [%s] container started\n2026-12-30T09:10:02Z [%s] ready\n", name, name)
 	}
-	if r.URL.Query().Get("timestamps") == "1" || r.URL.Query().Get("timestamps") == "true" {
-		// Lines already carry an RFC3339 prefix; the UI displays them as-is.
-	}
-	_, _ = w.Write([]byte(text))
+	writeFixtureLogStream(w, r, text)
 }
 
 func (f *fixture) hasContainer(ref string) bool {
@@ -820,14 +843,13 @@ func (f *fixture) handleComposeGet(w http.ResponseWriter, r *http.Request) {
 
 func (f *fixture) handleComposeLogs(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte(fmt.Sprintf(
+	writeFixtureLogStream(w, r, fmt.Sprintf(
 		"2026-12-30T09:10:01Z [%s] project started\n"+
 			"2026-12-30T09:10:02Z [web] listening on 0.0.0.0:80\n"+
 			"2026-12-30T09:10:02Z [api] connected to database\n"+
 			"2026-12-30T09:10:03Z [db] database system is ready to accept connections\n",
 		name,
-	)))
+	))
 }
 
 func (f *fixture) handleVolumes(w http.ResponseWriter, r *http.Request) {

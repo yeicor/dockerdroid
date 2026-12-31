@@ -797,6 +797,11 @@ func containerFromInspect(m map[string]any) map[string]any {
 	}
 	c["extraHosts"] = stringSlice(hostConfig["ExtraHosts"])
 	c["dns"] = stringSlice(hostConfig["Dns"])
+	c["dnsSearch"] = stringSlice(hostConfig["DnsSearch"])
+	c["dnsOptions"] = stringSlice(hostConfig["DnsOptions"])
+	c["ulimits"] = mapUlimits(hostConfig["Ulimits"])
+	c["oomScoreAdj"] = int(asNum(hostConfig["OomScoreAdj"]))
+	c["cgroupParent"] = asString(hostConfig["CgroupParent"])
 	c["sysctls"] = stringMap(hostConfig["Sysctls"])
 	c["tmpfs"] = stringMap(hostConfig["Tmpfs"])
 	c["devices"] = mapDeviceSpecs(hostConfig["Devices"])

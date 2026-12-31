@@ -116,8 +116,60 @@ func (b *bridge) handleInfo(w http.ResponseWriter, r *http.Request) {
 		driver = "overlay2"
 	}
 	checks := diagnosticChecks(engineVersion, apiVersion, driver, asString(info["DockerRootDir"]), b.addr, os.Getpid())
+	commitID := func(v any) string {
+		return asString(asMap(v)["ID"])
+	}
+	minAPIVersion := asString(ver["MinAPIVersion"])
+	goVersion := asString(info["GoVersion"])
+	gitCommit := asString(info["GitCommit"])
+	buildTime := asString(ver["BuildTime"])
+	if goVersion == "" || gitCommit == "" || buildTime == "" || minAPIVersion == "" {
+		for _, rawComponent := range asSlice(ver["Components"]) {
+			component := asMap(rawComponent)
+			if component == nil || asString(component["Name"]) != "Engine" {
+				continue
+			}
+			details := asMap(component["Details"])
+			if details == nil {
+				continue
+			}
+			if minAPIVersion == "" {
+				minAPIVersion = asString(details["MinAPIVersion"])
+			}
+			if goVersion == "" {
+				goVersion = asString(details["GoVersion"])
+			}
+			if gitCommit == "" {
+				gitCommit = asString(details["GitCommit"])
+			}
+			if buildTime == "" {
+				buildTime = asString(details["BuildTime"])
+			}
+		}
+	}
+	kernelVersion := asString(info["KernelVersion"])
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":               engineVersion,
+		"apiVersion":            apiVersion,
+		"minApiVersion":         minAPIVersion,
+		"goVersion":             goVersion,
+		"gitCommit":             gitCommit,
+		"buildTime":             buildTime,
+		"kernelVersion":         kernelVersion,
+		"ncpu":                  int(asNum(info["NCPU"])),
+		"memoryTotalBytes":      int64(asNum(info["MemTotal"])),
+		"storageDriver":         driver,
+		"loggingDriver":         asString(info["LoggingDriver"]),
+		"cgroupDriver":          asString(info["CgroupDriver"]),
+		"cgroupVersion":         asString(info["CgroupVersion"]),
+		"defaultRuntime":        asString(info["DefaultRuntime"]),
+		"securityOptions":       stringSlice(info["SecurityOptions"]),
+		"serverName":            asString(info["Name"]),
+		"engineId":              asString(info["ID"]),
+		"containerdVersion":     commitID(info["ContainerdCommit"]),
+		"runcVersion":           commitID(info["RuncCommit"]),
+		"initVersion":           commitID(info["InitCommit"]),
+		"liveRestoreEnabled":    asBool(info["LiveRestoreEnabled"]),
 		"dataDir":               dataRoot,
 		"runtimeDir":            runtimeDir,
 		"operatingSystem":       osName,
@@ -455,6 +507,11 @@ type createContainerRequest struct {
 	CpusetMems             string              `json:"cpusetMems"`
 	BlkioWeight            int64               `json:"blkioWeight"`
 	MemorySwappiness       *int64              `json:"memorySwappiness"`
+	Ulimits                []ulimitRequest     `json:"ulimits"`
+	OomScoreAdj            *int64              `json:"oomScoreAdj"`
+	CgroupParent           string              `json:"cgroupParent"`
+	DnsSearch              []string            `json:"dnsSearch"`
+	DnsOptions             []string            `json:"dnsOptions"`
 }
 
 var capabilityRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
@@ -651,6 +708,32 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "dns: "+err.Error())
 		return
+	}
+	dnsSearch, err := normalizeDnsSearch(req.DnsSearch)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "dnsSearch: "+err.Error())
+		return
+	}
+	dnsOptions, err := normalizeDnsOptions(req.DnsOptions)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "dnsOptions: "+err.Error())
+		return
+	}
+	ulimits, err := normalizeUlimits(req.Ulimits)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "ulimits: "+err.Error())
+		return
+	}
+	cgroupParent, err := normalizeCgroupParent(req.CgroupParent)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.OomScoreAdj != nil {
+		if err := validateOomScoreAdj(*req.OomScoreAdj); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	sysctls, err := normalizeSysctls(req.Sysctls)
 	if err != nil {
@@ -947,6 +1030,21 @@ func (b *bridge) handleContainerCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(dnsServers) > 0 {
 		hostConfig["Dns"] = dnsServers
+	}
+	if len(dnsSearch) > 0 {
+		hostConfig["DnsSearch"] = dnsSearch
+	}
+	if len(dnsOptions) > 0 {
+		hostConfig["DnsOptions"] = dnsOptions
+	}
+	if len(ulimits) > 0 {
+		hostConfig["Ulimits"] = ulimits
+	}
+	if req.OomScoreAdj != nil {
+		hostConfig["OomScoreAdj"] = *req.OomScoreAdj
+	}
+	if cgroupParent != "" {
+		hostConfig["CgroupParent"] = cgroupParent
 	}
 	if len(sysctls) > 0 {
 		hostConfig["Sysctls"] = sysctls
@@ -1456,6 +1554,10 @@ func (b *bridge) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
 		tail = "200"
 	}
 	timestamps := r.URL.Query().Get("timestamps") == "1" || r.URL.Query().Get("timestamps") == "true"
+	if r.URL.Query().Get("follow") == "1" || r.URL.Query().Get("follow") == "true" {
+		b.streamContainerLogs(w, r, ref, tail, timestamps)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	text, err := b.containerLogsText(ctx, ref, tail, timestamps)
@@ -1465,6 +1567,61 @@ func (b *bridge) handleContainerLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = io.WriteString(w, text)
+}
+
+func (b *bridge) streamContainerLogs(w http.ResponseWriter, r *http.Request, ref, tail string, timestamps bool) {
+	ts := "0"
+	if timestamps {
+		ts = "1"
+	}
+	path := fmt.Sprintf("/containers/%s/logs?stdout=1&stderr=1&timestamps=%s&tail=%s&follow=1", url.PathEscape(ref), ts, url.QueryEscape(tail))
+	resp, err := b.d.doRaw(r.Context(), "GET", path, nil, nil)
+	if err != nil {
+		writeDockerErr(w, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		writeDockerErr(w, &dockerStatusError{Status: resp.StatusCode, Message: dockerErrorMessage(data, resp.StatusCode)})
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	var inspect struct {
+		Config struct {
+			Tty bool `json:"Tty"`
+		} `json:"Config"`
+	}
+	tty := false
+	if _, _, err := b.d.doJSON(5*time.Second, "GET", "/containers/"+url.PathEscape(ref)+"/json", nil, &inspect); err == nil {
+		tty = inspect.Config.Tty
+	}
+	var reader io.Reader = resp.Body
+	if !tty {
+		reader = &dockerStreamReader{r: bufio.NewReaderSize(resp.Body, 32*1024)}
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := reader.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 type execRequest struct {

@@ -4,12 +4,12 @@ plugins {
 }
 
 android {
-    namespace = "io.dockerdroid.ai"
+    namespace = "com.github.yeicor.dockerdroid"
     compileSdk = 37
     compileSdkMinor = 1
 
     defaultConfig {
-        applicationId = "io.dockerdroid.ai"
+        applicationId = "com.github.yeicor.dockerdroid"
         minSdk = 26
         // targetSdk 28 keeps the untrusted_app_27 SELinux domain and W^X
         // exemption needed to execute the extracted rootd helper binary from

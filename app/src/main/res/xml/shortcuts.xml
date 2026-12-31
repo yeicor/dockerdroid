@@ -8,9 +8,9 @@
         android:shortcutLongLabel="@string/shortcut_start_engine_long"
         android:shortcutShortLabel="@string/shortcut_start_engine">
         <intent
-            android:action="io.dockerdroid.ai.action.SHORTCUT_START_ENGINE"
-            android:targetClass="io.dockerdroid.ai.MainActivity"
-            android:targetPackage="io.dockerdroid.ai" />
+            android:action="com.github.yeicor.dockerdroid.action.SHORTCUT_START_ENGINE"
+            android:targetClass="com.github.yeicor.dockerdroid.MainActivity"
+            android:targetPackage="com.github.yeicor.dockerdroid" />
     </shortcut>
     <shortcut
         android:enabled="true"
@@ -20,9 +20,9 @@
         android:shortcutLongLabel="@string/shortcut_opencode_long"
         android:shortcutShortLabel="@string/shortcut_opencode">
         <intent
-            android:action="io.dockerdroid.ai.action.SHORTCUT_OPENCODE"
-            android:targetClass="io.dockerdroid.ai.MainActivity"
-            android:targetPackage="io.dockerdroid.ai" />
+            android:action="com.github.yeicor.dockerdroid.action.SHORTCUT_OPENCODE"
+            android:targetClass="com.github.yeicor.dockerdroid.MainActivity"
+            android:targetPackage="com.github.yeicor.dockerdroid" />
     </shortcut>
     <shortcut
         android:enabled="true"
@@ -32,9 +32,9 @@
         android:shortcutLongLabel="@string/shortcut_containers_long"
         android:shortcutShortLabel="@string/shortcut_containers">
         <intent
-            android:action="io.dockerdroid.ai.action.SHORTCUT_CONTAINERS"
-            android:targetClass="io.dockerdroid.ai.MainActivity"
-            android:targetPackage="io.dockerdroid.ai" />
+            android:action="com.github.yeicor.dockerdroid.action.SHORTCUT_CONTAINERS"
+            android:targetClass="com.github.yeicor.dockerdroid.MainActivity"
+            android:targetPackage="com.github.yeicor.dockerdroid" />
     </shortcut>
     <shortcut
         android:enabled="true"
@@ -44,8 +44,8 @@
         android:shortcutLongLabel="@string/shortcut_browse_files_long"
         android:shortcutShortLabel="@string/shortcut_browse_files">
         <intent
-            android:action="io.dockerdroid.ai.action.SHORTCUT_BROWSE_FILES"
-            android:targetClass="io.dockerdroid.ai.MainActivity"
-            android:targetPackage="io.dockerdroid.ai" />
+            android:action="com.github.yeicor.dockerdroid.action.SHORTCUT_BROWSE_FILES"
+            android:targetClass="com.github.yeicor.dockerdroid.MainActivity"
+            android:targetPackage="com.github.yeicor.dockerdroid" />
     </shortcut>
 </shortcuts>
