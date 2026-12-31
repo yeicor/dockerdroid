@@ -225,6 +225,9 @@ func (f *fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/system/df", f.handleSystemDf)
 	mux.HandleFunc("GET /v1/events", f.handleEvents)
 	mux.HandleFunc("GET /v1/images", f.handleImages)
+	mux.HandleFunc("GET /v1/images/inspect", f.handleImageInspect)
+	mux.HandleFunc("GET /v1/images/history", f.handleImageHistory)
+	mux.HandleFunc("POST /v1/images/pull", f.handleImagesPull)
 	mux.HandleFunc("GET /v1/containers", f.handleContainers)
 	mux.HandleFunc("GET /v1/containers/{ref}", f.handleContainer)
 	mux.HandleFunc("GET /v1/containers/{ref}/logs", f.handleContainerLogs)
@@ -477,14 +480,116 @@ func image(id, tag string, size int64, created string) map[string]any {
 	}
 }
 
-func (f *fixture) handleImages(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"images": []map[string]any{
+func fixtureImages() []map[string]any {
+	return []map[string]any{
 		image("sha256:1111111111111111111111111111111111111111111111111111111111111111", "ghcr.io/example/web:2.4", 68*1024*1024, "2026-12-20T10:15:00Z"),
 		image("sha256:2222222222222222222222222222222222222222222222222222222222222222", "ghcr.io/example/api:2.4", 112*1024*1024, "2026-12-20T10:12:00Z"),
 		image("sha256:3333333333333333333333333333333333333333333333333333333333333333", "postgres:17-alpine", 276*1024*1024, "2026-12-18T08:40:00Z"),
 		image("sha256:4444444444444444444444444444444444444444444444444444444444444444", "redis:7-alpine", 42*1024*1024, "2026-12-18T08:38:00Z"),
 		image("sha256:5555555555555555555555555555555555555555555555555555555555555555", "alpine:3.20", 8*1024*1024, "2026-12-15T12:05:00Z"),
+	}
+}
+
+func (f *fixture) handleImages(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"images": fixtureImages()})
+}
+
+func fixtureImage(ref string) map[string]any {
+	images := fixtureImages()
+	for _, img := range images {
+		id := fmt.Sprint(img["id"])
+		if ref == id || strings.TrimPrefix(id, "sha256:") == strings.TrimPrefix(ref, "sha256:") {
+			return img
+		}
+		for _, tag := range img["repoTags"].([]string) {
+			if tag == ref {
+				return img
+			}
+		}
+	}
+	return images[0]
+}
+
+func fixtureImageDetail(img map[string]any) map[string]any {
+	id := fmt.Sprint(img["id"])
+	tags := img["repoTags"].([]string)
+	return map[string]any{
+		"id":           id,
+		"repoTags":     tags,
+		"repoDigests":  []string{strings.SplitN(tags[0], ":", 2)[0] + "@sha256:" + strings.TrimPrefix(id, "sha256:")},
+		"created":      img["created"],
+		"size":         img["size"],
+		"architecture": "arm64",
+		"os":           "linux",
+		"variant":      "",
+		"author":       "DockerDroid fixture",
+		"comment":      "",
+		"config": map[string]any{
+			"entrypoint":   []string{"/usr/local/bin/demo"},
+			"cmd":          []string{"--serve"},
+			"workingDir":   "/app",
+			"user":         "1000:1000",
+			"exposedPorts": []string{"8080/tcp"},
+			"labels":       map[string]string{"org.opencontainers.image.title": "Demo web"},
+		},
+	}
+}
+
+func (f *fixture) handleImageInspect(w http.ResponseWriter, r *http.Request) {
+	ref := strings.TrimSpace(r.URL.Query().Get("ref"))
+	if ref == "" {
+		writeErr(w, http.StatusBadRequest, "image reference is required")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"image": fixtureImageDetail(fixtureImage(ref))})
+}
+
+func (f *fixture) handleImageHistory(w http.ResponseWriter, r *http.Request) {
+	ref := strings.TrimSpace(r.URL.Query().Get("ref"))
+	if ref == "" {
+		writeErr(w, http.StatusBadRequest, "image reference is required")
+		return
+	}
+	img := fixtureImage(ref)
+	id := fmt.Sprint(img["id"])
+	tags := img["repoTags"].([]string)
+	writeJSON(w, http.StatusOK, map[string]any{"history": []map[string]any{
+		{
+			"id":        id,
+			"createdAt": "2026-12-20T10:15:00Z",
+			"createdBy": "CMD [\"/usr/local/bin/demo\", \"--serve\"]",
+			"tags":      tags,
+			"size":      int64(4 * 1024 * 1024),
+			"comment":   "",
+		},
+		{
+			"id":        "sha256:abababababababababababababababababababababababababababababababab",
+			"createdAt": "2026-12-20T10:14:00Z",
+			"createdBy": "RUN /bin/sh -c apk add --no-cache ca-certificates",
+			"tags":      []string{},
+			"size":      int64(64 * 1024 * 1024),
+			"comment":   "",
+		},
 	}})
+}
+
+func (f *fixture) handleImagesPull(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Ref      string `json:"ref"`
+		Platform string `json:"platform"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Ref) == "" {
+		writeErr(w, http.StatusBadRequest, "image reference is required")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"image":  fixtureImage(req.Ref),
+		"status": "pulled",
+	})
 }
 
 func mount(kind, name, source, dest, mode string, rw bool) map[string]any {

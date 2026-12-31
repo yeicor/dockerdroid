@@ -206,6 +206,35 @@ class ResourceInfoTextTest {
     }
 
     @Test
+    fun imageHistoryTextIncludesLayerSizeAndTags() {
+        val text = imageHistoryText(
+            listOf(
+                ImageHistoryEntry(
+                    id = "sha256:abcdef1234567890",
+                    createdAt = "2026-01-02T03:04:05Z",
+                    createdBy = "RUN /bin/sh -c make",
+                    tags = listOf("ghcr.io/example/web:2.4"),
+                    size = 5L * 1024 * 1024,
+                    comment = "",
+                ),
+                ImageHistoryEntry(
+                    id = "sha256:1111111111111111",
+                    createdAt = "",
+                    createdBy = "",
+                    tags = emptyList(),
+                    size = 0,
+                    comment = "scratch",
+                ),
+            )
+        )
+        assertTrue(text.contains("abcdef123456"))
+        assertTrue(text.contains("ghcr.io/example/web:2.4"))
+        assertTrue(text.contains("5.0 MiB"))
+        assertTrue(text.contains("RUN /bin/sh -c make"))
+        assertTrue(text.contains("scratch"))
+    }
+
+    @Test
     fun composeProjectInfoTextListsContainers() {
         val project = ComposeProject(
             name = "demo-app",

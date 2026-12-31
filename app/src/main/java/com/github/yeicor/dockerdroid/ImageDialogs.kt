@@ -39,6 +39,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun imageHistoryText(entries: List<ImageHistoryEntry>): String =
+    entries.joinToString("\n") { h ->
+        val whenText = if (h.createdAt.isNotBlank()) formatTimestamp(h.createdAt) else ""
+        val tags = if (h.tags.isEmpty()) "" else " [${h.tags.joinToString(", ")}]"
+        val size = if (h.size > 0) " · ${formatBytes(h.size)}" else ""
+        "${h.id.removePrefix("sha256:").take(12)}  $whenText$tags$size\n  ${h.createdBy.ifBlank { h.comment }}"
+    }
+
 private fun imageDetailText(d: ImageDetail): String = buildString {
     appendLine("ID: ${d.id}")
     appendLine("Tags: ${if (d.repoTags.isEmpty()) "<none>" else d.repoTags.joinToString(", ")}")
@@ -281,6 +289,7 @@ fun ImageDetailsDialog(
     onTag: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
     onAssistant: (() -> Unit)? = null,
+    onPullLatest: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -417,6 +426,13 @@ fun ImageDetailsDialog(
                                     onClick = { showPush = true },
                                 ))
                             }
+                            if (onPullLatest != null) {
+                                add(ActionItem(
+                                    label = "Pull latest",
+                                    color = AccentBlue,
+                                    onClick = onPullLatest,
+                                ))
+                            }
                             add(ActionItem(
                                 label = if (saveBusy) "Saving…" else "Save tar",
                                 color = AccentBlue,
@@ -455,11 +471,7 @@ fun ImageDetailsDialog(
                             } else {
                                 SelectionContainer {
                                     Text(
-                                        text = entries.joinToString("\n") { h ->
-                                            val whenText = if (h.createdAt.isNotBlank()) formatTimestamp(h.createdAt) else ""
-                                            val tags = if (h.tags.isEmpty()) "" else " [${h.tags.joinToString(", ")}]"
-                                            "${h.id.removePrefix("sha256:").take(12)}  $whenText${tags}\n  ${h.createdBy.ifBlank { h.comment }}"
-                                        },
+                                        text = imageHistoryText(entries),
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp,
                                         lineHeight = 16.sp,

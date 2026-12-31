@@ -72,6 +72,7 @@ fun BuildImageDialog(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var output by remember { mutableStateOf("") }
+    var builtTags by remember { mutableStateOf<List<String>?>(null) }
 
     fun startBuild() {
         val tags = parseBuildTags(tagsText)
@@ -119,6 +120,7 @@ fun BuildImageDialog(
             busy = true
             error = null
             output = ""
+            builtTags = null
             try {
                 val text = withContext(Dispatchers.IO) {
                     api.buildImage(
@@ -137,6 +139,7 @@ fun BuildImageDialog(
                     )
                 }
                 output = text
+                builtTags = tags
                 onBuilt(tags)
             } catch (e: CancellationException) {
                 throw e
@@ -250,6 +253,9 @@ fun BuildImageDialog(
                 if (busy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                builtTags?.let {
+                    NoticeBanner("Built ${it.joinToString(", ")}", OkGreen)
+                }
                 error?.let { NoticeBanner(it, ErrRed) }
                 if (output.isNotBlank()) {
                     SelectionContainer {
@@ -265,12 +271,18 @@ fun BuildImageDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { startBuild() }, enabled = !busy) {
-                Text(if (busy) "Building…" else "Build")
+            if (builtTags != null) {
+                TextButton(onClick = onDismiss) { Text("Close") }
+            } else {
+                TextButton(onClick = { startBuild() }, enabled = !busy) {
+                    Text(if (busy) "Building…" else "Build")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) { Text("Close") }
+            if (builtTags == null) {
+                TextButton(onClick = onDismiss, enabled = !busy) { Text("Close") }
+            }
         },
     )
 }

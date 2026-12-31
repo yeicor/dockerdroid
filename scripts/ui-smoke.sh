@@ -199,12 +199,12 @@ reveal_text() {
 }
 
 tap_text() {
-  local target="$1" timeout_s="${2:-15}" mode="${3:-exact}"
+  local target="$1" timeout_s="${2:-15}" mode="${3:-exact}" pick="${4:-bottom}"
   local deadline=$((SECONDS + timeout_s))
   while ((SECONDS < deadline)); do
     if dump_ui; then
       local coords
-      coords="$(find_node "$target" "$mode")"
+      coords="$(find_node "$target" "$mode" "$pick")"
       if [[ -n "$coords" ]]; then
         # shellcheck disable=SC2086
         adb_cmd shell input tap $coords
@@ -226,8 +226,8 @@ tap_action() {
   local deadline=$((SECONDS + timeout_s))
   while ((SECONDS < deadline)); do
     if dump_ui; then
-      if [[ -n "$(find_node "$target")" ]]; then
-        tap_text "$target" "$timeout_s"
+      if [[ -n "$(find_node "$target" exact "$pick")" ]]; then
+        tap_text "$target" "$timeout_s" exact "$pick"
         return 0
       fi
       local menu coords
@@ -560,9 +560,26 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_text "Cancel"
   assert_text "Resources" 10
 
-  # Build image dialog exposes buildx network, extra hosts and shared memory controls.
+  # Image details expose curated metadata, sized layer history and Pull latest.
   tap_text "Images"
   assert_text "Images" 10
+  sleep 1
+  tap_action "Details" 30 top
+  assert_text "Image ·" 10 contains
+  assert_text "Exposed: 8080/tcp" 10 contains
+  tap_action "History" 20 top
+  assert_scrolled_text "64.0 MiB" 15 contains
+  assert_scrolled_text "apk add --no-cache ca-certificates" 5 contains
+  shot 11g1_rooted_image_details_history
+  tap_text "Close"
+  assert_text "Images" 10
+  tap_action "Details" 30 top
+  assert_text "Image ·" 10 contains
+  tap_action "Pull latest" 20 top
+  assert_text "Pulled ghcr.io/example/web:2.4" 15
+  assert_text "Images" 10
+
+  # Build image dialog exposes buildx network, extra hosts and shared memory controls.
   tap_action "Build image" 30
   assert_text "Build image" 10
   assert_text "Target stage" 5

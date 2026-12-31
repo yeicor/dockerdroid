@@ -133,6 +133,8 @@ fun ResourcesScreen(
     var tagForImage by remember { mutableStateOf<ImageInfo?>(null) }
     var pushImageFor by remember { mutableStateOf<ImageInfo?>(null) }
     var pendingImageRemove by remember { mutableStateOf<ImageInfo?>(null) }
+    var imageRemoveBusy by remember { mutableStateOf(false) }
+    var imageRemoveError by remember { mutableStateOf<String?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var createSeed by remember { mutableStateOf("") }
     var createFrom by remember { mutableStateOf<ContainerInfo?>(null) }
@@ -522,7 +524,9 @@ fun ResourcesScreen(
             containers
         } else {
             containers.filter { c ->
-                c.name.lowercase().contains(query) ||
+                c.id.lowercase().contains(query) ||
+                    c.imageId.lowercase().contains(query) ||
+                    c.name.lowercase().contains(query) ||
                     c.image.lowercase().contains(query) ||
                     c.command.lowercase().contains(query) ||
                     c.state.lowercase().contains(query) ||
@@ -568,6 +572,7 @@ fun ResourcesScreen(
             volumes.filter { v ->
                 v.name.lowercase().contains(query) ||
                     v.driver.lowercase().contains(query) ||
+                    v.scope.lowercase().contains(query) ||
                     v.project.lowercase().contains(query) ||
                     v.mountpoint.lowercase().contains(query) ||
                     v.usedBy.any { it.lowercase().contains(query) } ||
@@ -600,10 +605,12 @@ fun ResourcesScreen(
                     n.options.any { (k, value) ->
                         k.lowercase().contains(query) || value.lowercase().contains(query)
                     } ||
+                    n.usedBy.any { it.lowercase().contains(query) } ||
                     n.endpoints.any {
                         it.name.lowercase().contains(query) ||
                             it.ipv4.lowercase().contains(query) ||
-                            it.ipv6.lowercase().contains(query)
+                            it.ipv6.lowercase().contains(query) ||
+                            it.aliases.any { alias -> alias.lowercase().contains(query) }
                     }
             }
         }
@@ -1103,7 +1110,7 @@ fun ResourcesScreen(
                                                 ActionItem(
                                                     label = "Save",
                                                     color = AccentBlue,
-                                                    enabled = !imageTransferBusy,
+                                                    enabled = !imageTransferBusy && !imageRemoveBusy,
                                                     onClick = {
                                                         pendingImageSave = img
                                                         val ref = img.repoTags.firstOrNull() ?: img.id
@@ -1143,8 +1150,11 @@ fun ResourcesScreen(
                                                 ActionItem(
                                                     label = "Remove",
                                                     color = ErrRed,
+                                                    enabled = !pulling && !imageTransferBusy && !imageRemoveBusy,
                                                     onClick = {
                                                         pendingImageForce = false
+                                                        imageRemoveError = null
+                                                        imageRemoveBusy = false
                                                         pendingImageRemove = img
                                                     },
                                                 )
@@ -2092,7 +2102,6 @@ fun ResourcesScreen(
             api = api,
             onDismiss = { showBuild = false },
             onBuilt = { tags ->
-                showBuild = false
                 message = "Built ${tags.joinToString(", ")}"
                 error = null
                 refresh()
@@ -2219,6 +2228,8 @@ fun ResourcesScreen(
                 onRemove = {
                     imageDetailsFor = null
                     pendingImageForce = false
+                    imageRemoveError = null
+                    imageRemoveBusy = false
                     pendingImageRemove = img
                 },
                 onAssistant = if (assistantReady) {
@@ -2228,6 +2239,12 @@ fun ResourcesScreen(
                     }
                 } else {
                     null
+                },
+                onPullLatest = img.repoTags.firstOrNull()?.let { tag ->
+                    {
+                        imageDetailsFor = null
+                        pullImageRef(tag)
+                    }
                 },
             )
         }
@@ -2261,7 +2278,7 @@ fun ResourcesScreen(
 
     pendingImageRemove?.let { img ->
         CompactDialog(
-            onDismissRequest = { pendingImageRemove = null },
+            onDismissRequest = { if (!imageRemoveBusy) pendingImageRemove = null },
             title = { Text("Remove image?", style = MaterialTheme.typography.titleMedium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2273,42 +2290,53 @@ fun ResourcesScreen(
                         Checkbox(
                             checked = pendingImageForce,
                             onCheckedChange = { pendingImageForce = it },
+                            enabled = !imageRemoveBusy,
                         )
                         Text("Force remove (may remove dependent images)", fontSize = 12.sp, color = WarnAmber)
                     }
+                    if (imageRemoveBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    imageRemoveError?.let { NoticeBanner(it, ErrRed) }
                 }
             },
             confirmButton = {
                 TextButton(
+                    enabled = !imageRemoveBusy,
                     onClick = {
                         val force = pendingImageForce
-                        pendingImageRemove = null
-                        if (api == null) {
+                        val active = api
+                        if (active == null) {
+                            pendingImageRemove = null
                             error = "Engine is stopped"
                             message = null
                         } else {
+                            imageRemoveBusy = true
+                            imageRemoveError = null
                             scope.launch {
                                 error = null
                                 val ref = img.repoTags.firstOrNull() ?: img.id
                                 try {
                                     val removed = withContext(Dispatchers.IO) {
-                                        api.removeImages(listOf(ref), force = force)
+                                        active.removeImages(listOf(ref), force = force)
                                     }
+                                    pendingImageRemove = null
                                     message = "Removed ${removed.joinToString(", ").ifBlank { img.displayName }}"
                                     refresh()
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
+                                    imageRemoveError = e.message ?: e.toString()
                                     error = e.message ?: e.toString()
                                     message = null
+                                } finally {
+                                    imageRemoveBusy = false
                                 }
                             }
                         }
                     },
-                ) { Text("Remove", color = ErrRed, fontWeight = FontWeight.SemiBold) }
+                ) { Text(if (imageRemoveBusy) "Removing…" else "Remove", color = ErrRed, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingImageRemove = null }) { Text("Cancel") }
+                TextButton(onClick = { pendingImageRemove = null }, enabled = !imageRemoveBusy) { Text("Cancel") }
             },
         )
     }
