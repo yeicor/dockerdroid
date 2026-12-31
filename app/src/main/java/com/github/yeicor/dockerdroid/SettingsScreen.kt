@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -445,32 +446,36 @@ fun SettingsScreen(
                 primary = true,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
-                    val servers = dns.split(',', ' ', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
-                    if (servers.isEmpty()) {
-                        error = "Enter at least one DNS server"
-                    } else {
-                        AppPrefs.setDns(context, servers.joinToString(","))
-                        if (running != null) {
-                            scope.launch {
-                                busy = true
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        EngineApi(running.handshake).setDns(servers)
-                                    }
-                                    message = "DNS applied to new containers"
-                                    error = null
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    error = e.message ?: e.toString()
-                                } finally {
-                                    busy = false
+                    val servers = dns.split(',', ' ', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    AppPrefs.setDns(context, servers.joinToString(","))
+                    if (running != null) {
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    EngineApi(running.handshake).setDns(servers)
                                 }
+                                message = if (servers.isEmpty()) {
+                                    "Reset to system DNS for new containers"
+                                } else {
+                                    "DNS applied to new containers"
+                                }
+                                error = null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = e.message ?: e.toString()
+                            } finally {
+                                busy = false
                             }
-                        } else {
-                            message = "Saved DNS for next engine start"
-                            error = null
                         }
+                    } else {
+                        message = if (servers.isEmpty()) {
+                            "Cleared DNS; system DNS will be used on next engine start"
+                        } else {
+                            "Saved DNS for next engine start"
+                        }
+                        error = null
                     }
                 },
             )
@@ -513,6 +518,7 @@ fun SettingsScreen(
                 label = { Text("Password / token") },
                 placeholder = { Text("Leave username and password blank to remove") },
                 singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
             )
             ActionButton(

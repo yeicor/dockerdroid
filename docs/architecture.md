@@ -226,7 +226,7 @@ Because the device's iptables lacks `addrtype`, `dockerd` runs with `--iptables=
 
 ### DNS and CA certificates
 
-`applyDNS()` writes `nameserver` lines to `/data/resolv.cfg` (mode 0644, atomic rename). The patched Go resolver and patched dockerd read it; dockerd copies it into container `/etc/resolv.conf`. `/v1/dns` rewrites the same file for new/restarted containers. `/data/resolv.cfg` is the one hardcoded path outside app storage; `rootd` removes it on normal stop and on uninstall/clear-storage cleanup. TLS pulls trust the assembled Android system CA bundle via `SSL_CERT_FILE` and `/etc/ssl/certs` as appropriate.
+`applyDNS()` writes `nameserver` lines to `/data/resolv.cfg` (mode 0644, atomic rename). The patched Go resolver and patched dockerd read it; dockerd copies it into container `/etc/resolv.conf`. `/v1/dns` rewrites the same file for new/restarted containers; an empty server list resets it to the discovered system DNS servers (`net.dns1..4`, falling back to `1.1.1.1`/`8.8.8.8`). `/data/resolv.cfg` is the one hardcoded path outside app storage; `rootd` removes it on normal stop and on uninstall/clear-storage cleanup. TLS pulls trust the assembled Android system CA bundle via `SSL_CERT_FILE` and `/etc/ssl/certs` as appropriate.
 
 ### API bridge (`bridge.go`, `handlers.go`)
 
@@ -283,7 +283,7 @@ Routes:
 - `GET /v1/containers/{ref}/archive?path=<container-path>` — streams a container file or directory from Docker's archive endpoint as tar with a sanitized suggested filename; `path` must be absolute, and symlinks/traversal are resolved by Docker inside the container.
 - `PUT /v1/containers/{ref}/archive?path=<container-path>` — streams a tar archive request body (up to 4 GiB) to Docker's archive endpoint to extract into the absolute container directory path; works for running and stopped containers.
 - `GET /v1/sessions`, `GET /v1/sessions/{id}`, `DELETE /v1/sessions/{id}` (kills active exec process), `GET /v1/sessions/{id}/attach`.
-- `POST /v1/dns` — rewrites `/data/resolv.cfg`.
+- `POST /v1/dns` — rewrites `/data/resolv.cfg`; an empty `servers` list resets it to the discovered system DNS servers.
 - `GET /v1/auth` — lists saved registry credentials as `{credentials:[{registry, username}]}`, sorted by registry; passwords/tokens are never returned.
 - `POST /v1/auth` — saves/removes registry credentials in `<runtimeDir>/auth.json` (mode 0600, JSON list `{registry, username, password}`), normalizing Docker Hub aliases. Blank username and password removes the normalized registry entry.
 - `GET /v1/files/roots` — `{"roots":[{id,title,summary,documentId}]}` for `/volumes`, `/containers` and (when configured and present) `/workspace` (`/compose` is not a SAF root).

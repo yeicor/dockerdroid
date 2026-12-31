@@ -234,22 +234,40 @@ func applyDNS(raw string) error {
 	return nil
 }
 
+func normalizeResolvServers(servers []string, fallback func() []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range servers {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	if len(out) == 0 && fallback != nil {
+		for _, s := range fallback() {
+			s = strings.TrimSpace(s)
+			if s == "" || seen[s] {
+				continue
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func writeResolvServers(servers []string) error {
+	servers = normalizeResolvServers(servers, discoverDNS)
 	if len(servers) == 0 {
 		return errors.New("at least one nameserver is required")
 	}
 	var b strings.Builder
 	for _, s := range servers {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			continue
-		}
 		b.WriteString("nameserver ")
 		b.WriteString(s)
 		b.WriteString("\n")
-	}
-	if b.Len() == 0 {
-		return errors.New("at least one nameserver is required")
 	}
 	resolvMu.Lock()
 	defer resolvMu.Unlock()
