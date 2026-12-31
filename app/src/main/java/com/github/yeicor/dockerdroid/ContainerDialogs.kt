@@ -2032,6 +2032,7 @@ fun ComposeProjectDetailDialog(
     onOpenEditor: (String) -> Unit,
     onOutput: (String, String) -> Unit,
     onAssistant: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -2338,6 +2339,14 @@ fun ComposeProjectDetailDialog(
                                 onClick = onAssistant,
                             ))
                         }
+                        if (project.managed && onDelete != null) {
+                            add(ActionItem(
+                                label = "Delete file",
+                                color = ErrRed,
+                                enabled = busy == null,
+                                onClick = onDelete,
+                            ))
+                        }
                     },
                 )
 
@@ -2628,6 +2637,18 @@ fun ComposeProjectDetailDialog(
                                             color = AccentBlue,
                                             enabled = busy == null,
                                             onClick = { onOpenShell(c) },
+                                        ))
+                                        add(ActionItem(
+                                            label = "Files",
+                                            color = AccentBlue,
+                                            enabled = busy == null,
+                                            onClick = {
+                                                openDockerFiles(
+                                                    context = context,
+                                                    rootId = "containers",
+                                                    documentPath = "/containers/${c.name}",
+                                                )
+                                            },
                                         ))
                                         add(ActionItem(
                                             label = "Exec",

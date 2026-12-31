@@ -1789,7 +1789,7 @@ fun ResourcesScreen(
                                                 )
                                                 add(
                                                     ActionItem(
-                                                        label = "Delete",
+                                                        label = "Delete file",
                                                         color = ErrRed,
                                                         enabled = busyProject == null,
                                                         onClick = { pendingComposeDelete = project },
@@ -2916,6 +2916,14 @@ fun ResourcesScreen(
                             containers = containers.filter { it.composeProject == name },
                         )
                     )
+                }
+            } else {
+                null
+            },
+            onDelete = if (activeDetailProject.managed) {
+                {
+                    detailProjectName = null
+                    pendingComposeDelete = activeDetailProject
                 }
             } else {
                 null

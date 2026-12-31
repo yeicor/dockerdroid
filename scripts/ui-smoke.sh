@@ -521,9 +521,14 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Remove container?" 10
   tap_text "Cancel"
   assert_text "Project · demo-app" 10 contains
-  tap_text "Close"
-  wait_for_no_text "Project · demo-app" 10 contains
-  assert_text "Resources" 10
+  # Managed projects also expose file deletion from their detail overflow; the
+  # confirmation opens over the project list, so cancel returns to the list.
+  tap_action "Delete file" 30 top More
+  assert_text "Delete compose file?" 10
+  shot 11a4_rooted_compose_delete_file
+  tap_text "Cancel"
+  wait_for_no_text "Delete compose file?" 10
+  assert_text "demo-app" 10
   # Compose cards expose Scale directly alongside the project detail dialog.
   tap_action "Scale" 30 top More
   assert_text "Scale service" 10
