@@ -1,9 +1,14 @@
 package com.github.yeicor.dockerdroid
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 object AppPrefs {
+    private val _developerModeRevision = MutableStateFlow(0)
+    val developerModeRevision: StateFlow<Int> = _developerModeRevision
+
     // renovate: datasource=docker depName=ghcr.io/anomalyco/opencode
     const val DEFAULT_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:2.7.0"
     const val LEGACY_OPENCODE_IMAGE = "ghcr.io/anomalyco/opencode:2.6.7"
@@ -23,8 +28,14 @@ object AppPrefs {
     fun setAutoStart(ctx: Context, value: Boolean) = prefs(ctx).edit().putBoolean("auto_start", value).apply()
 
     fun developerMode(ctx: Context): Boolean = prefs(ctx).getBoolean("developer_mode", false)
-    fun setDeveloperMode(ctx: Context, value: Boolean) =
+    fun setDeveloperMode(ctx: Context, value: Boolean) {
         prefs(ctx).edit().putBoolean("developer_mode", value).apply()
+        _developerModeRevision.value += 1
+    }
+
+    /** Resolves a developer-mode intent: an explicit extra wins, otherwise toggle. */
+    fun resolveDeveloperModeIntent(hasValue: Boolean, value: Boolean, current: Boolean): Boolean =
+        if (hasValue) value else !current
 
     fun workspaceRoot(ctx: Context): String {
         val p = prefs(ctx)

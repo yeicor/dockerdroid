@@ -756,29 +756,22 @@ fun ResourcesScreen(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
+            CompactTextField(
                 value = filterQuery,
                 onValueChange = { filterQuery = it },
-                singleLine = true,
-                placeholder = {
-                    Text(
-                        text = section.filterHint,
-                        fontSize = 12.sp,
-                    )
-                },
-                textStyle = TextStyle(fontSize = 13.sp),
-                shape = MaterialTheme.shapes.small,
-                trailingIcon = if (filterQuery.isNotEmpty()) {
+                placeholder = section.filterHint,
+                modifier = Modifier.weight(1f),
+                trailing = if (filterQuery.isNotEmpty()) {
                     {
                         TextButton(
                             onClick = { filterQuery = "" },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(32.dp),
                         ) { Text("Clear", fontSize = 11.sp) }
                     }
                 } else {
                     null
                 },
-                modifier = Modifier.weight(1f),
             )
             when (section) {
                 ResourceSection.Images -> {

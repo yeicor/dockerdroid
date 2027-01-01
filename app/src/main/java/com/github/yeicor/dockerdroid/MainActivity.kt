@@ -70,6 +70,21 @@ class MainActivity : ComponentActivity() {
                 openDockerFiles()
                 intent.action = null
             }
+            ACTION_SET_DEVELOPER_MODE -> {
+                val enabled = AppPrefs.resolveDeveloperModeIntent(
+                    hasValue = intent.hasExtra(EXTRA_DEVELOPER_MODE),
+                    value = intent.getBooleanExtra(EXTRA_DEVELOPER_MODE, false),
+                    current = AppPrefs.developerMode(this),
+                )
+                AppPrefs.setDeveloperMode(this, enabled)
+                Toast.makeText(
+                    this,
+                    if (enabled) "Developer mode enabled" else "Developer mode disabled",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                intent.removeExtra(EXTRA_DEVELOPER_MODE)
+                intent.action = null
+            }
         }
         if (intent.getBooleanExtra(EngineService.EXTRA_CONFIRM_STOP, false)) {
             EngineController.requestStopConfirmation()
@@ -280,5 +295,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_SHORTCUT_OPENCODE = "com.github.yeicor.dockerdroid.action.SHORTCUT_OPENCODE"
         const val ACTION_SHORTCUT_CONTAINERS = "com.github.yeicor.dockerdroid.action.SHORTCUT_CONTAINERS"
         const val ACTION_SHORTCUT_BROWSE_FILES = "com.github.yeicor.dockerdroid.action.SHORTCUT_BROWSE_FILES"
+        const val ACTION_SET_DEVELOPER_MODE = "com.github.yeicor.dockerdroid.action.SET_DEVELOPER_MODE"
+        const val EXTRA_DEVELOPER_MODE = "developer_mode"
     }
 }

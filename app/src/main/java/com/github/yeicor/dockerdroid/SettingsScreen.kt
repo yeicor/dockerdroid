@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -176,7 +177,11 @@ fun SettingsScreen(
     var pendingAuthRemoval by remember { mutableStateOf<String?>(null) }
     var pendingAuthRemovalFromForm by remember { mutableStateOf(false) }
 
+    val developerModeRevision by AppPrefs.developerModeRevision.collectAsState()
     var devMode by remember { mutableStateOf(AppPrefs.developerMode(context)) }
+    LaunchedEffect(developerModeRevision) {
+        devMode = AppPrefs.developerMode(context)
+    }
     var versionTaps by remember { mutableStateOf(0) }
     var engineInfo by remember { mutableStateOf<EngineInfo?>(null) }
     var engineInfoError by remember { mutableStateOf<String?>(null) }

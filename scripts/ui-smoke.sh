@@ -504,6 +504,11 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_action "Manage" 30 top
   assert_text "Project · demo-app" 10 contains
   assert_text "Services" 10
+  # Compose details auto-monitor running project containers and aggregate stats.
+  assert_text "Monitor" 10 contains
+  assert_text "CPU" 10 contains
+  assert_text "Containers" 10 contains
+  sleep 1
   shot 11a_rooted_compose_detail
   # Project-level kill sends a selectable signal to all running project containers.
   tap_action "Kill all" 30 top
@@ -557,27 +562,18 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_text "All (" 10 contains
   sleep 1
 
-  # Container details expose archive copy in/out, monitor and lifecycle controls.
+  # Container details expose auto-tracking monitor graphs and lifecycle controls.
   tap_action "Details"
   assert_text "Tools" 10 contains
   assert_text "Logs" 10
+  assert_text "Monitor" 10 contains
+  assert_text "CPU" 10 contains
+  assert_text "Processes (" 10 contains
   shot 11d_rooted_container_detail
   tap_action "Copy info" 20
   assert_text "Tools" 10 contains
-  tap_action "Copy out" 30
-  assert_text "Copy from container" 10
-  assert_text "Save tar" 10
-  shot 11e_rooted_container_copy_out
-  tap_text "Cancel"
-  wait_for_no_text "Copy from container" 10
-  assert_text "Tools" 10 contains
-  tap_action "Copy in" 30
-  assert_text "Copy to container" 10
-  assert_text "Choose tar" 10
-  shot 11f_rooted_container_copy_in
-  tap_text "Cancel"
-  wait_for_no_text "Copy to container" 10
-  assert_text "Tools" 10 contains
+  sleep 1
+  shot 11e_rooted_container_monitor
   # Update exposes memory reservation, swap and CPU shares alongside other limits.
   tap_action "Update" 30 top More
   assert_text "Update container limits" 10
@@ -710,6 +706,13 @@ if [[ "$ROOTED" == "1" ]]; then
     adb_cmd shell input tap $coords
     assert_text "Copy all" 20 contains
     shot 12_rooted_live_logs
+    # Fullscreen hides bars/header/toolbars and exposes an exit pill.
+    tap_text "Fullscreen" 10
+    assert_text "Exit fullscreen" 10
+    shot 12b_rooted_fullscreen
+    tap_text "Exit fullscreen" 10
+    wait_for_no_text "Exit fullscreen" 10
+    assert_text "Copy all" 10 contains
     tap_text "Terminal"
     assert_text "Terminal" 10
     shot 13_rooted_terminal_logs

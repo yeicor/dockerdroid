@@ -1,6 +1,8 @@
 package com.github.yeicor.dockerdroid
 
+import android.os.Build
 import android.view.View
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +39,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -99,16 +104,42 @@ object AppNavigation {
 
 @Suppress("DEPRECATION")
 private fun applyImmersive(activity: MainActivity, enabled: Boolean) {
-    val decor = activity.window.decorView
-    decor.systemUiVisibility = if (enabled) {
-        View.SYSTEM_UI_FLAG_FULLSCREEN or
+    val window = activity.window
+    val decor = window.decorView
+    val controller = WindowCompat.getInsetsController(window, decor)
+    if (enabled) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        // Keep the legacy flags too for API 28/29 browsers and WebView hosts.
+        decor.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
     } else {
-        View.SYSTEM_UI_FLAG_VISIBLE
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        decor.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
+        WindowCompat.setDecorFitsSystemWindows(window, true)
     }
 }
 
@@ -136,7 +167,7 @@ fun AppRoot(activity: MainActivity) {
             TerminalController.setFullscreen(false)
         }
     }
-    DisposableEffect(immersive) {
+    DisposableEffect(activity, immersive) {
         applyImmersive(activity, immersive)
         onDispose {
             if (immersive) applyImmersive(activity, false)

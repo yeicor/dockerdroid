@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,8 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val running = status as? EngineStatus.Running
+    val developerModeRevision by AppPrefs.developerModeRevision.collectAsState()
+    val developerMode = remember(developerModeRevision) { AppPrefs.developerMode(context) }
 
     var provider by remember {
         mutableStateOf(AppPrefs.assistantProvider(context))
@@ -463,7 +466,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
                 }
             }
 
-            if (basePreset.provider == AssistantProvider.OPENCODE && AppPrefs.developerMode(context)) {
+            if (basePreset.provider == AssistantProvider.OPENCODE && developerMode) {
                 OpenCodeDevSession(status, onOpenTerminal)
             }
 

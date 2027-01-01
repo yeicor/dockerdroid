@@ -1,5 +1,6 @@
 package com.github.yeicor.dockerdroid
 
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -46,29 +47,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
-
-private fun formatProcessTable(p: ContainerProcesses): String {
-    if (p.titles.isEmpty() || p.processes.isEmpty()) return "No processes."
-    val rows = p.processes.take(60)
-    val widths = p.titles.indices.map { i ->
-        maxOf(p.titles[i].length, rows.maxOfOrNull { it.getOrElse(i) { "" }.length } ?: 0)
-    }
-    fun line(cells: List<String>): String =
-        cells.mapIndexed { i, cell -> cell.padEnd(widths.getOrElse(i) { cell.length }) }
-            .joinToString("  ")
-            .trimEnd()
-    val lines = ArrayList<String>()
-    lines.add(line(p.titles))
-    rows.forEach { row ->
-        lines.add(line(p.titles.indices.map { row.getOrElse(it) { "" } }))
-    }
-    if (p.processes.size > rows.size) lines.add("… ${p.processes.size - rows.size} more")
-    return lines.joinToString("\n")
-}
 
 private fun mbField(bytes: Long): String =
     if (bytes > 0) ((bytes + 1024 * 1024 - 1) / (1024 * 1024)).toString() else ""
@@ -813,9 +798,8 @@ fun ContainerDetailDialog(
     val scope = rememberCoroutineScope()
     val openablePorts = remember(target.id, target.ports) { openablePublishedPorts(target.ports) }
     var showPorts by remember(target.id) { mutableStateOf(false) }
-    var showMonitor by remember(target.id) { mutableStateOf(false) }
-    var stats by remember(target.id) { mutableStateOf<ContainerStats?>(null) }
-    var processes by remember(target.id) { mutableStateOf<ContainerProcesses?>(null) }
+    var monitorSamples by remember(target.id) { mutableStateOf<List<StatsPoint>>(emptyList()) }
+    var monitorProcesses by remember(target.id) { mutableStateOf<ContainerProcesses?>(null) }
     var monitorError by remember(target.id) { mutableStateOf<String?>(null) }
     var monitorLoading by remember(target.id) { mutableStateOf(false) }
     var refreshTick by remember(target.id) { mutableStateOf(0) }
@@ -883,8 +867,6 @@ fun ContainerDetailDialog(
     var commitPause by remember(target.id) { mutableStateOf(true) }
     var showExec by remember(target.id) { mutableStateOf(false) }
     var showChanges by remember(target.id) { mutableStateOf(false) }
-    var showCopyOut by remember(target.id) { mutableStateOf(false) }
-    var showCopyIn by remember(target.id) { mutableStateOf(false) }
     var showNetworks by remember(target.id) { mutableStateOf(false) }
     var showRemove by remember(target.id) { mutableStateOf(false) }
 
@@ -945,23 +927,37 @@ fun ContainerDetailDialog(
         }
     }
 
-    LaunchedEffect(showMonitor, refreshTick, target.id) {
-        if (!showMonitor || !target.isRunning || api == null) return@LaunchedEffect
+    LaunchedEffect(target.id, target.isRunning, api?.handshake) {
+        if (!target.isRunning || api == null) {
+            monitorLoading = false
+            return@LaunchedEffect
+        }
+        var previous: ContainerStats? = null
+        var lastSampleAt = 0L
         monitorLoading = true
         try {
             while (true) {
+                val startedAt = SystemClock.elapsedRealtime()
                 try {
-                    val (s, p) = withContext(Dispatchers.IO) {
-                        api.containerStats(target.id) to api.containerProcesses(target.id)
-                    }
-                    stats = s
-                    processes = p
+                    val current = withContext(Dispatchers.IO) { api.containerStats(target.id) }
+                    val elapsed = if (lastSampleAt == 0L) 0L else startedAt - lastSampleAt
+                    val point = statsPoint(previous, current, elapsed)
+                    previous = current
+                    lastSampleAt = startedAt
+                    monitorSamples = appendStatsPoint(monitorSamples, point)
                     monitorError = null
+                    try {
+                        monitorProcesses = withContext(Dispatchers.IO) {
+                            api.containerProcesses(target.id)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     monitorError = e.message ?: e.toString()
-                    break
                 }
                 monitorLoading = false
                 delay(3000)
@@ -1071,13 +1067,6 @@ fun ContainerDetailDialog(
                                 color = AccentBlue,
                                 onClick = onFiles,
                             ))
-                            if (api != null) {
-                                add(ActionItem(
-                                    label = if (showMonitor) "Hide monitor" else "Monitor",
-                                    color = AccentBlue,
-                                    onClick = { showMonitor = !showMonitor },
-                                ))
-                            }
                         }
                         if (api != null && target.isRunning) {
                             add(ActionItem(
@@ -1093,24 +1082,6 @@ fun ContainerDetailDialog(
                                 color = AccentBlue,
                                 enabled = busyAction == null,
                                 onClick = { showChanges = true },
-                            ))
-                            add(ActionItem(
-                                label = "Copy out",
-                                color = AccentBlue,
-                                enabled = busyAction == null,
-                                onClick = {
-                                    actionError = null
-                                    showCopyOut = true
-                                },
-                            ))
-                            add(ActionItem(
-                                label = "Copy in",
-                                color = AccentBlue,
-                                enabled = busyAction == null,
-                                onClick = {
-                                    actionError = null
-                                    showCopyIn = true
-                                },
                             ))
                             add(ActionItem(
                                 label = "Export",
@@ -1283,6 +1254,28 @@ fun ContainerDetailDialog(
                             ))
                         },
                     )
+                }
+                if (target.isRunning && api != null) {
+                    val latest = monitorSamples.lastOrNull()
+                    CollapsibleCard(
+                        title = "Monitor",
+                        initiallyExpanded = true,
+                        trailing = {
+                            SmallTag(
+                                text = latest?.let {
+                                    String.format(Locale.US, "%.0f%% CPU", it.cpuPercent)
+                                } ?: if (monitorLoading) "Starting" else "Live",
+                                color = AccentBlue,
+                            )
+                        },
+                    ) {
+                        MonitorGraphs(
+                            samples = monitorSamples,
+                            loading = monitorLoading,
+                            error = monitorError,
+                            processes = monitorProcesses,
+                        )
+                    }
                 }
                 DetailLine("ID", target.id, mono = true)
                 DetailLine("Image", target.image)
@@ -1502,48 +1495,6 @@ fun ContainerDetailDialog(
                         mono = true,
                     )
                 }
-                if (showMonitor && target.isRunning && api != null) {
-                    if (monitorLoading) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    monitorError?.let { NoticeBanner(it, ErrRed) }
-                    stats?.let { s ->
-                        DetailLine(
-                            "CPU",
-                            String.format(Locale.US, "%.1f%%", s.cpuPercent),
-                        )
-                        DetailLine(
-                            "Memory",
-                            "${formatBytes(s.memoryUsage)} / ${formatBytes(s.memoryLimit)} (" +
-                                String.format(Locale.US, "%.1f%%", s.memoryPercent) + ")",
-                        )
-                        DetailLine(
-                            "Network",
-                            "RX ${formatBytes(s.networkRx)} · TX ${formatBytes(s.networkTx)}",
-                        )
-                        DetailLine(
-                            "Block I/O",
-                            "Read ${formatBytes(s.blockRead)} · Write ${formatBytes(s.blockWrite)}",
-                        )
-                        DetailLine("PIDs", s.pids.toString())
-                    }
-                    processes?.let { p ->
-                        DetailLine(
-                            "Processes (${p.processes.size})",
-                            formatProcessTable(p),
-                            mono = true,
-                        )
-                    }
-                    AdaptiveActions(
-                        actions = buildList {
-                        add(ActionItem(
-                            label = "Refresh",
-                            enabled = !monitorLoading,
-                            onClick = { refreshTick++ },
-                        ))
-                                            },
-                    )
-                }
             }
         },
         confirmButton = {
@@ -1564,19 +1515,6 @@ fun ContainerDetailDialog(
             api = api,
             container = target,
             onDismiss = { showChanges = false },
-        )
-    }
-
-    if (showCopyOut && api != null) {
-        ContainerCopyOutDialog(
-            api = api,
-            container = target,
-            onDismiss = { showCopyOut = false },
-            onCopied = { notice ->
-                showCopyOut = false
-                actionError = null
-                actionNotice = notice
-            },
         )
     }
 
@@ -1609,21 +1547,6 @@ fun ContainerDetailDialog(
             containerName = target.name,
             ports = openablePorts,
             onDismiss = { showPorts = false },
-        )
-    }
-
-    if (showCopyIn && api != null) {
-        ContainerCopyInDialog(
-            api = api,
-            container = target,
-            onDismiss = { showCopyIn = false },
-            onCopied = { notice ->
-                showCopyIn = false
-                actionError = null
-                actionNotice = notice
-                refreshTick++
-                onChanged()
-            },
         )
     }
 
@@ -2060,6 +1983,65 @@ fun ComposeProjectDetailDialog(
     var execFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
     var killFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
     var removeFor by remember(project.name) { mutableStateOf<ContainerInfo?>(null) }
+    var monitorSamples by remember(project.name) { mutableStateOf<List<StatsPoint>>(emptyList()) }
+    var monitorContainers by remember(project.name) {
+        mutableStateOf<List<Pair<String, ContainerStats>>>(emptyList())
+    }
+    var monitorError by remember(project.name) { mutableStateOf<String?>(null) }
+    var monitorLoading by remember(project.name) { mutableStateOf(false) }
+
+    val monitoredContainers = remember(containers) { containers.filter { it.isRunning } }
+    val monitoredContainerIds = monitoredContainers.map { it.id }
+    LaunchedEffect(project.name, monitoredContainerIds, api.handshake) {
+        if (monitoredContainers.isEmpty()) {
+            monitorLoading = false
+            monitorError = null
+            monitorContainers = emptyList()
+            return@LaunchedEffect
+        }
+        var previous: ContainerStats? = null
+        var lastSampleAt = 0L
+        monitorLoading = true
+        try {
+            while (true) {
+                val startedAt = SystemClock.elapsedRealtime()
+                try {
+                    val results = coroutineScope {
+                        monitoredContainers.map { target ->
+                            async(Dispatchers.IO) {
+                                target to runCatching { api.containerStats(target.id) }
+                            }
+                        }.awaitAll()
+                    }
+                    val successful = results.mapNotNull { (target, result) ->
+                        result.getOrNull()?.let { target to it }
+                    }
+                    if (successful.isEmpty()) {
+                        val failure = results.firstNotNullOfOrNull { it.second.exceptionOrNull() }
+                        throw failure ?: IllegalStateException("No stats available")
+                    }
+                    val aggregate = aggregateContainerStats(successful.map { it.second })
+                    val elapsed = if (lastSampleAt == 0L) 0L else startedAt - lastSampleAt
+                    val point = statsPoint(previous, aggregate, elapsed)
+                    previous = aggregate
+                    lastSampleAt = startedAt
+                    monitorSamples = appendStatsPoint(monitorSamples, point)
+                    monitorContainers = successful.map { (target, stats) ->
+                        (target.composeService.ifBlank { target.name }) to stats
+                    }
+                    monitorError = null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    monitorError = e.message ?: e.toString()
+                }
+                monitorLoading = false
+                delay(3000)
+            }
+        } finally {
+            monitorLoading = false
+        }
+    }
 
     LaunchedEffect(project.name) {
         try {
@@ -2349,6 +2331,29 @@ fun ComposeProjectDetailDialog(
                         }
                     },
                 )
+
+                if (monitoredContainers.isNotEmpty()) {
+                    val latest = monitorSamples.lastOrNull()
+                    CollapsibleCard(
+                        title = "Monitor",
+                        initiallyExpanded = true,
+                        trailing = {
+                            SmallTag(
+                                text = latest?.let {
+                                    String.format(Locale.US, "%.0f%% CPU", it.cpuPercent)
+                                } ?: if (monitorLoading) "Starting" else "Live",
+                                color = AccentBlue,
+                            )
+                        },
+                    ) {
+                        MonitorGraphs(
+                            samples = monitorSamples,
+                            loading = monitorLoading,
+                            error = monitorError,
+                            perContainer = monitorContainers,
+                        )
+                    }
+                }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

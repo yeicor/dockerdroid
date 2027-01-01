@@ -16,22 +16,28 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -120,6 +126,7 @@ private fun appendTerminalText(view: WebView?, tabId: String, text: String) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun TerminalScreen(active: Boolean = true) {
@@ -236,7 +243,11 @@ fun TerminalScreen(active: Boolean = true) {
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (fullscreen) Modifier.imePadding() else Modifier),
+    ) {
         if (!fullscreen) {
             Column(
                 modifier = Modifier
@@ -259,69 +270,92 @@ fun TerminalScreen(active: Boolean = true) {
                             tabs.forEach { tab ->
                                 val selected = tab.id == activeTab?.id
                                 val dotColor = tabStatusColor(tab.status)
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                var showFullName by remember(tab.id) { mutableStateOf(false) }
+                                Box {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primaryContainer
                                         } else {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                            MaterialTheme.colorScheme.surfaceVariant
                                         },
-                                    ),
-                                    modifier = Modifier.height(30.dp),
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Row(
-                                            modifier = Modifier
-                                                .clickable { TerminalController.selectTab(tab.id) }
-                                                .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                            },
+                                        ),
+                                        modifier = Modifier.height(30.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .combinedClickable(
+                                                        onLongClickLabel = "Show full tab name",
+                                                        onLongClick = { showFullName = true },
+                                                        onClick = { TerminalController.selectTab(tab.id) },
+                                                    )
+                                                    .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(5.dp)
+                                                        .clip(CircleShape)
+                                                        .background(dotColor),
+                                                )
+                                                Text(
+                                                    text = tab.label,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.widthIn(max = 128.dp),
+                                                )
+                                            }
                                             Box(
                                                 modifier = Modifier
-                                                    .size(5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(dotColor),
-                                            )
-                                            Text(
-                                                text = tab.label,
-                                                fontSize = 11.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (selected) {
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.widthIn(max = 128.dp),
-                                            )
+                                                    .semantics { contentDescription = "Close tab ${tab.label}" }
+                                                    .clickable { TerminalController.closeTab(tab.id) }
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = "×",
+                                                    fontSize = 14.sp,
+                                                    lineHeight = 14.sp,
+                                                    color = if (selected) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                )
+                                            }
                                         }
-                                        Box(
+                                    }
+                                    DropdownMenu(
+                                        expanded = showFullName,
+                                        onDismissRequest = { showFullName = false },
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    ) {
+                                        Text(
+                                            text = tab.label,
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier
-                                                .semantics { contentDescription = "Close tab ${tab.label}" }
-                                                .clickable { TerminalController.closeTab(tab.id) }
-                                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = "×",
-                                                fontSize = 14.sp,
-                                                lineHeight = 14.sp,
-                                                color = if (selected) {
-                                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                            )
-                                        }
+                                                .widthIn(max = 280.dp)
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        )
                                     }
                                 }
                             }
@@ -647,6 +681,7 @@ fun TerminalScreen(active: Boolean = true) {
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(8.dp),
                 ) {
                     Text(

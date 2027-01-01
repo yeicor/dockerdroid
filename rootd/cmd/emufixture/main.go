@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -47,6 +48,7 @@ type fixture struct {
 	seq        int
 	ws         websocket.Upgrader
 	shutdown   chan struct{}
+	started    time.Time
 }
 
 type session struct {
@@ -127,6 +129,7 @@ func main() {
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
 		shutdown: make(chan struct{}),
+		started:  time.Now(),
 	}
 	_ = os.MkdirAll(runtimeDir, 0o700)
 	_ = os.MkdirAll(filepath.Dir(cfg.handshake), 0o700)
@@ -233,6 +236,8 @@ func (f *fixture) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/containers", f.handleContainers)
 	mux.HandleFunc("GET /v1/containers/{ref}", f.handleContainer)
 	mux.HandleFunc("GET /v1/containers/{ref}/logs", f.handleContainerLogs)
+	mux.HandleFunc("GET /v1/containers/{ref}/stats", f.handleContainerStats)
+	mux.HandleFunc("GET /v1/containers/{ref}/top", f.handleContainerTop)
 	mux.HandleFunc("GET /v1/containers/{ref}/archive", f.handleContainerArchiveGet)
 	mux.HandleFunc("PUT /v1/containers/{ref}/archive", f.handleContainerArchivePut)
 	mux.HandleFunc("POST /v1/containers/{ref}/exec", f.handleExec)
@@ -770,6 +775,86 @@ func (f *fixture) handleContainer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeErr(w, http.StatusNotFound, "container not found")
+}
+
+func (f *fixture) fixtureContainer(ref string) (map[string]any, bool) {
+	for _, c := range f.containers() {
+		if c["id"] == ref || c["name"] == ref {
+			return c, true
+		}
+	}
+	return nil, false
+}
+
+func (f *fixture) handleContainerStats(w http.ResponseWriter, r *http.Request) {
+	c, ok := f.fixtureContainer(r.PathValue("ref"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "container not found")
+		return
+	}
+	name, _ := c["name"].(string)
+	weight := 1.0
+	switch name {
+	case "api":
+		weight = 1.8
+	case "db":
+		weight = 1.3
+	case "web":
+		weight = 1.0
+	default:
+		weight = 0.5
+	}
+	seconds := time.Since(f.started).Seconds()
+	cpu := 4.0*weight + 2.5*weight*math.Sin(seconds/3.0)
+	memLimit := int64(512) * 1024 * 1024
+	memUsage := int64((72.0+18.0*math.Sin(seconds/5.0))*weight) * 1024 * 1024
+	if memUsage < 0 {
+		memUsage = 0
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"stats": map[string]any{
+			"cpuPercent":    math.Round(cpu*100) / 100,
+			"memoryUsage":   memUsage,
+			"memoryLimit":   memLimit,
+			"memoryPercent": math.Round(float64(memUsage)/float64(memLimit)*10000) / 100,
+			"networkRx":     int64(seconds*48*1024) + 16*1024,
+			"networkTx":     int64(seconds*24*1024) + 8*1024,
+			"blockRead":     int64(seconds*12*1024) + 4*1024,
+			"blockWrite":    int64(seconds*18*1024) + 8*1024,
+			"pids":          3,
+		},
+	})
+}
+
+func (f *fixture) handleContainerTop(w http.ResponseWriter, r *http.Request) {
+	c, ok := f.fixtureContainer(r.PathValue("ref"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "container not found")
+		return
+	}
+	name, _ := c["name"].(string)
+	cmd := "nginx -g daemon off;"
+	worker := "nginx: worker process"
+	switch name {
+	case "api":
+		cmd, worker = "node server.js", "node server.js"
+	case "db":
+		cmd, worker = "postgres", "postgres: checkpointer"
+	default:
+		if name != "web" {
+			cmd, worker = "sh", "sleep 3600"
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"processes": map[string]any{
+			"titles": []string{"UID", "PID", "PPID", "C", "STIME", "TTY", "TIME", "CMD"},
+			"processes": [][]string{
+				{"root", "1", "0", "0", "09:10", "?", "00:00:01", cmd},
+				{"root", "18", "1", "0", "09:10", "?", "00:00:00", worker},
+				{"root", "42", "1", "0", "09:10", "?", "00:00:00", "/bin/sh"},
+			},
+		},
+	})
 }
 
 func writeFixtureLogStream(w http.ResponseWriter, r *http.Request, text string) {
