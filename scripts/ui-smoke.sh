@@ -436,12 +436,12 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_text "Engine"
   assert_text "Engine" 10
 
-  # Developer mode exposes the OpenCode dev-session card whose Logs action
-  # opens a standard live log tab in Terminal.
-  echo "==> assistant dev session logs"
+  # The hidden Assistant card's Logs action opens a standard live log tab in
+  # Terminal.
+  echo "==> assistant session logs"
   tap_text "Assistant"
   assert_text "Assistant" 10
-  if ! reveal_text "Dev session" contains; then
+  if ! reveal_text "Secure session" contains; then
     tap_text "Settings"
     assert_text "Settings" 10
     assert_reveal_text "About" contains
@@ -461,18 +461,18 @@ if [[ "$ROOTED" == "1" ]]; then
     fi
     tap_text "Assistant"
     assert_text "Assistant" 10
-    assert_reveal_text "Dev session" contains
+    assert_reveal_text "Secure session" contains
   fi
   if ! dump_ui || [[ -z "$(find_node "Repository")" ]]; then
-    tap_text "Dev session" 10 contains
+    tap_text "Secure session" 10 contains
     sleep 1
   fi
   assert_reveal_text "Logs"
-  shot 09_dev_session
+  shot 09_secure_session
   tap_text "Logs"
-  assert_text "logs · Dev session" 20
+  assert_text "logs · Secure session" 20
   assert_text "Copy all" 10 contains
-  shot 09b_dev_session_logs
+  shot 09b_secure_session_logs
   tap_text "×"
   assert_text "No terminal session" 10
   tap_text "Engine"
@@ -762,7 +762,10 @@ PY
           adb_cmd shell input text 'ls'
           adb_cmd shell input keyevent 66
           sleep 1
-          adb_cmd shell input text 'echo%sui-smoke'
+          adb_cmd shell input text 'neofetch'
+          adb_cmd shell input keyevent 66
+          sleep 1
+          adb_cmd shell input text 'ps'
           adb_cmd shell input keyevent 66
           sleep 2
           # Hide the IME so the screenshot shows the terminal output cleanly.

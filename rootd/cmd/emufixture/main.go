@@ -1437,11 +1437,28 @@ func (f *fixture) handleAttach(w http.ResponseWriter, r *http.Request) {
 				cmd := strings.TrimSpace(line.String())
 				line.Reset()
 				sendData("\r\n")
-				if cmd == "echo ui-smoke" {
+				switch cmd {
+				case "echo ui-smoke":
 					sendData("ui-smoke\r\n")
-				} else if cmd == "ls" {
-					sendData("bin  etc  home  proc  tmp  usr  var\r\n")
-				} else if cmd != "" {
+				case "ls":
+					sendData("\x1b[1;34mbin\x1b[0m  \x1b[1;34metc\x1b[0m  \x1b[1;36mhome\x1b[0m  \x1b[1;34mproc\x1b[0m  \x1b[1;33mtmp\x1b[0m  \x1b[1;34musr\x1b[0m  \x1b[1;34mvar\x1b[0m\r\n")
+				case "uname", "uname -a":
+					sendData("\x1b[1;32mLinux\x1b[0m web \x1b[1;33m6.6.30-aarch64\x1b[0m #1 SMP aarch64 \x1b[1;36mGNU/Linux\x1b[0m\r\n")
+				case "neofetch":
+					sendData("\x1b[1;36m    .--.      \x1b[0m\x1b[1;37mDockerDroid\x1b[0m\r\n" +
+						"\x1b[1;36m   |o_o |     \x1b[0m\x1b[1;33mContainer:\x1b[0m \x1b[32mweb (nginx 1.27.3)\x1b[0m\r\n" +
+						"\x1b[1;36m   |:_/ |     \x1b[0m\x1b[1;33mOS:       \x1b[0m \x1b[32mDebian GNU/Linux 12\x1b[0m\r\n" +
+						"\x1b[1;36m  //   \\ \\    \x1b[0m\x1b[1;33mKernel:   \x1b[0m \x1b[32m6.6.30-aarch64\x1b[0m\r\n" +
+						"\x1b[1;36m (|     | )   \x1b[0m\x1b[1;33mUptime:   \x1b[0m \x1b[32m18 minutes\x1b[0m\r\n" +
+						"\x1b[1;36m/\\_   _/\\    \x1b[0m\x1b[1;33mMemory:   \x1b[0m \x1b[32m87 MiB / 512 MiB\x1b[0m\r\n")
+				case "nginx -v":
+					sendData("\x1b[1;32mnginx version: nginx/1.27.3\x1b[0m\r\n")
+				case "ps":
+					sendData("\x1b[1;37mPID   USER  COMMAND\x1b[0m\r\n" +
+						"\x1b[1;32m    1\x1b[0m \x1b[33mroot\x1b[0m  \x1b[36mnginx: master process\x1b[0m\r\n" +
+						"\x1b[1;32m   18\x1b[0m \x1b[33mnginx\x1b[0m \x1b[36mnginx: worker process\x1b[0m\r\n")
+				case "":
+				default:
 					sendData(cmd + "\r\n")
 				}
 				sendData(prompt)

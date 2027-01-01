@@ -919,7 +919,7 @@ private fun LogTabPoller(tab: TerminalTab, api: EngineApi?, webView: WebView?) {
                             api!!.composeLogs(log.ref, 1000, tab.timestamps)
                         TerminalLogKind.ENGINE ->
                             EngineController.readLogTail(context).ifBlank { EngineController.lastLog }
-                        TerminalLogKind.DEV_SESSION ->
+                        TerminalLogKind.SECURE_SESSION ->
                             api!!.secureSessionLogs(1000, tab.timestamps)
                     }
                 }
@@ -932,7 +932,7 @@ private fun LogTabPoller(tab: TerminalTab, api: EngineApi?, webView: WebView?) {
                     when {
                         log.kind == TerminalLogKind.ENGINE ->
                             if (text.isBlank()) "Waiting for log…" else "Live · tailing"
-                        log.kind == TerminalLogKind.DEV_SESSION && log.running ->
+                        log.kind == TerminalLogKind.SECURE_SESSION && log.running ->
                             "Live · tailing"
                         else -> "Live · snapshot"
                     },

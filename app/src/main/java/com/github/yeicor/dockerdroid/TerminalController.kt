@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 enum class TerminalTabKind { SHELL, LOG }
 
-enum class TerminalLogKind { CONTAINER, COMPOSE, ENGINE, DEV_SESSION }
+enum class TerminalLogKind { CONTAINER, COMPOSE, ENGINE, SECURE_SESSION }
 
 data class TerminalLogSource(
     val kind: TerminalLogKind,

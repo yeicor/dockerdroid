@@ -49,6 +49,6 @@ convert_shot 11b_rooted_containers_running.png containers.webp
 convert_shot 03_resources_compose.png compose.webp
 convert_shot 11d_rooted_container_detail.png container-detail.webp
 convert_shot 11a_rooted_compose_detail.png compose-detail.webp
-convert_shot 15_rooted_shell.png shell.webp
+convert_shot 16_rooted_shell_input.png shell.webp
 convert_shot 06_assistant.png assistant.webp
 convert_shot 07_settings.png settings.webp

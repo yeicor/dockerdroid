@@ -467,7 +467,7 @@ fun AssistantScreen(status: EngineStatus, onOpenTerminal: () -> Unit) {
             }
 
             if (basePreset.provider == AssistantProvider.OPENCODE && developerMode) {
-                OpenCodeDevSession(status, onOpenTerminal)
+                OpenCodeSecureSession(status, onOpenTerminal)
             }
 
             if (container != null) {
@@ -811,7 +811,7 @@ private fun OpenCodeCleanupDialog(
 }
 
 @Composable
-private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit) {
+private fun OpenCodeSecureSession(status: EngineStatus, onOpenTerminal: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val running = status as? EngineStatus.Running
@@ -911,8 +911,8 @@ private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit)
 
     if (confirmDisableForget) {
         ConfirmActionDialog(
-            title = "Disable & forget dev session?",
-            message = "Disables the dev session and clears the saved GitHub token and vault key. " +
+            title = "Disable & forget secure session?",
+            message = "Disables the secure session and clears the saved GitHub token and vault key. " +
                 "The proxy and session are removed; this cannot be undone.",
             confirmLabel = "Disable & forget",
             onDismiss = { confirmDisableForget = false },
@@ -924,7 +924,7 @@ private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit)
     }
 
     CollapsibleCard(
-        title = "Dev session",
+        title = "Secure session",
         initiallyExpanded = false,
         trailing = { SmallTag(secureTag.first, secureTag.second) },
     ) {
@@ -1093,9 +1093,9 @@ private fun OpenCodeDevSession(status: EngineStatus, onOpenTerminal: () -> Unit)
                             ?: AppPrefs.openCodeName(context)
                         TerminalController.openLogs(
                             TerminalLogSource(
-                                kind = TerminalLogKind.DEV_SESSION,
+                                kind = TerminalLogKind.SECURE_SESSION,
                                 ref = containerName,
-                                title = "Dev session",
+                                title = "Secure session",
                                 running = st?.containerRunning == true,
                             )
                         )

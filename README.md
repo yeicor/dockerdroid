@@ -22,7 +22,7 @@ These screenshots are refreshed automatically by CI after pushes to `main`.
 - **Resources** — images (pull/re-pull, build with network/extra hosts/shared memory, save/load tar, push, copy info), containers (inspected details with healthcheck config/log and copy info, advanced create/update CPU/memory/IO/ulimit/OOM/cgroup/DNS/namespace/expose/volumes-from/domain/MAC options, network connect/disconnect with aliases and static IPv4, remove, open published ports in the browser, duplicate configuration, shell, one-off exec, files via SAF, changes, export, logs, auto-tracking live CPU/memory/network/block I/O graphs with process table, state filters and bulk actions), Compose projects (start existing containers without recreating, card build/create, project copy info, aggregated project/container monitor graphs, project kill-all with signal, per-service kill/remove, and bulk actions), volumes, and networks (including static IPv4) in one tab, plus Android Files (SAF) integration for volumes, running containers and the workspace.
 - **Assistant** — optional OpenCode, Codex, or Claude container with workspace access and full Docker access; resource cards can open an assistant with the selected resource's context, and OpenCode includes old-session cleanup that keeps credentials under `/root`.
 - **Terminal** — tabbed WebSocket PTY shells and live streaming container/Compose logs in xterm.js, with touch/mouse controls, pause/resume tail, timestamps, scrollback, true full-screen mode, long-press tab full-name popups, and adjustable font size.
-- **Android integrations** — Storage Access Framework file provider, home-screen widget, Quick Settings tile, launcher shortcuts, notifications, and an adb developer-mode intent (`SET_DEVELOPER_MODE`) that reveals the OpenCode dev-session card.
+- **Android integrations** — Storage Access Framework file provider, home-screen widget, Quick Settings tile, launcher shortcuts, and notifications.
 - **Private runtime** — Docker data, binaries, credentials (with secret-free credential management), and sockets live under app-private storage.
 
 ## Requirements
@@ -64,9 +64,6 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 2. Open the app and start the engine from the **Engine** tab.
 3. Browse images, containers, Compose projects, volumes, and networks in **Resources**.
 4. Configure and open an assistant in **Assistant** if desired.
-5. Developer mode is also toggled from adb, e.g.
-   `adb shell am start -n com.github.yeicor.dockerdroid/.MainActivity -a com.github.yeicor.dockerdroid.action.SET_DEVELOPER_MODE --ez developer_mode true`
-   (omit `--ez developer_mode …` to toggle).
 
 On first launch, bundled binaries are extracted into app storage. On uninstall or clear-storage, `rootd`'s watchdog stops the engine, removes containers and runtime data, and cleans up host rules and generated files.
 

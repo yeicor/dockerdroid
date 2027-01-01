@@ -33,7 +33,7 @@ object AppPrefs {
         _developerModeRevision.value += 1
     }
 
-    /** Resolves a developer-mode intent: an explicit extra wins, otherwise toggle. */
+    /** Resolves the pref intent: an explicit extra wins, otherwise toggle. */
     fun resolveDeveloperModeIntent(hasValue: Boolean, value: Boolean, current: Boolean): Boolean =
         if (hasValue) value else !current
 
