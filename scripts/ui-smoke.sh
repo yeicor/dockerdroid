@@ -503,7 +503,6 @@ if [[ "$ROOTED" == "1" ]]; then
   # Open the topmost (running) fixture project so the service detail exposes Kill.
   tap_action "Manage" 30 top
   assert_text "Project · demo-app" 10 contains
-  assert_text "Services" 10
   # Compose details auto-monitor running project containers and aggregate stats.
   assert_text "Monitor" 10 contains
   assert_text "CPU" 10 contains
@@ -515,15 +514,6 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Kill project containers?" 10
   assert_text "Send SIGKILL" 5
   shot 11a2_rooted_compose_kill_all
-  tap_text "Cancel"
-  assert_text "Project · demo-app" 10 contains
-  # Per-service signal dialog remains available from the service card overflow.
-  tap_action "Kill" 30
-  assert_text "Send signal" 10
-  tap_text "Cancel"
-  assert_text "Project · demo-app" 10 contains
-  tap_action "Remove" 30
-  assert_text "Remove container?" 10
   tap_text "Cancel"
   assert_text "Project · demo-app" 10 contains
   # Managed projects also expose file deletion from their detail overflow; the
@@ -549,6 +539,22 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Send SIGKILL" 5
   tap_text "Cancel"
   wait_for_no_text "Kill project containers?" 10
+  assert_text "demo-app" 10
+  # The expanded live monitor fills the detail viewport, so reopen the project
+  # and scroll down to its service cards for per-service Kill and Remove.
+  tap_action "Manage" 30 top
+  assert_text "Project · demo-app" 10 contains
+  assert_scrolled_text "Services" 10
+  tap_action "Kill" 30
+  assert_text "Send signal" 10
+  tap_text "Cancel"
+  assert_text "Project · demo-app" 10 contains
+  tap_action "Remove" 30
+  assert_text "Remove container?" 10
+  tap_text "Cancel"
+  assert_text "Project · demo-app" 10 contains
+  tap_text "Close"
+  wait_for_no_text "Project · demo-app" 10 contains
   assert_text "demo-app" 10
   tap_text "Containers"
   sleep 2
