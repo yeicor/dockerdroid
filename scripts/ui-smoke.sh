@@ -655,8 +655,10 @@ if [[ "$ROOTED" == "1" ]]; then
   sleep 1
   tap_action "Details" 30 top
   assert_text "Image ·" 10 contains
-  assert_text "Exposed: 8080/tcp" 10 contains
+  assert_scrolled_text "Exposed ports" 15
+  assert_scrolled_text "8080/tcp" 10
   tap_action "History" 20 top
+  assert_scrolled_text "Layer history" 15
   assert_scrolled_text "64.0 MiB" 15 contains
   assert_scrolled_text "apk add --no-cache ca-certificates" 5 contains
   shot 11g1_rooted_image_details_history

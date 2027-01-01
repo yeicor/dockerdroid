@@ -480,26 +480,17 @@ fun ImageDetailsDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            SelectionContainer {
-                                Text(
-                                    text = imageHistoryText(entries),
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp,
-                                    lineHeight = 16.sp,
-                                )
+                            DetailSection(
+                                title = "Layer history",
+                                trailing = "${entries.size} layers",
+                            ) {
+                                ImageHistoryList(entries)
                             }
                         }
                     }
                 }
                 if (currentDetail != null) {
-                    SelectionContainer {
-                        Text(
-                            text = imageDetailText(currentDetail),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                        )
-                    }
+                    ImageDetailSections(currentDetail)
                 }
             }
         },

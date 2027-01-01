@@ -105,22 +105,29 @@ private fun TerminalToolbarRow(
         val fontStepperWidth = 69.dp
         // Key the toolbar fit calculation on the measured width and density so
         // rotations, window resizes and display-size changes recompute it.
-        val visibleCount = remember(maxWidth, density, actions.map { it.label }) {
+        val actionWidths = remember(actions.map { it.label }, density) {
             fun actionWidth(label: String) = with(density) {
                 measurer.measure(label, labelStyle, maxLines = 1).size.width.toDp()
             } + 20.dp
-            val available = if (maxWidth.value.isFinite()) maxWidth else 10_000.dp
-            val moreWidth = actionWidth("More ▾")
-            var remaining = available - fontStepperWidth - moreWidth - gap * 2
-            var count = 0
-            for (action in actions) {
-                val width = actionWidth(action.label)
-                if (width > remaining) break
-                count += 1
-                remaining -= width + gap
-            }
-            count
+            actions.map { actionWidth(it.label) }
         }
+        val moreWidth = remember(density) {
+            with(density) {
+                measurer.measure("More ▾", labelStyle, maxLines = 1).size.width.toDp()
+            } + 20.dp
+        }
+        val available = if (maxWidth.value.isFinite()) maxWidth else 10_000.dp
+        fun fits(count: Int): Boolean {
+            val actionColumns = count + 1
+            val columnWidth = (available - fontStepperWidth - gap * actionColumns) / actionColumns
+            if (columnWidth <= 0.dp) return false
+            if (moreWidth > columnWidth) return false
+            for (i in 0 until count) {
+                if (actionWidths[i] > columnWidth) return false
+            }
+            return true
+        }
+        val visibleCount = (actions.size downTo 0).firstOrNull { fits(it) } ?: 0
         val visible = actions.take(visibleCount)
         val hidden = actions.drop(visibleCount)
         Row(
@@ -137,9 +144,15 @@ private fun TerminalToolbarRow(
                     text = action.label,
                     enabled = action.enabled,
                     onClick = action.onClick,
+                    fillWidth = true,
+                    modifier = Modifier.weight(1f),
                 )
             }
-            CompactMenuButton(label = "More") { dismiss ->
+            CompactMenuButton(
+                label = "More",
+                fillWidth = true,
+                modifier = Modifier.weight(1f),
+            ) { dismiss ->
                 hidden.forEach { action ->
                     MenuActionItem(
                         text = action.label,

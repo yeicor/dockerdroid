@@ -297,6 +297,7 @@ fun CompactAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     color: Color = MaterialTheme.colorScheme.onSurface,
+    fillWidth: Boolean = false,
 ) {
     Surface(
         onClick = onClick,
@@ -316,7 +317,11 @@ fun CompactAction(
             fontWeight = FontWeight.Medium,
             color = if (enabled) color else color.copy(alpha = 0.38f),
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            textAlign = if (fillWidth) TextAlign.Center else TextAlign.Start,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
         )
     }
 }
@@ -326,6 +331,7 @@ fun CompactMenuButton(
     label: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    fillWidth: Boolean = false,
     content: @Composable (dismiss: () -> Unit) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -333,6 +339,8 @@ fun CompactMenuButton(
         CompactAction(
             text = "$label ▾",
             enabled = enabled,
+            fillWidth = fillWidth,
+            modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
             onClick = { expanded = true },
         )
         DropdownMenu(
@@ -1019,6 +1027,54 @@ fun StatusPill(status: EngineStatus) {
                 color = color,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+fun CompactFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val container = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = container,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.height(32.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = content,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }

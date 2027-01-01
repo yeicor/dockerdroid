@@ -282,6 +282,26 @@ class ResourceInfoTextTest {
     }
 
     @Test
+    fun imageHistoryCommandParsesInstructionsForReadableCards() {
+        assertEquals(
+            ImageHistoryCommand("RUN", "apk add --no-cache ca-certificates"),
+            parseImageHistoryCommand("RUN /bin/sh -c apk add --no-cache ca-certificates", ""),
+        )
+        assertEquals(
+            ImageHistoryCommand("CMD", "[\"/usr/local/bin/demo\", \"--serve\"]"),
+            parseImageHistoryCommand("CMD [\"/usr/local/bin/demo\", \"--serve\"]", ""),
+        )
+        assertEquals(
+            ImageHistoryCommand("WORKDIR", "/app"),
+            parseImageHistoryCommand("/bin/sh -c #(nop)  WORKDIR /app", ""),
+        )
+        assertEquals(
+            ImageHistoryCommand("", "scratch"),
+            parseImageHistoryCommand("", "scratch"),
+        )
+    }
+
+    @Test
     fun composeProjectInfoTextListsContainers() {
         val project = ComposeProject(
             name = "demo-app",

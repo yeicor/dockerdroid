@@ -860,17 +860,16 @@ fun ResourcesScreen(
         message?.let { NoticeBanner(it, OkGreen) }
 
         if (section == ResourceSection.Containers && containers.isNotEmpty()) {
-            OverflowRow(spacing = 6.dp) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 ContainerStateFilter.values().forEach { stateFilter ->
-                    FilterChip(
+                    CompactFilterChip(
+                        label = "${stateFilter.label} (${containerCounts[stateFilter] ?: 0})",
                         selected = containerFilter == stateFilter,
                         onClick = { containerFilter = stateFilter },
-                        label = {
-                            Text(
-                                text = "${stateFilter.label} (${containerCounts[stateFilter] ?: 0})",
-                                fontSize = 12.sp,
-                            )
-                        },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -2663,46 +2662,7 @@ fun ResourcesScreen(
                             )
                         },
                     )
-                    KV("Name", volume.name)
-                    KV("Driver", volume.driver)
-                    if (volume.scope.isNotBlank()) KV("Scope", volume.scope)
-                    if (volume.project.isNotBlank()) KV("Compose project", volume.project)
-                    KV("In use", if (volume.inUse) "yes" else "no")
-                    if (volume.usedBy.isNotEmpty()) KV("Used by", volume.usedBy.joinToString(", "))
-                    if (volume.createdAt.isNotBlank()) KV("Created", formatTimestamp(volume.createdAt))
-                    if (volume.mountpoint.isNotBlank()) {
-                        Text("Mountpoint", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SelectionContainer {
-                            Text(
-                                volume.mountpoint,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                            )
-                        }
-                    }
-                    if (volume.options.isNotEmpty()) {
-                        Text("Driver options", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SelectionContainer {
-                            Text(
-                                volume.options.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                            )
-                        }
-                    }
-                    if (volume.labels.isNotEmpty()) {
-                        Text("Labels", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SelectionContainer {
-                            Text(
-                                volume.labels.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                            )
-                        }
-                    }
+                    VolumeDetailSections(volume)
                 }
             },
             confirmButton = {
@@ -2782,79 +2742,7 @@ fun ResourcesScreen(
                             }
                         },
                     )
-                    KV("Name", network.name)
-                    KV("ID", network.id)
-                    KV("Driver", network.driver)
-                    KV("Scope", network.scope)
-                    if (network.createdAt.isNotBlank()) KV("Created", formatTimestamp(network.createdAt))
-                    KV(
-                        "Flags",
-                        buildList {
-                            if (network.internal) add("internal")
-                            if (network.attachable) add("attachable")
-                            if (network.ipv6) add("ipv6")
-                            if (network.builtin) add("built-in")
-                        }.joinToString(", ").ifBlank { "none" },
-                    )
-                    if (network.project.isNotBlank()) KV("Compose project", network.project)
-                    if (network.ipam.isNotEmpty()) {
-                        Text("IPAM", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SelectionContainer {
-                            Text(
-                                network.ipam.joinToString("\n") { cfg ->
-                                    listOfNotNull(
-                                        cfg.subnet.takeIf { it.isNotBlank() },
-                                        cfg.ipRange.takeIf { it.isNotBlank() }?.let { "range $it" },
-                                        cfg.gateway.takeIf { it.isNotBlank() }?.let { "gateway $it" },
-                                    ).joinToString(" · ").ifBlank { "(auto)" }
-                                },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                            )
-                        }
-                    }
-                    if (network.endpoints.isNotEmpty()) {
-                        Text("Connected containers", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SelectionContainer {
-                            Text(
-                                network.endpoints.joinToString("\n") { ep ->
-                                    listOfNotNull(
-                                        ep.name.ifBlank { ep.id.take(12) },
-                                        ep.ipv4.takeIf { it.isNotBlank() },
-                                        ep.ipv6.takeIf { it.isNotBlank() },
-                                        ep.aliases.takeIf { it.isNotEmpty() }?.joinToString(", ")
-                                            ?.let { "aliases: $it" },
-                                    ).joinToString(" · ")
-                                },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                            )
-                        }
-                    }
-                    if (network.options.isNotEmpty()) {
-                        Text("Options", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SelectionContainer {
-                            Text(
-                                network.options.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                            )
-                        }
-                    }
-                    if (network.labels.isNotEmpty()) {
-                        Text("Labels", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        SelectionContainer {
-                            Text(
-                                network.labels.toSortedMap().entries.joinToString("\n") { "${it.key}=${it.value}" },
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                            )
-                        }
-                    }
+                    NetworkDetailSections(network)
                 }
             },
             confirmButton = {
