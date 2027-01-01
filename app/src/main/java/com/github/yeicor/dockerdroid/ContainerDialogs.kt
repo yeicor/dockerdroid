@@ -1197,7 +1197,7 @@ fun ContainerDetailDialog(
                                 },
                             ))
                             add(ActionItem(
-                                label = "Update",
+                                label = "Limits",
                                 enabled = busyAction == null,
                                 onClick = {
                                     actionError = null
@@ -2261,11 +2261,11 @@ fun ComposeProjectDetailDialog(
                                 },
                             ))
                             add(ActionItem(
-                                label = "Update",
+                                label = "Pull & up",
                                 color = AccentBlue,
                                 enabled = busy == null,
                                 onClick = {
-                                    runProjectAction("update", "Project ${project.name} updated.") {
+                                    runProjectAction("update", "Project ${project.name} pulled and started.") {
                                         api.composeUp(project.name, pull = true)
                                     }
                                 },

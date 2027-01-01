@@ -619,10 +619,12 @@ fun ActionBar(
             val textDp = with(density) { textPx.toDp() }
             return maxOf(minButtonWidth, textDp + 24.dp)
         }
-        val actionWidths = remember(all.map { it.label }) {
+        // Keep measurements tied to density/font scale as well as labels so
+        // resizing or rotating the window recomputes the inline/overflow split.
+        val actionWidths = remember(all.map { it.label }, density) {
             all.map { requiredWidth(it.label) }
         }
-        val menuWidth = remember(overflowLabel) { requiredWidth("$overflowLabel ▾") }
+        val menuWidth = remember(overflowLabel, density) { requiredWidth("$overflowLabel ▾") }
         val width = maxWidth
         fun fits(visible: Int, withMenu: Boolean): Boolean {
             val columns = visible + if (withMenu) 1 else 0
@@ -713,7 +715,7 @@ fun ActionStrip(
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer()
         val labelStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        val widest = remember(actions.map { it.label }) {
+        val widest = remember(actions.map { it.label }, density) {
             actions.maxOf { action ->
                 val px = measurer.measure(action.label, labelStyle, maxLines = 1).size.width
                 with(density) { px.toDp() } + 28.dp
@@ -748,8 +750,7 @@ fun ActionStrip(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(state)
-                        .padding(horizontal = 22.dp),
+                        .horizontalScroll(state),
                     horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -792,13 +793,11 @@ fun OverflowRow(
     spacing: Dp = 6.dp,
     verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
     centerWhenFits: Boolean = false,
-    reserveChevronSpace: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val state = rememberScrollState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val overflowing = state.maxValue > 0
     val canScrollBackward by remember { derivedStateOf { state.value > 0 } }
     val canScrollForward by remember { derivedStateOf { state.value < state.maxValue } }
     val step = with(density) { 180.dp.toPx() }
@@ -807,68 +806,28 @@ fun OverflowRow(
     } else {
         Arrangement.spacedBy(spacing)
     }
-    if (reserveChevronSpace) {
+    Box(modifier = modifier.fillMaxWidth()) {
         Row(
-            modifier = modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(state),
+            horizontalArrangement = arrangement,
             verticalAlignment = verticalAlignment,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (overflowing) {
-                if (canScrollBackward) {
-                    ScrollChevron(
-                        symbol = "‹",
-                        onClick = { scope.launch { state.animateScrollBy(-step) } },
-                    )
-                } else {
-                    Spacer(Modifier.size(26.dp))
-                }
-            }
-            Box(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(state),
-                    horizontalArrangement = arrangement,
-                    verticalAlignment = verticalAlignment,
-                    content = content,
-                )
-            }
-            if (overflowing) {
-                if (canScrollForward) {
-                    ScrollChevron(
-                        symbol = "›",
-                        onClick = { scope.launch { state.animateScrollBy(step) } },
-                    )
-                } else {
-                    Spacer(Modifier.size(26.dp))
-                }
-            }
-        }
-    } else {
-        Box(modifier = modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(state)
-                    .padding(horizontal = if (overflowing) 24.dp else 0.dp),
-                horizontalArrangement = arrangement,
-                verticalAlignment = verticalAlignment,
-                content = content,
+            content = content,
+        )
+        if (canScrollBackward) {
+            ScrollChevron(
+                symbol = "‹",
+                modifier = Modifier.align(Alignment.CenterStart),
+                onClick = { scope.launch { state.animateScrollBy(-step) } },
             )
-            if (overflowing && canScrollBackward) {
-                ScrollChevron(
-                    symbol = "‹",
-                    modifier = Modifier.align(Alignment.CenterStart),
-                    onClick = { scope.launch { state.animateScrollBy(-step) } },
-                )
-            }
-            if (overflowing && canScrollForward) {
-                ScrollChevron(
-                    symbol = "›",
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                    onClick = { scope.launch { state.animateScrollBy(step) } },
-                )
-            }
+        }
+        if (canScrollForward) {
+            ScrollChevron(
+                symbol = "›",
+                modifier = Modifier.align(Alignment.CenterEnd),
+                onClick = { scope.launch { state.animateScrollBy(step) } },
+            )
         }
     }
 }
@@ -889,7 +848,7 @@ fun AdaptiveActions(
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer()
         val labelStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium)
-        val widest = remember(actions.map { it.label }) {
+        val widest = remember(actions.map { it.label }, density) {
             actions.maxOf { action ->
                 val px = measurer.measure(action.label, labelStyle, maxLines = 1).size.width
                 with(density) { px.toDp() } + 28.dp

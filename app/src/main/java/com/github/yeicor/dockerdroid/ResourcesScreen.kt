@@ -1673,11 +1673,11 @@ fun ResourcesScreen(
                                                 )
                                                 add(
                                                     ActionItem(
-                                                        label = "Update",
+                                                        label = "Pull & up",
                                                         color = AccentBlue,
                                                         enabled = busyProject == null,
                                                         onClick = {
-                                                            runComposeAction(project, "Project ${project.name} updated.") {
+                                                            runComposeAction(project, "Project ${project.name} pulled and started.") {
                                                                 it.composeUp(project.name, pull = true)
                                                             }
                                                         },

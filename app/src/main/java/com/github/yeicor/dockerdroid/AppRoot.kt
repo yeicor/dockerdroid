@@ -1,8 +1,5 @@
 package com.github.yeicor.dockerdroid
 
-import android.os.Build
-import android.view.View
-import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +17,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,9 +35,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -102,58 +95,17 @@ object AppNavigation {
     }
 }
 
-@Suppress("DEPRECATION")
-private fun applyImmersive(activity: MainActivity, enabled: Boolean) {
-    val window = activity.window
-    val decor = window.decorView
-    val controller = WindowCompat.getInsetsController(window, decor)
-    if (enabled) {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isStatusBarContrastEnforced = false
-            window.isNavigationBarContrastEnforced = false
-        }
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
-        // Keep the legacy flags too for API 28/29 browsers and WebView hosts.
-        decor.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-    } else {
-        controller.show(WindowInsetsCompat.Type.systemBars())
-        decor.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-            }
-        }
-        WindowCompat.setDecorFitsSystemWindows(window, true)
-    }
-}
-
 @Composable
 fun AppRoot(activity: MainActivity) {
     val context = LocalContext.current
     val status by EngineController.status.collectAsState()
     val stopConfirm by EngineController.stopConfirmation.collectAsState()
-    val fullscreen by TerminalController.fullscreen.collectAsState()
     val requestedTab by AppNavigation.tabRequest.collectAsState()
     var tabName by rememberSaveable { mutableStateOf(AppTab.Engine.name) }
     val tab = AppTab.values().firstOrNull { it.name == tabName } ?: AppTab.Engine
     var terminalMounted by rememberSaveable { mutableStateOf(tab == AppTab.Terminal) }
-    val immersive = tab == AppTab.Terminal && fullscreen
+    val keyboardVisible = rememberImeVisible()
+    val compactTerminal = tab == AppTab.Terminal && keyboardVisible
 
     LaunchedEffect(requestedTab) {
         val target = requestedTab ?: return@LaunchedEffect
@@ -163,14 +115,6 @@ fun AppRoot(activity: MainActivity) {
     LaunchedEffect(tab) {
         if (tab == AppTab.Terminal) {
             terminalMounted = true
-        } else {
-            TerminalController.setFullscreen(false)
-        }
-    }
-    DisposableEffect(activity, immersive) {
-        applyImmersive(activity, immersive)
-        onDispose {
-            if (immersive) applyImmersive(activity, false)
         }
     }
 
@@ -197,7 +141,10 @@ fun AppRoot(activity: MainActivity) {
                             Modifier.size(0.dp)
                         },
                     ) {
-                        TerminalScreen(active = tab == AppTab.Terminal)
+                        TerminalScreen(
+                            active = tab == AppTab.Terminal,
+                            keyboardVisible = keyboardVisible,
+                        )
                     }
                 }
                 if (tab != AppTab.Terminal) {
@@ -221,7 +168,7 @@ fun AppRoot(activity: MainActivity) {
                     }
                 }
             }
-            if (!immersive) {
+            if (!compactTerminal) {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column {
                         HorizontalDivider(

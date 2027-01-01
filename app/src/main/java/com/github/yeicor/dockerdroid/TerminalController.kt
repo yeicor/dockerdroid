@@ -35,7 +35,6 @@ data class TerminalTab(
 object TerminalController {
     val tabs = MutableStateFlow<List<TerminalTab>>(emptyList())
     val activeTabId = MutableStateFlow<String?>(null)
-    val fullscreen = MutableStateFlow(false)
     val logRevision = MutableStateFlow(0L)
 
     private val counter = AtomicLong(0)
@@ -115,7 +114,6 @@ object TerminalController {
                 ?: remaining.getOrNull(index - 1)?.id
                 ?: remaining.lastOrNull()?.id
         }
-        if (remaining.isEmpty()) fullscreen.value = false
     }
 
     @Synchronized
@@ -124,7 +122,6 @@ object TerminalController {
         activeTabId.value = null
         logSnapshots.clear()
         logRevision.value = logRevision.value + 1
-        fullscreen.value = false
     }
 
     private fun update(id: String, transform: (TerminalTab) -> TerminalTab) {
@@ -220,12 +217,4 @@ object TerminalController {
 
     @Synchronized
     fun logSnapshot(id: String): String = logSnapshots[id].orEmpty()
-
-    fun setFullscreen(value: Boolean) {
-        fullscreen.value = value
-    }
-
-    fun toggleFullscreen() {
-        fullscreen.value = !fullscreen.value
-    }
 }

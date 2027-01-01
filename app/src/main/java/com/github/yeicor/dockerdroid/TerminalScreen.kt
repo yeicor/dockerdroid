@@ -23,18 +23,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -106,19 +102,24 @@ private fun TerminalToolbarRow(
         val measurer = rememberTextMeasurer()
         val labelStyle = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium)
         val gap = 6.dp
-        fun actionWidth(label: String) = with(density) {
-            measurer.measure(label, labelStyle, maxLines = 1).size.width.toDp()
-        } + 20.dp
-        val available = if (maxWidth.value.isFinite()) maxWidth else 10_000.dp
-        val moreWidth = actionWidth("More ▾")
         val fontStepperWidth = 69.dp
-        var remaining = available - fontStepperWidth - moreWidth - gap * 2
-        var visibleCount = 0
-        for (action in actions) {
-            val width = actionWidth(action.label)
-            if (width > remaining) break
-            visibleCount += 1
-            remaining -= width + gap
+        // Key the toolbar fit calculation on the measured width and density so
+        // rotations, window resizes and display-size changes recompute it.
+        val visibleCount = remember(maxWidth, density, actions.map { it.label }) {
+            fun actionWidth(label: String) = with(density) {
+                measurer.measure(label, labelStyle, maxLines = 1).size.width.toDp()
+            } + 20.dp
+            val available = if (maxWidth.value.isFinite()) maxWidth else 10_000.dp
+            val moreWidth = actionWidth("More ▾")
+            var remaining = available - fontStepperWidth - moreWidth - gap * 2
+            var count = 0
+            for (action in actions) {
+                val width = actionWidth(action.label)
+                if (width > remaining) break
+                count += 1
+                remaining -= width + gap
+            }
+            count
         }
         val visible = actions.take(visibleCount)
         val hidden = actions.drop(visibleCount)
@@ -276,11 +277,11 @@ private fun appendTerminalText(view: WebView?, tabId: String, text: String) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun TerminalScreen(active: Boolean = true) {
+fun TerminalScreen(active: Boolean = true, keyboardVisible: Boolean = false) {
     val context = LocalContext.current
+    val compact = active && keyboardVisible
     val tabs by TerminalController.tabs.collectAsState()
     val activeTabId by TerminalController.activeTabId.collectAsState()
-    val fullscreen by TerminalController.fullscreen.collectAsState()
     val logRevision by TerminalController.logRevision.collectAsState()
     val engineStatus by EngineController.status.collectAsState()
     val api = (engineStatus as? EngineStatus.Running)?.let { EngineApi(it.handshake) }
@@ -390,18 +391,17 @@ fun TerminalScreen(active: Boolean = true) {
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(if (fullscreen) Modifier.imePadding() else Modifier),
-    ) {
-        if (!fullscreen) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    top = if (compact) 2.dp else 8.dp,
+                    bottom = if (compact) 2.dp else 4.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (!compact) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -413,7 +413,6 @@ fun TerminalScreen(active: Boolean = true) {
                         OverflowRow(
                             modifier = Modifier.weight(1f),
                             spacing = 5.dp,
-                            reserveChevronSpace = true,
                         ) {
                             tabs.forEach { tab ->
                                 val selected = tab.id == activeTab?.id
@@ -517,112 +516,108 @@ fun TerminalScreen(active: Boolean = true) {
                         color = AccentBlue,
                         onClick = { showNewShell = true },
                     )
-                    CompactIconAction(
-                        iconRes = R.drawable.ic_action_fullscreen,
-                        contentDescription = "Fullscreen",
-                        enabled = activeTab != null,
-                        onClick = { TerminalController.setFullscreen(true) },
+                }
+            }
+            activeTab?.let { active ->
+                val copySelection = TerminalRowAction(
+                    label = "Copy",
+                    enabled = hasSelection,
+                    onClick = {
+                        webViewRef?.evaluateJavascript("window.copySelection()", null)
+                    },
+                )
+                val actions = when (active.kind) {
+                    TerminalTabKind.SHELL -> listOf(
+                        TerminalRowAction("Keyboard") { showTerminalKeyboard(webViewRef) },
+                        copySelection,
+                        TerminalRowAction("Paste") { pasteFromClipboard() },
+                    )
+                    TerminalTabKind.LOG -> listOf(
+                        TerminalRowAction(
+                            label = "Copy all",
+                            enabled = activeLogSnapshot.isNotBlank(),
+                            onClick = {
+                                val snapshot = TerminalController.logSnapshot(active.id)
+                                if (snapshot.isNotBlank()) {
+                                    copyTextToClipboard(context, active.label, snapshot)
+                                }
+                            },
+                        ),
+                        TerminalRowAction(
+                            label = "Share",
+                            enabled = activeLogSnapshot.isNotBlank(),
+                            onClick = {
+                                val snapshot = TerminalController.logSnapshot(active.id)
+                                if (snapshot.isNotBlank()) {
+                                    shareText(context, active.label, snapshot)
+                                }
+                            },
+                        ),
+                        TerminalRowAction(
+                            label = if (active.tailing) "Pause tail" else "Resume tail",
+                            onClick = { TerminalController.setLogTailing(active.id, !active.tailing) },
+                        ),
                     )
                 }
-                activeTab?.let { active ->
-                    val actions = when (active.kind) {
-                        TerminalTabKind.SHELL -> listOf(
-                            TerminalRowAction("Keyboard") { showTerminalKeyboard(webViewRef) },
-                            TerminalRowAction("Paste") { pasteFromClipboard() },
-                        )
-                        TerminalTabKind.LOG -> listOf(
-                            TerminalRowAction(
-                                label = "Copy all",
-                                enabled = activeLogSnapshot.isNotBlank(),
-                                onClick = {
-                                    val snapshot = TerminalController.logSnapshot(active.id)
-                                    if (snapshot.isNotBlank()) {
-                                        copyTextToClipboard(context, active.label, snapshot)
-                                    }
-                                },
-                            ),
-                            TerminalRowAction(
-                                label = "Share",
-                                enabled = activeLogSnapshot.isNotBlank(),
-                                onClick = {
-                                    val snapshot = TerminalController.logSnapshot(active.id)
-                                    if (snapshot.isNotBlank()) {
-                                        shareText(context, active.label, snapshot)
-                                    }
-                                },
-                            ),
-                            TerminalRowAction(
-                                label = if (active.tailing) "Pause tail" else "Resume tail",
-                                onClick = { TerminalController.setLogTailing(active.id, !active.tailing) },
-                            ),
-                        )
+                val menuActions = buildList {
+                    if (active.kind == TerminalTabKind.LOG) {
+                        add(copySelection)
                     }
-                    val menuActions = buildList {
-                        add(
-                            TerminalRowAction(
-                                label = "Copy selection",
-                                enabled = hasSelection,
-                                onClick = {
-                                    webViewRef?.evaluateJavascript("window.copySelection()", null)
-                                },
-                            )
+                    add(
+                        TerminalRowAction(
+                            label = "Select all",
+                            onClick = {
+                                webViewRef?.evaluateJavascript("window.selectAllTerminal()", null)
+                            },
                         )
-                        add(
-                            TerminalRowAction(
-                                label = "Select all",
-                                onClick = {
-                                    webViewRef?.evaluateJavascript("window.selectAllTerminal()", null)
-                                },
-                            )
-                        )
-                        add(
-                            TerminalRowAction(
-                                label = "Clear",
-                                onClick = {
-                                    if (active.kind == TerminalTabKind.LOG) {
-                                        webViewRef?.evaluateJavascript(
-                                            "window.clearTerminalById(${JSONObject.quote(active.id)})",
-                                            null,
-                                        )
-                                    } else {
-                                        webViewRef?.evaluateJavascript("window.clearTerminal()", null)
-                                    }
-                                },
-                            )
-                        )
-                        if (active.kind == TerminalTabKind.SHELL) {
-                            add(
-                                TerminalRowAction(
-                                    label = "Reconnect",
-                                    onClick = {
-                                        webViewRef?.evaluateJavascript("window.reconnectSession()", null)
-                                    },
-                                )
-                            )
-                        }
-                        if (active.kind == TerminalTabKind.LOG && active.log?.kind != TerminalLogKind.ENGINE) {
-                            add(
-                                TerminalRowAction(
-                                    label = if (active.timestamps) "Hide timestamps" else "Show timestamps",
-                                    onClick = {
-                                        webViewRef?.evaluateJavascript(
-                                            "window.clearTerminalById(${JSONObject.quote(active.id)})",
-                                            null,
-                                        )
-                                        TerminalController.resetLogSnapshot(active.id)
-                                        TerminalController.setLogTimestamps(active.id, !active.timestamps)
-                                    },
-                                )
-                            )
-                        }
-                    }
-                    TerminalToolbarRow(
-                        fontSize = fontSize,
-                        onFontSizeChange = { applyTerminalFontSize(it) },
-                        actions = actions,
-                        menuActions = menuActions,
                     )
+                    add(
+                        TerminalRowAction(
+                            label = "Clear",
+                            onClick = {
+                                if (active.kind == TerminalTabKind.LOG) {
+                                    webViewRef?.evaluateJavascript(
+                                        "window.clearTerminalById(${JSONObject.quote(active.id)})",
+                                        null,
+                                    )
+                                } else {
+                                    webViewRef?.evaluateJavascript("window.clearTerminal()", null)
+                                }
+                            },
+                        )
+                    )
+                    if (active.kind == TerminalTabKind.SHELL) {
+                        add(
+                            TerminalRowAction(
+                                label = "Reconnect",
+                                onClick = {
+                                    webViewRef?.evaluateJavascript("window.reconnectSession()", null)
+                                },
+                            )
+                        )
+                    }
+                    if (active.kind == TerminalTabKind.LOG && active.log?.kind != TerminalLogKind.ENGINE) {
+                        add(
+                            TerminalRowAction(
+                                label = if (active.timestamps) "Hide timestamps" else "Show timestamps",
+                                onClick = {
+                                    webViewRef?.evaluateJavascript(
+                                        "window.clearTerminalById(${JSONObject.quote(active.id)})",
+                                        null,
+                                    )
+                                    TerminalController.resetLogSnapshot(active.id)
+                                    TerminalController.setLogTimestamps(active.id, !active.timestamps)
+                                },
+                            )
+                        )
+                    }
                 }
+                TerminalToolbarRow(
+                    fontSize = fontSize,
+                    onFontSizeChange = { applyTerminalFontSize(it) },
+                    actions = actions,
+                    menuActions = menuActions,
+                )
             }
         }
 
@@ -791,33 +786,15 @@ fun TerminalScreen(active: Boolean = true) {
                     }
                 }
             }
-            if (fullscreen) {
-                Surface(
-                    onClick = { TerminalController.setFullscreen(false) },
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(8.dp),
-                ) {
-                    Text(
-                        text = "Exit fullscreen",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                    )
-                }
-            }
         }
 
-        if (!fullscreen && activeTab?.kind == TerminalTabKind.SHELL) {
+        if (activeTab?.kind == TerminalTabKind.SHELL) {
             OverflowRow(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                modifier = Modifier.padding(
+                    horizontal = 10.dp,
+                    vertical = if (compact) 4.dp else 7.dp,
+                ),
                 spacing = 5.dp,
-                reserveChevronSpace = true,
             ) {
                 TerminalChip("Ctrl", active = modCtrl) {
                     val next = !modCtrl

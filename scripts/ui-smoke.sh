@@ -589,8 +589,8 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Tools" 10 contains
   sleep 1
   shot 11e_rooted_container_monitor
-  # Update exposes memory reservation, swap and CPU shares alongside other limits.
-  tap_action "Update" 30 top More
+  # Limits exposes memory reservation, swap and CPU shares alongside other limits.
+  tap_action "Limits" 30 top More
   assert_text "Update container limits" 10
   assert_text "Reservation MB" 5
   assert_text "Swap MB (-1 unlimited)" 5
@@ -600,7 +600,7 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "CPUs allowed" 5
   assert_scrolled_text "Block I/O weight" 15
   assert_scrolled_text "Memory swappiness" 10
-  shot 11f2_rooted_container_update
+  shot 11f2_rooted_container_limits
   tap_text "Cancel"
   wait_for_no_text "Update container limits" 10
   assert_text "Tools" 10 contains
@@ -721,12 +721,6 @@ if [[ "$ROOTED" == "1" ]]; then
     adb_cmd shell input tap $coords
     assert_text "Copy all" 20 contains
     shot 12_rooted_live_logs
-    # Fullscreen hides bars/header/toolbars and exposes an exit pill.
-    tap_text "Fullscreen" 10
-    assert_text "Exit fullscreen" 10
-    shot 12b_rooted_fullscreen
-    tap_text "Exit fullscreen" 10
-    wait_for_no_text "Exit fullscreen" 10
     assert_text "Copy all" 10 contains
     tap_text "Terminal"
     assert_text "Terminal" 10
