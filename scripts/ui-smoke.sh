@@ -664,7 +664,9 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Image ·" 10 contains
   assert_text "Overview" 10
   tap_action "History" 20 top
-  assert_scrolled_text "Layer history" 15
+  # History loads asynchronously after toggling; wait at the top of the dialog
+  # before scrolling so a slow response cannot be skipped past.
+  assert_text "Layer history" 20
   assert_scrolled_text "64.0 MiB" 15 contains
   assert_scrolled_text "apk add --no-cache ca-certificates" 5 contains
   shot 11g1_rooted_image_details_history
