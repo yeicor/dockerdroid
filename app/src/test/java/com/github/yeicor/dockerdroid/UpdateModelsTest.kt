@@ -42,11 +42,6 @@ class UpdateModelsTest {
               "html_url": "https://github.com/yeicor/dockerdroid/releases/tag/v0.0.2",
               "assets": [
                 {
-                  "name": "dockerdroid-rootd-v0.0.2-linux-arm64",
-                  "browser_download_url": "https://example.com/rootd",
-                  "size": 12
-                },
-                {
                   "name": "dockerdroid-v0.0.2.apk",
                   "browser_download_url": "https://example.com/dockerdroid.apk",
                   "size": 12345,
@@ -98,7 +93,7 @@ class UpdateModelsTest {
         val expected = "b".repeat(64)
         val text = """
             $expected  dockerdroid-v0.0.2.apk
-            ${"c".repeat(64)}  dockerdroid-rootd-v0.0.2-linux-arm64
+            ${"c".repeat(64)}  other.bin
         """.trimIndent()
         assertEquals(expected, parseChecksum(text, "dockerdroid-v0.0.2.apk"))
         assertEquals(expected, parseChecksum("$expected *dockerdroid-v0.0.2.apk", "dockerdroid-v0.0.2.apk"))
