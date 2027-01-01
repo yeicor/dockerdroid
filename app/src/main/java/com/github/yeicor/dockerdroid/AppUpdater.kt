@@ -413,7 +413,7 @@ object AppUpdater {
                 val message = detail?.let {
                     runCatching { JSONObject(it).optString("message").trim() }.getOrNull()
                 }?.takeIf { it.isNotEmpty() }
-                throw IOException(message ?: "HTTP $code from ${current.host}")
+                throw IOException(describeHttpError(code, current.host, message))
             }
             return conn
         }
@@ -430,6 +430,13 @@ object AppUpdater {
             out.append(buffer, 0, read)
         }
         return out.toString()
+    }
+
+    internal fun describeHttpError(code: Int, host: String, detailMessage: String?): String {
+        if (code == 404 && host == "api.github.com") {
+            return "GitHub returned HTTP 404 Not Found. The DockerDroid repository must be public and have a published release for in-app updates."
+        }
+        return detailMessage?.takeIf { it.isNotBlank() } ?: "HTTP $code from $host"
     }
 
     private fun friendlyError(e: Exception): String {

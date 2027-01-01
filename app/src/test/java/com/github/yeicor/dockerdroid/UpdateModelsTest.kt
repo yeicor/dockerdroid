@@ -100,4 +100,14 @@ class UpdateModelsTest {
         assertNull(parseChecksum(text, "other.apk"))
         assertNull(parseChecksum("not-a-hash  dockerdroid-v0.0.2.apk", "dockerdroid-v0.0.2.apk"))
     }
+
+    @Test
+    fun explainsGitHub404AsPrivateOrMissingRelease() {
+        val message = AppUpdater.describeHttpError(404, "api.github.com", "Not Found")
+        assertTrue(message.contains("HTTP 404"))
+        assertTrue(message.contains("public"))
+        assertTrue(message.contains("published release"))
+        assertEquals("rate limited", AppUpdater.describeHttpError(403, "api.github.com", "rate limited"))
+        assertEquals("HTTP 500 from codeload.github.com", AppUpdater.describeHttpError(500, "codeload.github.com", null))
+    }
 }
