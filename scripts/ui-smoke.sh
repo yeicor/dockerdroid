@@ -817,9 +817,12 @@ fi
 
 LOG="$SHOTS_DIR/logcat.txt"
 adb_cmd logcat -d -v threadtime >"$LOG" || true
-if grep -E "FATAL EXCEPTION|ANR in $PKG|Process: $PKG" "$LOG" >/dev/null; then
+# uiautomator's own AccessibilityNodeInfoDumper can crash while dumping a
+# transient hierarchy (the script retries the dump and continues). Only fail
+# for crashes/ANRs in the app process.
+if grep -E "ANR in $PKG|Process: $PKG" "$LOG" >/dev/null; then
   echo "error: crash/ANR found in logcat ($LOG)" >&2
-  grep -n -E "FATAL EXCEPTION|ANR in $PKG|Process: $PKG" "$LOG" | head -20 || true
+  grep -n -E "ANR in $PKG|Process: $PKG" "$LOG" | head -20 || true
   exit 1
 fi
 
