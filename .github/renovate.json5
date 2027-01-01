@@ -6,12 +6,16 @@
   "dependencyDashboard": {
     "enabled": true
   },
+  "dependencyDashboardApproval": false,
   "automerge": true,
   "automergeType": "branch",
   "platformAutomerge": false,
+  "prCreation": "immediate",
   "prNotPendingHours": 25,
+  "schedule": ["* * * * 0,6"],
   "lockFileMaintenance": {
     "enabled": true,
+    "schedule": ["* * * * 0,6"],
     "automerge": true
   },
   "packageRules": [
@@ -20,6 +24,17 @@
       "matchManagers": ["github-actions"],
       "pinDigests": true,
       "automerge": true
+    },
+    {
+      "description": "The Go toolchain is managed by the toolchain directive in rootd/go.mod",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["go", "actions/go-versions"],
+      "enabled": false
+    },
+    {
+      "description": "Use calendar-compatible versioning for org.json date releases",
+      "matchPackageNames": ["org.json:json"],
+      "versioning": "regex:^(?<major>\\d{4})(?<minor>\\d{2})(?<patch>\\d{2})$"
     }
   ],
   "customManagers": [
