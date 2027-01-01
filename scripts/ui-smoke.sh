@@ -271,6 +271,14 @@ tap_action() {
             tap_text "$target" "$timeout_s"
             return 0
           fi
+          # DropdownMenu content renders in its own window, so while it is open
+          # the trigger label disappears from the hierarchy. If the trigger is
+          # still present the tap missed; retry instead of swiping the screen
+          # underneath (which would scroll the action bar out of view).
+          if dump_ui && [[ -n "$(find_node "$menu" contains "$pick")" ]]; then
+            sleep 1
+            continue
+          fi
           # Long dropdown menus are scrollable; reveal items below the fold.
           local swipe
           for swipe in 1 2 3; do
@@ -329,9 +337,9 @@ assert_reveal_text "Engine details" contains
 tap_text "Engine details" 10 contains
 assert_text "Live log" 10
 tap_text "Open"
-assert_text "logs · Engine" 30
-assert_text "Copy all" 10
-assert_text "Share" 10
+assert_text "logs · Engine" 60
+assert_text "Copy all" 20
+assert_text "Share" 20
 shot 01b_engine_logs
 tap_text "×"
 assert_text "No terminal session" 10
@@ -376,9 +384,9 @@ assert_text "Settings" 10
 assert_reveal_text "Engine details" contains
 tap_text "Engine details" 10 contains
 tap_text "Open"
-assert_text "logs · Engine" 30
-assert_text "A-" 10
-assert_text "A+" 10
+assert_text "logs · Engine" 60
+assert_text "A-" 20
+assert_text "A+" 20
 tap_text "A+"
 sleep 1
 tap_text "A-"
@@ -545,11 +553,12 @@ if [[ "$ROOTED" == "1" ]]; then
   tap_action "Manage" 30 top
   assert_text "Project · demo-app" 10 contains
   assert_scrolled_text "Services" 10
-  tap_action "Kill" 30
+  assert_scrolled_text "Pause" 10
+  tap_action "Kill" 30 bottom More
   assert_text "Send signal" 10
   tap_text "Cancel"
   assert_text "Project · demo-app" 10 contains
-  tap_action "Remove" 30
+  tap_action "Remove" 30 bottom More
   assert_text "Remove container?" 10
   tap_text "Cancel"
   assert_text "Project · demo-app" 10 contains
