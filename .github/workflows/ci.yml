@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - "docs/screenshots/**"
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -29,12 +31,30 @@ jobs:
           go-version-file: rootd/go.mod
           cache-dependency-path: rootd/go.sum
 
-      - name: Test and build rootd
+      - name: Vet and test rootd
         working-directory: rootd
         run: |
           go vet ./...
           go test ./...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -o /tmp/rootd .
+
+      - name: Build release rootd
+        if: always()
+        working-directory: rootd
+        run: |
+          set -euo pipefail
+          source ../scripts/runtime-pins.env
+          mkdir -p ../build/release
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
+            -trimpath -buildvcs=false \
+            -ldflags "-s -w -X main.version=${ROOTD_VERSION}" \
+            -o ../build/release/rootd-linux-arm64 .
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dockerdroid-rootd
+          path: build/release/rootd-linux-arm64
+          if-no-files-found: error
 
   android:
     name: Android release build
@@ -55,10 +75,15 @@ jobs:
         with:
           packages: platform-tools platforms;android-37.1 build-tools;37.0.0
 
-      - name: Unit tests and release APK
-        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --console=plain
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Build release APK
+        if: always()
+        run: ./gradlew :app:assembleRelease --console=plain
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: dockerdroid-release-apk
           path: app/build/outputs/apk/release/app-release.apk
@@ -267,3 +292,40 @@ jobs:
               raise SystemExit("bundled asset notices are stale for: " + ", ".join(missing))
           print("bundled assets match runtime pins")
           PY
+
+  release-assets:
+    name: Attach release artifacts
+    if: github.event_name == 'release' && github.event.action == 'published'
+    needs: [rootd, android, runtime-pins, ui-smoke]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dockerdroid-release-apk
+          path: release-assets
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dockerdroid-rootd
+          path: release-assets
+
+      - name: Prepare release assets
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          mv app-release.apk "dockerdroid-${TAG}.apk"
+          mv rootd-linux-arm64 "dockerdroid-rootd-${TAG}-linux-arm64"
+          chmod +x "dockerdroid-rootd-${TAG}-linux-arm64"
+          sha256sum "dockerdroid-${TAG}.apk" \
+            "dockerdroid-rootd-${TAG}-linux-arm64" > "SHA256SUMS-${TAG}.txt"
+          cat "SHA256SUMS-${TAG}.txt"
+
+      - name: Upload artifacts to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
