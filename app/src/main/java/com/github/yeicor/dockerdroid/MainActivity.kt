@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         EngineController.init(applicationContext)
         AppPrefs.clearLegacyOpenCodeEnv(applicationContext)
+        AppUpdater.cleanupInstalledDownloads(applicationContext)
         handleIntent(intent)
         if (AppPrefs.autoStart(this)) {
             EngineService.start(this)
@@ -39,6 +40,8 @@ class MainActivity : ComponentActivity() {
     override fun onPostResume() {
         super.onPostResume()
         maybeRequestNotificationPermission()
+        AppUpdater.resumePendingInstall(this)
+        AppUpdater.checkIfDue(applicationContext)
     }
 
     override fun onStop() {

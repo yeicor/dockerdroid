@@ -153,6 +153,7 @@ fun AppRoot(activity: MainActivity) {
                             status = status,
                             onOpenImages = { AppNavigation.requestResourceSection(ResourceSection.Images) },
                             onOpenContainers = { section -> AppNavigation.requestResourceSection(section) },
+                            onOpenSettings = { tabName = AppTab.Settings.name },
                         )
                         AppTab.Resources -> ResourcesScreen(
                             status = status,
@@ -254,6 +255,8 @@ fun AppRoot(activity: MainActivity) {
                 },
             )
         }
+
+        BackupProgressDialog()
 
     }
 }

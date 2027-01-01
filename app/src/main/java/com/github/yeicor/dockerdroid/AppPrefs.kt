@@ -1,9 +1,13 @@
 package com.github.yeicor.dockerdroid
 
 import android.content.Context
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 object AppPrefs {
     private val _developerModeRevision = MutableStateFlow(0)
@@ -36,6 +40,184 @@ object AppPrefs {
     /** Resolves the pref intent: an explicit extra wins, otherwise toggle. */
     fun resolveDeveloperModeIntent(hasValue: Boolean, value: Boolean, current: Boolean): Boolean =
         if (hasValue) value else !current
+
+    fun autoUpdateCheck(ctx: Context): Boolean = prefs(ctx).getBoolean("auto_update_check", true)
+    fun setAutoUpdateCheck(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("auto_update_check", value).apply()
+
+    fun lastUpdateCheck(ctx: Context): Long = prefs(ctx).getLong("last_update_check", 0L)
+    fun setLastUpdateCheck(ctx: Context, value: Long) =
+        prefs(ctx).edit().putLong("last_update_check", value).apply()
+
+    fun pendingUpdateApk(ctx: Context): String =
+        prefs(ctx).getString("pending_update_apk", "") ?: ""
+    fun setPendingUpdateApk(ctx: Context, path: String) =
+        prefs(ctx).edit().putString("pending_update_apk", path).apply()
+
+    fun backupIncludeWorkspace(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("backup_include_workspace", true)
+    fun setBackupIncludeWorkspace(ctx: Context, value: Boolean) =
+        prefs(ctx).edit().putBoolean("backup_include_workspace", value).apply()
+
+    fun lastBackupAt(ctx: Context): Long = prefs(ctx).getLong("last_backup_at", 0L)
+    fun setLastBackupAt(ctx: Context, value: Long) =
+        prefs(ctx).edit().putLong("last_backup_at", value).apply()
+
+    fun lastBackupName(ctx: Context): String = prefs(ctx).getString("last_backup_name", "") ?: ""
+    fun setLastBackupName(ctx: Context, value: String) =
+        prefs(ctx).edit().putString("last_backup_name", value).apply()
+
+    fun lastRestoreAt(ctx: Context): Long = prefs(ctx).getLong("last_restore_at", 0L)
+    fun setLastRestoreAt(ctx: Context, value: Long) =
+        prefs(ctx).edit().putLong("last_restore_at", value).apply()
+
+    const val SETTINGS_BACKUP_SCHEMA = 1
+    private val transientSettings = setOf(
+        "pending_update_apk",
+        "last_update_check",
+        "last_backup_at",
+        "last_backup_name",
+        "last_restore_at",
+    )
+
+    /** Serializes all app preferences with explicit types for portable backups. */
+    fun exportSettingsJson(ctx: Context): String {
+        val entries = JSONObject()
+        for ((key, raw) in prefs(ctx).all.toSortedMap()) {
+            if (key in transientSettings) continue
+            val item = JSONObject()
+            when (raw) {
+                is Boolean -> {
+                    item.put("type", "boolean")
+                    item.put("value", raw)
+                }
+                is Int -> {
+                    item.put("type", "int")
+                    item.put("value", raw)
+                }
+                is Long -> {
+                    item.put("type", "long")
+                    item.put("value", raw)
+                }
+                is Float -> {
+                    item.put("type", "float")
+                    item.put("value", raw.toDouble())
+                }
+                is String -> {
+                    item.put("type", "string")
+                    item.put("value", raw)
+                }
+                is Set<*> -> {
+                    item.put("type", "string_set")
+                    item.put("value", JSONArray(raw.filterIsInstance<String>().sorted()))
+                }
+                else -> continue
+            }
+            entries.put(key, item)
+        }
+        val root = JSONObject()
+        root.put("schema", SETTINGS_BACKUP_SCHEMA)
+        root.put("entries", entries)
+        return root.toString(2)
+    }
+
+    internal fun parseSettingsJson(json: String): Map<String, Any> {
+        val root = try {
+            JSONObject(json)
+        } catch (e: Exception) {
+            throw IOException("Settings backup is not valid JSON", e)
+        }
+        val schema = root.optInt("schema", 0)
+        if (schema != SETTINGS_BACKUP_SCHEMA) {
+            throw IOException("Unsupported settings backup schema: $schema")
+        }
+        val entries = root.optJSONObject("entries")
+            ?: throw IOException("Settings backup is missing entries")
+        val values = linkedMapOf<String, Any>()
+        try {
+            val keys = entries.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (key in transientSettings) continue
+                val item = entries.optJSONObject(key) ?: continue
+                val type = item.optString("type")
+                val value: Any = when (type) {
+                    "boolean" -> item.getBoolean("value")
+                    "int" -> item.getInt("value")
+                    "long" -> item.getLong("value")
+                    "float" -> item.getDouble("value").toFloat()
+                    "string" -> item.getString("value")
+                    "string_set" -> {
+                        val array = item.getJSONArray("value")
+                        buildSet {
+                            for (i in 0 until array.length()) add(array.getString(i))
+                        }
+                    }
+                    else -> throw IOException("Unsupported setting type '$type' for $key")
+                }
+                values[key] = value
+            }
+        } catch (e: IOException) {
+            throw e
+        } catch (e: Exception) {
+            throw IOException("Invalid settings backup: ${e.message ?: "malformed entry"}", e)
+        }
+        return values
+    }
+
+    /** Parses settings without applying them, so restores can validate up front. */
+    fun validateSettingsJson(json: String): Int = parseSettingsJson(json).size
+
+    /**
+     * Replaces all app preferences from a backup. String preferences that hold
+     * workspace paths are optionally remapped when a backup is restored under
+     * a different workspace root on a new device.
+     */
+    fun restoreSettingsJson(
+        ctx: Context,
+        json: String,
+        workspaceRemap: Pair<String, String>? = null,
+    ): Int {
+        val values = parseSettingsJson(json)
+        val editor = prefs(ctx).edit().clear()
+        for ((key, value) in values) {
+            when (value) {
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is String -> editor.putString(
+                    key,
+                    remapSettingValue(key, value, workspaceRemap),
+                )
+                is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+            }
+        }
+        if (!editor.commit()) throw IOException("Could not write restored settings")
+        _developerModeRevision.value += 1
+        return values.size
+    }
+
+    internal fun remapSettingValue(
+        key: String,
+        value: String,
+        workspaceRemap: Pair<String, String>?,
+    ): String {
+        if (workspaceRemap == null) return value
+        if (key != "workspace_root" && !key.endsWith("_workspace")) return value
+        return remapWorkspacePath(value, workspaceRemap.first, workspaceRemap.second)
+    }
+
+    internal fun remapWorkspacePath(value: String, oldRoot: String, newRoot: String): String {
+        val oldPrefix = oldRoot.trimEnd('/')
+        val newPrefix = newRoot.trimEnd('/')
+        if (oldPrefix.isEmpty() || newPrefix.isEmpty()) return value
+        if (value == oldPrefix) return newPrefix
+        if (value.startsWith("$oldPrefix/")) {
+            return newPrefix + value.removePrefix(oldPrefix)
+        }
+        return value
+    }
 
     fun workspaceRoot(ctx: Context): String {
         val p = prefs(ctx)

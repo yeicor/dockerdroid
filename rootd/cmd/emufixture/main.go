@@ -30,6 +30,8 @@ import (
 	"syscall"
 	"time"
 
+	"dockerdroid/rootd/internal/enginebackup"
+
 	"github.com/gorilla/websocket"
 )
 
@@ -72,14 +74,16 @@ func (s *session) view() map[string]any {
 
 func main() {
 	var cfg struct {
-		appDir      string
-		handshake   string
-		pidFile     string
-		uid         int
-		dns         string
-		runtimePath string
-		workspace   string
-		packageName string
+		appDir        string
+		handshake     string
+		pidFile       string
+		uid           int
+		dns           string
+		runtimePath   string
+		workspace     string
+		packageName   string
+		backupEngine  bool
+		restoreEngine bool
 	}
 	flag.StringVar(&cfg.appDir, "app-dir", "", "app private files directory")
 	flag.StringVar(&cfg.handshake, "handshake", "", "path to write the API handshake JSON")
@@ -89,7 +93,30 @@ func main() {
 	flag.StringVar(&cfg.runtimePath, "runtime-dir", "", "runtime/data directory")
 	flag.StringVar(&cfg.workspace, "workspace", "", "workspace root")
 	flag.StringVar(&cfg.packageName, "package", "", "Android package name")
+	flag.BoolVar(&cfg.backupEngine, "backup-engine", false, "stream a tar backup of the runtime directory to stdout and exit")
+	flag.BoolVar(&cfg.restoreEngine, "restore-engine", false, "replace the runtime directory with a tar backup read from stdin and exit")
 	flag.Parse()
+	runtimeDir := cfg.runtimePath
+	if runtimeDir == "" && cfg.appDir != "" {
+		runtimeDir = filepath.Join(cfg.appDir, "docker-engine")
+	}
+	if cfg.backupEngine || cfg.restoreEngine {
+		if runtimeDir == "" {
+			fmt.Fprintln(os.Stderr, "emufixture: --backup-engine/--restore-engine require --runtime-dir or --app-dir")
+			os.Exit(2)
+		}
+		var err error
+		if cfg.backupEngine {
+			err = enginebackup.Write(os.Stdout, runtimeDir)
+		} else {
+			err = enginebackup.Restore(os.Stdin, runtimeDir)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "emufixture: engine archive: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if cfg.handshake == "" {
 		fmt.Fprintln(os.Stderr, "usage: emufixture --handshake <engine.json> [--pid-file <file>] [--uid <uid>] [--runtime-dir <dir>]")
 		os.Exit(2)
@@ -97,10 +124,6 @@ func main() {
 	log.SetPrefix("[rootd] ")
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	log.Printf("UI smoke fixture starting")
-	runtimeDir := cfg.runtimePath
-	if runtimeDir == "" && cfg.appDir != "" {
-		runtimeDir = filepath.Join(cfg.appDir, "docker-engine")
-	}
 	if runtimeDir == "" {
 		runtimeDir = filepath.Dir(cfg.handshake)
 	}

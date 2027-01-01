@@ -2,6 +2,7 @@ package com.github.yeicor.dockerdroid
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -233,9 +235,11 @@ fun DashboardScreen(
     status: EngineStatus,
     onOpenImages: () -> Unit = {},
     onOpenContainers: (ResourceSection) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val updateState by AppUpdater.state.collectAsState()
     var info by remember { mutableStateOf<EngineInfo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var usage by remember { mutableStateOf<SystemUsage?>(null) }
@@ -385,6 +389,22 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ScreenHeader("DockerDroid Engine")
+
+        val updateRelease = updateState.release
+        if (updateRelease != null &&
+            (updateState.phase == UpdatePhase.AVAILABLE || updateState.phase == UpdatePhase.READY)
+        ) {
+            val updateText = if (updateState.phase == UpdatePhase.READY) {
+                "DockerDroid ${updateRelease.tag} downloaded — open Settings → Updates to install"
+            } else {
+                "DockerDroid ${updateRelease.tag} is available — open Settings → Updates"
+            }
+            NoticeBanner(
+                text = updateText,
+                color = WarnAmber,
+                modifier = Modifier.clickable(onClick = onOpenSettings),
+            )
+        }
 
         EngineHeroCard(
             status = status,

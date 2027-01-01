@@ -396,6 +396,59 @@ object EngineController {
         if (aospSu) listOf("su", "0", "sh", "-c", shellCommand)
         else listOf("su", "-c", shellCommand)
 
+    @Volatile
+    private var suSyntaxProbed = false
+
+    /**
+     * Launches rootd in standalone archive mode (--backup-engine/--restore-engine).
+     * Debug fixture builds are started directly as the app uid; real builds go
+     * through su using the syntax already discovered by the engine.
+     */
+    internal fun launchRootdArchive(args: List<String>): Process {
+        val ctx = requireContext()
+        val paths = RuntimeInstaller.ensure(ctx)
+        val rootdArgs = listOf(paths.rootdBinary.absolutePath) + args
+        val command = if (paths.uiFixture) {
+            rootdArgs
+        } else {
+            val shellCommand = "exec " + rootdArgs.joinToString(" ") { shQuote(it) }
+            suCommand(shellCommand)
+        }
+        return ProcessBuilder(command).start()
+    }
+
+    /** Detects AOSP's `su [uid]` syntax before the engine has ever started. */
+    @Synchronized
+    internal fun probeSuSyntax() {
+        val ctx = requireContext()
+        val paths = RuntimeInstaller.ensure(ctx)
+        if (paths.uiFixture || useAospSu || suSyntaxProbed) return
+        val probe = runCatching {
+            ProcessBuilder(suCommand("true", false)).redirectErrorStream(true).start()
+        }.getOrNull() ?: return
+        val output = StringBuilder()
+        val reader = Thread({
+            runCatching {
+                probe.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { line -> if (output.length < 2048) output.append(line).append('\n') }
+                }
+            }
+        }, "su-probe")
+        reader.isDaemon = true
+        reader.start()
+        val finished = runCatching { probe.waitFor(6, TimeUnit.SECONDS) }.getOrDefault(false)
+        if (!finished) {
+            probe.destroyForcibly()
+            return
+        }
+        runCatching { reader.join(1000) }
+        val code = runCatching { probe.exitValue() }.getOrDefault(-1)
+        if (code != 0 && isAospSuSyntaxError(output.toString())) {
+            useAospSu = true
+        }
+        suSyntaxProbed = true
+    }
+
     private fun isAospSuSyntaxError(output: String): Boolean {
         val text = output.lowercase()
         return text.contains("invalid uid/gid '-c'") || text.contains("usage: su [uid")

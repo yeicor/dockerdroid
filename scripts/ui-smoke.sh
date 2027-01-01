@@ -408,6 +408,21 @@ tap_text "Engine details" 10 contains
 if ! wait_for_text "Version" 5 contains; then
   assert_text "Start the engine to view engine details." 5 contains
 fi
+assert_reveal_text "Updates" contains
+tap_text "Updates" 10
+assert_reveal_text "Check automatically" contains
+assert_reveal_text "Check now" contains
+assert_reveal_text "Backup & restore" contains
+tap_text "Backup & restore" 10 contains
+assert_reveal_text "Include workspace" contains
+assert_reveal_text "Create backup" contains
+assert_reveal_text "Restore backup" contains
+tap_text "Create backup"
+assert_text "Create full backup?" 10
+assert_text "Choose file" 5
+shot 07a_settings_backup_confirm
+tap_text "Cancel"
+wait_for_no_text "Create full backup?" 10
 assert_reveal_text "Workspace" contains
 
 echo "==> engine"

@@ -3,6 +3,27 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.trim().orEmpty()
+val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.trim().orEmpty()
+val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")?.trim().orEmpty()
+val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.trim().orEmpty()
+val releaseSigningValues = listOf(
+    releaseKeystorePath,
+    releaseKeystorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+)
+val hasReleaseSigning = releaseSigningValues.all { it.isNotEmpty() }
+if (releaseSigningValues.any { it.isNotEmpty() } && !hasReleaseSigning) {
+    throw GradleException(
+        "Set all of ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, " +
+            "ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD to sign release builds."
+    )
+}
+if (hasReleaseSigning && !file(releaseKeystorePath).isFile) {
+    throw GradleException("ANDROID_KEYSTORE_PATH does not point to a file: $releaseKeystorePath")
+}
+
 android {
     namespace = "com.github.yeicor.dockerdroid"
     compileSdk = 37
@@ -18,7 +39,7 @@ android {
         // APatch) for the Docker daemon.
         targetSdk = 28
         versionCode = 5
-        versionName = "2.2.0"
+        versionName = "0.0.1"
     }
 
     compileOptions {
@@ -37,14 +58,30 @@ android {
         disable += "ExpiredTargetSdkVersion"
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
             isDebuggable = false
-            // Sideload builds reuse the local debug keystore so updates install
-            // over the debug-signed install while shipping a non-debuggable APK.
-            // Use a private keystore when distributing to other users.
-            signingConfig = signingConfigs.getByName("debug")
+            // Published builds are signed with the stable release keystore from
+            // CI secrets. Local/dev release builds without those variables keep
+            // using the debug keystore so they can't accidentally masquerade as
+            // an updatable release.
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -61,6 +98,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.core:core-ktx:1.19.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     testImplementation("junit:junit:4.13.2")

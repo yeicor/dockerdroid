@@ -23,6 +23,8 @@ These screenshots are refreshed automatically by CI after pushes to `main`.
 - **Assistant** — optional OpenCode, Codex, or Claude container with workspace access and full Docker access; resource cards can open an assistant with the selected resource's context, and OpenCode includes old-session cleanup that keeps credentials under `/root`.
 - **Terminal** — tabbed WebSocket PTY shells and live streaming container/Compose logs in xterm.js, with touch/mouse controls, pause/resume tail, timestamps, scrollback, long-press tab full-name popups, adjustable font size, and keyboard-focused compact mode that hides tab/navigation chrome.
 - **Android integrations** — Storage Access Framework file provider, home-screen widget, Quick Settings tile, launcher shortcuts, and notifications.
+- **In-app updates** — checks GitHub Releases automatically (at most once a day) or on demand in **Settings → Updates**, downloads the APK over HTTPS, verifies its SHA-256 and signing certificate, and opens Android's package installer; no app store is involved.
+- **Backup & restore** — creates a single offline zip with app settings, Docker engine data (images, containers, volumes, networks, Compose files and registry credentials) and optional workspace files via Android's file picker; restores validate archives first, replace engine data atomically, remap workspace paths on a new device, and stop/restart the engine around the operation. Store backups securely because they include credentials and workspace contents.
 - **Private runtime** — Docker data, binaries, credentials (with secret-free credential management), and sockets live under app-private storage.
 
 ## Requirements
@@ -47,6 +49,8 @@ export ANDROID_HOME=/path/to/Android/Sdk
 ```
 
 The release APK is written to `app/build/outputs/apk/release/app-release.apk`.
+
+Published release builds are signed by CI with the stable release keystore stored in repository secrets (`ANDROID_KEYSTORE_BASE64` decoded to `ANDROID_KEYSTORE_PATH`, plus `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`). Local builds without those variables use the debug key and will not install over signed releases. Release tags must match `versionName` without the leading `v` and increase `versionCode`.
 
 Run the Android unit tests with:
 
@@ -88,3 +92,4 @@ docs/                Architecture and feasibility documentation
 - Only native `linux/arm64` images are supported.
 - Stopping the engine stops running containers; container and volume data persists.
 - Runtime binaries and assets are pinned in `scripts/runtime-pins.env` and updated through Renovate/CI.
+- Release APKs are signed with a stable release key so later versions install as updates. An older debug-signed install must be uninstalled once before switching to signed releases; keep the release keystore backed up because losing it prevents smooth updates.

@@ -19,24 +19,64 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"dockerdroid/rootd/internal/enginebackup"
 )
 
 var version = "2.1.0"
 
 type config struct {
-	appDir      string
-	handshake   string
-	pidFile     string
-	uid         int
-	dns         string
-	assetsDir   string
-	runtimePath string
-	workspace   string
-	packageName string
+	appDir        string
+	handshake     string
+	pidFile       string
+	uid           int
+	dns           string
+	assetsDir     string
+	runtimePath   string
+	workspace     string
+	packageName   string
+	backupEngine  bool
+	restoreEngine bool
 }
 
 func main() {
 	os.Exit(run())
+}
+
+func runEngineArchive(cfg config) int {
+	if cfg.backupEngine && cfg.restoreEngine {
+		fmt.Fprintln(os.Stderr, "rootd: choose either --backup-engine or --restore-engine")
+		return 2
+	}
+	if os.Geteuid() != 0 {
+		fmt.Fprintln(os.Stderr, "rootd: engine archive mode requires root")
+		return 1
+	}
+	runtime := cfg.runtimePath
+	if runtime == "" {
+		if cfg.appDir == "" {
+			fmt.Fprintln(os.Stderr, "rootd: --backup-engine/--restore-engine require --runtime-dir or --app-dir")
+			return 2
+		}
+		runtime = filepath.Join(cfg.appDir, "docker-engine")
+	}
+	runtime = filepath.Clean(runtime)
+	if runtime == "/" || runtime == "." {
+		fmt.Fprintf(os.Stderr, "rootd: invalid runtime directory %q\n", runtime)
+		return 1
+	}
+	if cfg.backupEngine {
+		if err := enginebackup.Write(os.Stdout, runtime); err != nil {
+			fmt.Fprintf(os.Stderr, "rootd: backup engine: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if err := enginebackup.Restore(os.Stdin, runtime); err != nil {
+		fmt.Fprintf(os.Stderr, "rootd: restore engine: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // ensureHostMountNamespace re-executes rootd inside PID 1's mount namespace when
@@ -121,11 +161,6 @@ func ignoreSIGPIPE() {
 }
 
 func run() int {
-	if err := ensureHostMountNamespace(); err != nil {
-		fmt.Fprintln(os.Stderr, "rootd: host mount namespace:", err)
-		return 1
-	}
-	ignoreSIGPIPE()
 	var cfg config
 	flag.StringVar(&cfg.appDir, "app-dir", "", "app private files directory (contains docker-runtime/assets)")
 	flag.StringVar(&cfg.handshake, "handshake", "", "path to write the API handshake JSON")
@@ -135,7 +170,17 @@ func run() int {
 	flag.StringVar(&cfg.runtimePath, "runtime-dir", "", "runtime/data directory (default <app-dir>/docker-engine)")
 	flag.StringVar(&cfg.workspace, "workspace", "", "workspace root exposed through the SAF file API")
 	flag.StringVar(&cfg.packageName, "package", "", "Android package name for uninstall/data-clear cleanup")
+	flag.BoolVar(&cfg.backupEngine, "backup-engine", false, "stream a tar backup of the persistent runtime directory to stdout and exit")
+	flag.BoolVar(&cfg.restoreEngine, "restore-engine", false, "replace the runtime directory with a tar backup read from stdin and exit")
 	flag.Parse()
+	if cfg.backupEngine || cfg.restoreEngine {
+		return runEngineArchive(cfg)
+	}
+	if err := ensureHostMountNamespace(); err != nil {
+		fmt.Fprintln(os.Stderr, "rootd: host mount namespace:", err)
+		return 1
+	}
+	ignoreSIGPIPE()
 	if cfg.appDir == "" || cfg.handshake == "" {
 		fmt.Fprintln(os.Stderr, "usage: rootd --app-dir <filesDir> --handshake <engine.json> [--pid-file <file>] [--uid <uid>] [--dns <servers>] [--runtime-dir <dir>] [--workspace <dir>] [--package <pkg>]")
 		return 2

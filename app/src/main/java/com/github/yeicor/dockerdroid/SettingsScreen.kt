@@ -195,9 +195,18 @@ fun SettingsScreen(
     var pendingAuthRemovalFromForm by remember { mutableStateOf(false) }
 
     val developerModeRevision by AppPrefs.developerModeRevision.collectAsState()
+    val backupState by AppBackup.state.collectAsState()
     var devMode by remember { mutableStateOf(AppPrefs.developerMode(context)) }
     LaunchedEffect(developerModeRevision) {
         devMode = AppPrefs.developerMode(context)
+    }
+    LaunchedEffect(backupState.restoreGeneration) {
+        if (backupState.restoreGeneration > 0) {
+            workspaceRoot = AppPrefs.workspaceRoot(context)
+            dns = AppPrefs.dns(context)
+            autoStart = AppPrefs.autoStart(context)
+            devMode = AppPrefs.developerMode(context)
+        }
     }
     var versionTaps by remember { mutableStateOf(0) }
     var engineInfo by remember { mutableStateOf<EngineInfo?>(null) }
@@ -481,6 +490,10 @@ fun SettingsScreen(
                 }
             }
         }
+
+        UpdatesCard()
+
+        BackupCard()
 
         CollapsibleCard(
             title = "Workspace",

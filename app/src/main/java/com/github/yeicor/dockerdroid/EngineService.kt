@@ -107,6 +107,7 @@ class EngineService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                val stopStartId = startId
                 stopping = true
                 mainHandler.removeCallbacks(infoRefresh)
                 startForeground(
@@ -116,8 +117,14 @@ class EngineService : Service() {
                 executor.execute {
                     EngineController.stopBlocking()
                     mainHandler.post {
+                        // A start command can arrive before this callback runs
+                        // (for example backup/restore stopping and quickly
+                        // restarting the engine). Don't tear down the newer
+                        // start request, and use the stop's own startId so a
+                        // later startService keeps the service alive.
+                        if (destroyed || !stopping) return@post
                         stopForeground(true)
-                        stopSelf()
+                        stopSelf(stopStartId)
                     }
                 }
             }
