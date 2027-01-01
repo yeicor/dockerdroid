@@ -682,9 +682,9 @@ fun ResourcesScreen(
                 SmallTag(countLabel, AccentBlue)
             }
         }
-        (loadError ?: error)?.let { NoticeBanner(it, ErrRed) }
-        message?.let { NoticeBanner(it, OkGreen) }
         if (api == null) {
+            (loadError ?: error)?.let { NoticeBanner(it, ErrRed) }
+            message?.let { NoticeBanner(it, OkGreen) }
             EngineRequiredCard(
                 status = status,
                 onStart = { EngineService.start(context) },
@@ -855,6 +855,9 @@ fun ResourcesScreen(
                 }
             }
         }
+
+        (loadError ?: error)?.let { NoticeBanner(it, ErrRed) }
+        message?.let { NoticeBanner(it, OkGreen) }
 
         if (section == ResourceSection.Containers && containers.isNotEmpty()) {
             OverflowRow(spacing = 6.dp) {
