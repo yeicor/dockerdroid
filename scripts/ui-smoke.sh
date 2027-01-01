@@ -333,8 +333,6 @@ assert_text "Resources" 10
 shot 01_engine
 tap_text "Settings"
 assert_text "Settings" 10
-assert_reveal_text "Engine details" contains
-tap_text "Engine details" 10 contains
 assert_text "Live log" 10
 tap_text "Open"
 assert_text "logs · Engine" 60
@@ -381,8 +379,7 @@ fi
 shot 04_terminal
 tap_text "Settings"
 assert_text "Settings" 10
-assert_reveal_text "Engine details" contains
-tap_text "Engine details" 10 contains
+assert_text "Live log" 10
 tap_text "Open"
 assert_text "logs · Engine" 60
 assert_text "A-" 20
@@ -403,8 +400,14 @@ shot 06_assistant
 echo "==> settings"
 tap_text "Settings"
 assert_text "Settings" 10
-assert_text "Workspace" 10 contains
+assert_text "Live log" 10
 shot 07_settings
+assert_reveal_text "Engine details" contains
+tap_text "Engine details" 10 contains
+if ! wait_for_text "Version" 1 contains; then
+  assert_text "Start the engine to view engine details." 5 contains
+fi
+assert_reveal_text "Workspace" contains
 
 echo "==> engine"
 tap_text "Engine"
@@ -426,20 +429,24 @@ if [[ "$ROOTED" == "1" ]]; then
   assert_text "Settings" 10
   assert_reveal_text "Registry auth" contains
   tap_text "Registry auth" 10 contains
-  assert_text "ghcr.io" 10 contains
-  assert_text "demo-user" 5 contains
+  assert_reveal_text "ghcr.io" contains
+  assert_reveal_text "demo-user" contains
   shot 10a_rooted_registry_auth
   tap_action "Remove" 20
   assert_text "Remove registry credentials?" 10
   shot 10a2_rooted_registry_remove_confirm
   tap_text "Cancel"
   wait_for_no_text "Remove registry credentials?" 10
-  assert_text "ghcr.io" 10 contains
+  assert_reveal_text "ghcr.io" contains
   tap_action "Remove" 20
   assert_text "Remove registry credentials?" 10
   tap_text "Remove"
+  for _ in 1 2 3 4 5; do
+    adb_cmd shell input swipe 540 700 540 1900 200
+    sleep 0.5
+  done
   assert_text "Removed registry credentials for ghcr.io" 15
-  assert_text "None" 10
+  assert_reveal_text "None" contains
   assert_scrolled_text "No saved registry credentials." 10 contains
   tap_text "Engine"
   assert_text "Engine" 10

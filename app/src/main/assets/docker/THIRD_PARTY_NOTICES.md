@@ -55,7 +55,10 @@ in the APK, then extracted to the app-private runtime `bin/` directory at runtim
   - omits the PID namespace by default and IPC namespace for all non-host IPC
     modes (kernel has `CONFIG_PID_NS`/`CONFIG_IPC_NS` disabled);
   - honors `DOCKERDROID_PLUGIN_ROOT` and `DOCKERDROID_RESOLV_CONF`;
-  - uses `cfg.GetResolvConf()` for host/user-defined network containers.
+  - uses `cfg.GetResolvConf()` for host/user-defined network containers;
+  - falls back to `DOCKERDROID_OS_NAME`/`DOCKERDROID_OS_VERSION`
+    when `/etc/os-release` and `/usr/lib/os-release` are absent, avoiding
+    repeated missing-os-release warnings from every `/info` call.
   The Go standard library patch changes `net/dnsclient_unix.go` to read
   `/data/resolv.cfg` instead of `/etc/resolv.conf`.
 - `containerd` and `containerd-shim-runc-v2` are the upstream 2.4.4
@@ -80,7 +83,7 @@ Uncompressed binary sha256 values (after extraction to
 
 | Binary | sha256 |
 | --- | --- |
-| `dockerd` | `18fe60a5c3c82409cadb8cdc1c476c45f4b425388e66fdc617e204563d6d4177` |
+| `dockerd` | `89c16943007e0425398274c0c9013cea2477c24de6fde761af348ed4c5280766` |
 | `containerd` | `0f708dcd2d27c12af5f70c9ce599216e00f728b4cf9529259508be174163d0da` |
 | `containerd-shim-runc-v2` | `98660a3e5deab267e8b0ee876c9972e94a9aff9821748ed47c3a49cbf281cd29` |
 | `docker` | `e7cd77e9ab8d2d0c02251799b48c5e6c2bfd0fd2c8e44c762e96dd265b91e43c` |

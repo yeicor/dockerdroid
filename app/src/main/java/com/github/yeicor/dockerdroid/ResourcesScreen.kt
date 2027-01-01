@@ -29,7 +29,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -860,19 +859,16 @@ fun ResourcesScreen(
         message?.let { NoticeBanner(it, OkGreen) }
 
         if (section == ResourceSection.Containers && containers.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ContainerStateFilter.values().forEach { stateFilter ->
-                    CompactFilterChip(
+            FilterOptionRow(
+                options = ContainerStateFilter.values().map { stateFilter ->
+                    FilterOption(
                         label = "${stateFilter.label} (${containerCounts[stateFilter] ?: 0})",
                         selected = containerFilter == stateFilter,
                         onClick = { containerFilter = stateFilter },
-                        modifier = Modifier.weight(1f),
                     )
-                }
-            }
+                },
+                spacing = 6.dp,
+            )
             val startable = filteredContainers.filter { !it.isRunning && !it.isPaused }
             val stoppable = filteredContainers.filter { it.isRunning }
             val restartable = filteredContainers.filter { it.isRunning }
@@ -2837,15 +2833,19 @@ fun ResourcesScreen(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     )
-                    OverflowRow(spacing = 5.dp) {
-                        listOf("" to "Keep images", "local" to "Local only", "all" to "All images").forEach { (value, label) ->
-                            FilterChip(
+                    FilterOptionRow(
+                        options = listOf(
+                            "" to "Keep images",
+                            "local" to "Local only",
+                            "all" to "All images",
+                        ).map { (value, label) ->
+                            FilterOption(
+                                label = label,
                                 selected = composeDownRemoveImages == value,
                                 onClick = { composeDownRemoveImages = value },
-                                label = { Text(label, fontSize = 11.sp) },
                             )
-                        }
-                    }
+                        },
+                    )
                 }
             },
             confirmButton = {
@@ -3478,18 +3478,21 @@ private fun CreateContainerDialog(
                         placeholder = { Text(if (commandShell) "echo hello && sleep 30" else "/app/serve --port 8080") },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OverflowRow(spacing = 6.dp) {
-                        FilterChip(
-                            selected = commandShell,
-                            onClick = { commandShell = true },
-                            label = { Text("Shell (/bin/sh -c)", fontSize = 12.sp) },
-                        )
-                        FilterChip(
-                            selected = !commandShell,
-                            onClick = { commandShell = false },
-                            label = { Text("Exec / argv", fontSize = 12.sp) },
-                        )
-                    }
+                    FilterOptionRow(
+                        options = listOf(
+                            FilterOption(
+                                label = "Shell (/bin/sh -c)",
+                                selected = commandShell,
+                                onClick = { commandShell = true },
+                            ),
+                            FilterOption(
+                                label = "Exec / argv",
+                                selected = !commandShell,
+                                onClick = { commandShell = false },
+                            ),
+                        ),
+                        spacing = 6.dp,
+                    )
                     OutlinedTextField(
                         value = binds,
                         onValueChange = { binds = it },
@@ -3522,26 +3525,19 @@ private fun CreateContainerDialog(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OverflowRow(spacing = 6.dp) {
-                        FilterChip(
-                            selected = networkMode.isEmpty(),
-                            onClick = {
-                                networkMode = ""
-                                networkAliases = ""
-                                ipv4Address = ""
-                            },
-                            label = { Text("default", fontSize = 12.sp) },
-                        )
-                        val networkNames = (
+                    val networkNames = (
+                        listOf("") +
                             networks.filter { it.name != "bridge" }.map { it.name } +
-                                listOfNotNull(networkMode.takeIf { it.isNotBlank() })
-                            ).distinct()
-                        networkNames.forEach { netName ->
-                            FilterChip(
+                            listOfNotNull(networkMode.takeIf { it.isNotBlank() })
+                        ).distinct()
+                    FilterOptionRow(
+                        options = networkNames.map { netName ->
+                            FilterOption(
+                                label = netName.ifEmpty { "default" },
                                 selected = networkMode == netName,
                                 onClick = {
                                     networkMode = netName
-                                    if (netName == "host" || netName == "none" || netName == "bridge") {
+                                    if (netName.isEmpty() || netName == "host" || netName == "none" || netName == "bridge") {
                                         networkAliases = ""
                                         ipv4Address = ""
                                     }
@@ -3549,10 +3545,10 @@ private fun CreateContainerDialog(
                                         macAddress = ""
                                     }
                                 },
-                                label = { Text(netName, fontSize = 12.sp) },
                             )
-                        }
-                    }
+                        },
+                        spacing = 6.dp,
+                    )
                     if (userNetworkSelected) {
                         val subnetHint = networks.firstOrNull { it.name == networkMode }
                             ?.ipam
@@ -3615,15 +3611,21 @@ private fun CreateContainerDialog(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OverflowRow(spacing = 6.dp) {
-                        listOf("" to "no", "on-failure" to "on-failure", "always" to "always", "unless-stopped" to "unless-stopped").forEach { (value, label) ->
-                            FilterChip(
+                    FilterOptionRow(
+                        options = listOf(
+                            "" to "no",
+                            "on-failure" to "on-failure",
+                            "always" to "always",
+                            "unless-stopped" to "unless-stopped",
+                        ).map { (value, label) ->
+                            FilterOption(
+                                label = label,
                                 selected = restartPolicy == value,
                                 onClick = { restartPolicy = value },
-                                label = { Text(label, fontSize = 12.sp) },
                             )
-                        }
-                    }
+                        },
+                        spacing = 6.dp,
+                    )
                     if (restartPolicy == "on-failure") {
                         OutlinedTextField(
                             value = restartRetries,
@@ -3938,18 +3940,21 @@ private fun CreateContainerDialog(
                             placeholder = { Text("curl -f http://localhost/ || exit 1") },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        OverflowRow(spacing = 6.dp) {
-                            FilterChip(
-                                selected = healthcheckShell,
-                                onClick = { healthcheckShell = true },
-                                label = { Text("CMD-SHELL", fontSize = 12.sp) },
-                            )
-                            FilterChip(
-                                selected = !healthcheckShell,
-                                onClick = { healthcheckShell = false },
-                                label = { Text("CMD / argv", fontSize = 12.sp) },
-                            )
-                        }
+                        FilterOptionRow(
+                            options = listOf(
+                                FilterOption(
+                                    label = "CMD-SHELL",
+                                    selected = healthcheckShell,
+                                    onClick = { healthcheckShell = true },
+                                ),
+                                FilterOption(
+                                    label = "CMD / argv",
+                                    selected = !healthcheckShell,
+                                    onClick = { healthcheckShell = false },
+                                ),
+                            ),
+                            spacing = 6.dp,
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -4096,15 +4101,20 @@ private fun CreateContainerDialog(
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        OverflowRow(spacing = 6.dp) {
-                            listOf("" to "default", "private" to "private", "host" to "host").forEach { (value, label) ->
-                                FilterChip(
+                        FilterOptionRow(
+                            options = listOf(
+                                "" to "default",
+                                "private" to "private",
+                                "host" to "host",
+                            ).map { (value, label) ->
+                                FilterOption(
+                                    label = label,
                                     selected = cgroupnsMode == value,
                                     onClick = { cgroupnsMode = value },
-                                    label = { Text(label, fontSize = 12.sp) },
                                 )
-                            }
-                        }
+                            },
+                            spacing = 6.dp,
+                        )
                         OutlinedTextField(
                             value = ipcMode,
                             onValueChange = { ipcMode = it },
@@ -4577,15 +4587,16 @@ private fun CreateNetworkDialog(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OverflowRow(spacing = 6.dp) {
-                        listOf("bridge", "macvlan", "ipvlan").forEach { item ->
-                            FilterChip(
+                    FilterOptionRow(
+                        options = listOf("bridge", "macvlan", "ipvlan").map { item ->
+                            FilterOption(
+                                label = item,
                                 selected = driver == item,
                                 onClick = { driver = item },
-                                label = { Text(item, fontSize = 12.sp) },
                             )
-                        }
-                    }
+                        },
+                        spacing = 6.dp,
+                    )
                     OutlinedTextField(
                         value = subnet,
                         onValueChange = { subnet = it },

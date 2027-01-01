@@ -325,7 +325,10 @@ in the APK, then extracted to the app-private runtime \`bin/\` directory at runt
   - omits the PID namespace by default and IPC namespace for all non-host IPC
     modes (kernel has \`CONFIG_PID_NS\`/\`CONFIG_IPC_NS\` disabled);
   - honors \`DOCKERDROID_PLUGIN_ROOT\` and \`DOCKERDROID_RESOLV_CONF\`;
-  - uses \`cfg.GetResolvConf()\` for host/user-defined network containers.
+  - uses \`cfg.GetResolvConf()\` for host/user-defined network containers;
+  - falls back to \`DOCKERDROID_OS_NAME\`/\`DOCKERDROID_OS_VERSION\`
+    when \`/etc/os-release\` and \`/usr/lib/os-release\` are absent, avoiding
+    repeated missing-os-release warnings from every \`/info\` call.
   The Go standard library patch changes \`net/dnsclient_unix.go\` to read
   \`/data/resolv.cfg\` instead of \`/etc/resolv.conf\`.
 - \`containerd\` and \`containerd-shim-runc-v2\` are the upstream ${CONTAINERD_VERSION}

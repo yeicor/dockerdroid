@@ -208,12 +208,37 @@ class ResourceInfoTextTest {
             info,
         )
         assertTrue(text.contains("Bundled userspace"))
-        assertTrue(text.contains("rootd API 1.58"))
+        assertTrue(text.contains("Engine API 1.58"))
         assertTrue(text.contains("containerd 0123456789ab"))
         assertTrue(text.contains("runc abcdef012345"))
         assertTrue(text.contains("docker-init 111122223333"))
         assertTrue(text.contains("filesDir/docker-engine"))
         assertTrue(text.contains("Legacy /data/local/tmp/dockerdroid"))
+    }
+
+    @Test
+    fun knownVersionOmitsUnknownPlaceholders() {
+        assertEquals("1.58", knownVersion(" 1.58 "))
+        assertEquals("Docker 29.10.2", knownVersion("Docker 29.10.2"))
+        assertEquals(null, knownVersion(""))
+        assertEquals(null, knownVersion("unknown"))
+        assertEquals(null, knownVersion("Docker unknown (source-patched)"))
+
+        val text = bundledProvenanceText(
+            Handshake(
+                token = "secret",
+                listenAddr = "127.0.0.1:1234",
+                pid = 42,
+                version = "Docker unknown",
+                apiVersion = "unknown",
+                unixSocket = "/data/docker.sock",
+                dataDir = "/data",
+                startedAt = "",
+            ),
+            null,
+        )
+        assertTrue(!text.contains("unknown"))
+        assertTrue(!text.contains("Engine API"))
     }
 
     @Test

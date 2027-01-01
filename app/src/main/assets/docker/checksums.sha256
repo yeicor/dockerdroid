@@ -1,4 +1,4 @@
-58a2decdf9c72bd534a728fb2f9304e4f3a250f0cc8b9dfd0f475758a68ba9fd  ./THIRD_PARTY_NOTICES.md
+2bb47f7976a4dbd3fb54f30b9e7bbc52b211b2d05c7abd163c9285664b930098  ./THIRD_PARTY_NOTICES.md
 dc40b9aa4645b5eaf8cf23a48463a8e6848290bd2eed18b3f0df5852dd19a6ee  ./assets/containerd-shim-runc-v2.bin
 bd82f51c1416bd1332caac82d1415d8c59b77b8b5680a34a654324449bb1f2ab  ./assets/containerd.bin
 8af96002784a576f765964058604239122abc4dbd9a33f24d31cd1a298d49a7d  ./assets/docker-buildx.bin
@@ -6,9 +6,9 @@ bd82f51c1416bd1332caac82d1415d8c59b77b8b5680a34a654324449bb1f2ab  ./assets/conta
 ee90fdf26327ac869f1c25964ace204af554dd24c9be02cbe830592b666a220d  ./assets/docker-init.bin
 59b92223debedb35cd794aa8c97e64692863328d1e29ad8a7a8d8583e2dfc8a0  ./assets/docker-proxy.bin
 eb3cd7ba19b4c512300c437fcdf6dc68ae4ed55cc4363caaac72cc9691e001ef  ./assets/docker.bin
-88edbdc01d0c1bcc7f6f074bbd6d821438fac5af4b3ed9fb07a941e0362f5a72  ./assets/dockerd.bin
+ec398284b99c4f907d23d0fff6d2f1da6969cc586b0e41795fa85772eaf10b29  ./assets/dockerd.bin
 600514ece9305bcbc41896b927f968571d649ec1539fd7352d53bd1465f2b4ef  ./assets/runc.bin
 7c87873291f289713ac5df48b1f2010eb6963752bbd6b530416ab99fc37914a8  ./licenses/Apache-2.0.txt
 102900208eef27b766380135906d431dba87edaa7ec6aa72e6ebd3dd67f3a97b  ./licenses/LGPL-2.1-libseccomp.txt
 e5f46bca81266bdd511cf08018d66866870531794569c04f9b45f50dd23c28b0  ./licenses/MIT-docker-init.txt
-d7c72bc5b437222083b35fe50d1084d649297c1d53f0ac904e301e1f15f7f04f  ./rootd
+6a11d646cd267133f3c63265cde2ff0d34773d1421d87a6824d4cf303309f689  ./rootd

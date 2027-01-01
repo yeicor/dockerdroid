@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -671,25 +670,21 @@ private fun OpenCodeCleanupDialog(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text("Delete sessions older than", fontSize = 11.sp, color = DimText)
-                    OverflowRow(spacing = 6.dp) {
-                        OpenCodeCleanupAge.entries.forEach { option ->
-                            FilterChip(
+                    FilterOptionRow(
+                        options = OpenCodeCleanupAge.entries.map { option ->
+                            FilterOption(
+                                label = "${option.label} (${topCounts[option] ?: 0})",
                                 selected = age == option,
+                                enabled = !deleting,
                                 onClick = {
                                     age = option
                                     resultMessage = null
                                     resultError = null
                                 },
-                                enabled = !deleting,
-                                label = {
-                                    Text(
-                                        "${option.label} (${topCounts[option] ?: 0})",
-                                        fontSize = 11.sp,
-                                    )
-                                },
                             )
-                        }
-                    }
+                        },
+                        spacing = 6.dp,
+                    )
                     if (age == OpenCodeCleanupAge.ALL && sessions.isNotEmpty()) {
                         NoticeBanner(
                             "All top-level sessions will be deleted, including recent ones.",

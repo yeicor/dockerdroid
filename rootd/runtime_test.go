@@ -20,3 +20,12 @@ func TestNormalizeResolvServersFallsBackWhenEmpty(t *testing.T) {
 		t.Fatalf("normalizeResolvServers() fallback = %#v, want %#v", got, want)
 	}
 }
+
+func TestAndroidOSName(t *testing.T) {
+	if got := androidOSName(" 9 "); got != "Android 9" {
+		t.Fatalf("androidOSName(9) = %q", got)
+	}
+	if got := androidOSName(""); got != "Android" {
+		t.Fatalf("androidOSName(empty) = %q", got)
+	}
+}

@@ -1038,24 +1038,26 @@ fun CompactFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
-    val container = if (selected) {
-        MaterialTheme.colorScheme.secondaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    val container = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)
+        selected -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     }
-    val content = if (selected) {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
+    val content = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        selected -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
     }
-    val borderColor = if (selected) {
-        MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+    val borderColor = when {
+        !enabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        selected -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
     }
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(8.dp),
         color = container,
         border = BorderStroke(1.dp, borderColor),
@@ -1076,6 +1078,71 @@ fun CompactFilterChip(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )
+        }
+    }
+}
+
+data class FilterOption(
+    val label: String,
+    val selected: Boolean,
+    val enabled: Boolean = true,
+    val onClick: () -> Unit,
+)
+
+/**
+ * Shared row for filter/choice options. When every label fits, options stretch
+ * to equal full-width columns; otherwise the row scrolls horizontally with
+ * edge chevrons. Used for container state filters, dialog choices and other
+ * mutually exclusive option rows so their overflow behavior stays consistent.
+ */
+@Composable
+fun FilterOptionRow(
+    options: List<FilterOption>,
+    modifier: Modifier = Modifier,
+    spacing: Dp = 5.dp,
+) {
+    if (options.isEmpty()) return
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val labelStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        val width = maxWidth
+        val widths = remember(options.map { it.label }, density) {
+            options.map { option ->
+                val px = measurer.measure(option.label, labelStyle, maxLines = 1).size.width
+                with(density) { px.toDp() } + 12.dp
+            }
+        }
+        val total = widths.fold(0.dp) { acc, w -> acc + w } +
+            spacing * (options.size - 1).coerceAtLeast(0)
+        val fits = width.value.isFinite() && total <= width
+        if (fits) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                options.forEach { option ->
+                    CompactFilterChip(
+                        label = option.label,
+                        selected = option.selected,
+                        enabled = option.enabled,
+                        onClick = option.onClick,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        } else {
+            OverflowRow(modifier = Modifier.fillMaxWidth(), spacing = spacing) {
+                options.forEach { option ->
+                    CompactFilterChip(
+                        label = option.label,
+                        selected = option.selected,
+                        enabled = option.enabled,
+                        onClick = option.onClick,
+                    )
+                }
+            }
         }
     }
 }

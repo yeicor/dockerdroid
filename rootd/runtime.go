@@ -606,7 +606,17 @@ func cleanupDockerCgroups() {
 	}
 }
 
+func androidOSName(release string) string {
+	release = strings.TrimSpace(release)
+	if release == "" {
+		return "Android"
+	}
+	return "Android " + release
+}
+
 func startDockerd(cfg config) (*exec.Cmd, chan error, error) {
+	androidRelease, _ := runCommand(2*time.Second, "getprop", "ro.build.version.release")
+	androidRelease = strings.TrimSpace(androidRelease)
 	args := []string{
 		"--data-root", dataRoot,
 		"--exec-root", execRoot,
@@ -649,6 +659,10 @@ func startDockerd(cfg config) (*exec.Cmd, chan error, error) {
 		"SSL_CERT_FILE=" + filepath.Join(runtimeDir, "cacerts.pem"),
 		"DOCKERDROID_PLUGIN_ROOT=" + pluginRoot,
 		"DOCKERDROID_RESOLV_CONF=" + resolvPath,
+		// Android has no /etc/os-release; provide the host OS name/version
+		// for Moby /info instead of logging a warning on every request.
+		"DOCKERDROID_OS_NAME=" + androidOSName(androidRelease),
+		"DOCKERDROID_OS_VERSION=" + androidRelease,
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

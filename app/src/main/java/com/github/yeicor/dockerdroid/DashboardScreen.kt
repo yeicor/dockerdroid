@@ -360,15 +360,16 @@ fun DashboardScreen(
         if (appVersion.isNotBlank()) add("App $appVersion")
         val handshake = (status as? EngineStatus.Running)?.handshake
         if (handshake != null) {
-            val docker = handshake.version.trim()
-                .substringBefore(" (")
-                .substringBefore(" ·")
-                .substringBefore(" -")
-                .trim()
+            val docker = knownVersion(handshake.version)
+                ?.substringBefore(" (")
+                ?.substringBefore(" ·")
+                ?.substringBefore(" -")
+                ?.trim()
+                .orEmpty()
             if (docker.isNotBlank()) {
                 add(if (docker.startsWith("Docker", ignoreCase = true)) docker else "Docker $docker")
             }
-            if (handshake.apiVersion.isNotBlank()) add("API ${handshake.apiVersion}")
+            knownVersion(handshake.apiVersion)?.let { add("API $it") }
         }
         info?.let { i ->
             val arch = i.architecture.trim().substringBefore(" (")

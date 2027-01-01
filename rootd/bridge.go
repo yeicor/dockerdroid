@@ -178,6 +178,10 @@ type bridge struct {
 
 var wsUpgraderCheck = func(r *http.Request) bool { return true }
 
+// defaultEngineVersion is injected from scripts/runtime-pins.env at build
+// time and is only used if dockerd's /version endpoint is unavailable.
+var defaultEngineVersion = "unknown"
+
 func randomToken() string {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -198,7 +202,7 @@ func startBridge(d *dockerClient, uid int) (*bridge, error) {
 		ln:         ln,
 		auth:       newAuthStore(filepath.Join(runtimeDir, "auth.json")),
 		sessions:   map[string]*execSession{},
-		apiVersion: "1.58",
+		apiVersion: "unknown",
 	}
 	var ver struct {
 		Version    string `json:"Version"`
@@ -213,7 +217,7 @@ func startBridge(d *dockerClient, uid int) (*bridge, error) {
 		}
 	}
 	if b.engineVersion == "" || b.engineVersion == "library-import" {
-		b.engineVersion = "29.10.2"
+		b.engineVersion = defaultEngineVersion
 	}
 	b.secure = newSecureSessionManager(b)
 	mux := http.NewServeMux()

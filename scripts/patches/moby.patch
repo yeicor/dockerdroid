@@ -157,3 +157,44 @@ index 1111111..2222222 100644
  		opts = append(opts, withDefaultProfile())
  	}
  	if apparmorProfile != "" {
+diff --git a/pkg/parsers/operatingsystem/operatingsystem_linux.go b/pkg/parsers/operatingsystem/operatingsystem_linux.go
+--- a/pkg/parsers/operatingsystem/operatingsystem_linux.go
++++ b/pkg/parsers/operatingsystem/operatingsystem_linux.go
+@@ -22,9 +22,19 @@
+ 
+ // GetOperatingSystem gets the name of the current operating system.
+ func GetOperatingSystem() (string, error) {
+-	if prettyName, err := getValueFromOsRelease("PRETTY_NAME"); err != nil {
++	prettyName, err := getValueFromOsRelease("PRETTY_NAME")
++	if err != nil {
++		if os.IsNotExist(err) {
++			if name := strings.TrimSpace(os.Getenv("DOCKERDROID_OS_NAME")); name != "" {
++				return name, nil
++			}
++			// Android has no os-release file. Avoid a warning on every
++			// /info request when rootd did not supply a display name.
++			return "Linux", nil
++		}
+ 		return "", err
+-	} else if prettyName != "" {
++	}
++	if prettyName != "" {
+ 		return prettyName, nil
+ 	}
+ 
+@@ -35,7 +45,14 @@
+ 
+ // GetOperatingSystemVersion gets the version of the current operating system, as a string.
+ func GetOperatingSystemVersion() (string, error) {
+-	return getValueFromOsRelease("VERSION_ID")
++	version, err := getValueFromOsRelease("VERSION_ID")
++	if err != nil {
++		if os.IsNotExist(err) {
++			return strings.TrimSpace(os.Getenv("DOCKERDROID_OS_VERSION")), nil
++		}
++		return "", err
++	}
++	return version, nil
+ }
+ 
+ // parses the os-release file and returns the value associated with `key`

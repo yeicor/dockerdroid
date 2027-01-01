@@ -31,6 +31,28 @@ fun computeLogNewLines(previous: String, current: String): List<String> {
 }
 
 private val ansiEscape = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
+private val ansiSgr = ansiEscape
+
+/**
+ * Android has no /etc/os-release; the patched dockerd reports the Android OS
+ * name/version from rootd. Suppress the old benign os-release warning from
+ * pre-existing engine logs so it does not repeat in the log viewer.
+ */
+fun isSuppressedEngineLogLine(line: String): Boolean =
+    (line.contains("Could not get operating system") ||
+        line.contains("Could not read os-release")) &&
+        (line.contains("os-release") || line.contains("operating system"))
+
+/** Returns the last [maxLines] useful engine log lines stripped of ANSI codes. */
+fun engineLogPreview(text: String, maxLines: Int = 5): String {
+    if (text.isEmpty()) return ""
+    return normalizeLogText(text)
+        .split('\n')
+        .map { it.replace(ansiSgr, "").trimEnd() }
+        .filter { it.isNotBlank() && !isSuppressedEngineLogLine(it) }
+        .takeLast(maxLines)
+        .joinToString("\n")
+}
 private val engineLevelToken = Regex(
     """(?i)(?<![A-Za-z0-9_])["']?level["']?\s*[:=]\s*["']?(trace|debug|info|notice|warning|warn|error|fatal|panic|critical)["']?""",
 )
@@ -86,7 +108,11 @@ fun colorizeEngineLogLine(line: String): String {
 
 /** Formats only newly polled lines for terminal output, adding color to engine logs. */
 fun formatLogLinesForTerminal(kind: TerminalLogKind, lines: List<String>): List<String> =
-    if (kind == TerminalLogKind.ENGINE) lines.map(::colorizeEngineLogLine) else lines
+    if (kind == TerminalLogKind.ENGINE) {
+        lines.filterNot(::isSuppressedEngineLogLine).map(::colorizeEngineLogLine)
+    } else {
+        lines
+    }
 
 /**
  * Incrementally splits streamed log chunks into complete lines. Handles UTF-8

@@ -204,20 +204,19 @@ class EngineService : Service() {
 
     private fun statusText(status: EngineStatus): String = when (status) {
         is EngineStatus.Running -> {
-            val version = status.handshake.version.trim().substringBefore(" (")
-            val engineLabel = if (version.startsWith("Docker", ignoreCase = true)) {
-                version
-            } else {
-                "Docker $version"
+            val version = knownVersion(status.handshake.version)?.substringBefore(" (")
+            val engineLabel = version?.let {
+                if (it.startsWith("Docker", ignoreCase = true)) it else "Docker $it"
             }
             val info = EngineController.cachedInfo
-            if (info != null) {
+            val summary = if (info != null) {
                 val total = info.runningContainers + info.stoppedContainers
                 "Running · ${info.runningContainers}/$total " +
-                    "${if (total == 1) "container" else "containers"} · $engineLabel"
+                    "${if (total == 1) "container" else "containers"}"
             } else {
-                "Running · $engineLabel"
+                "Running"
             }
+            if (engineLabel != null) "$summary · $engineLabel" else summary
         }
         is EngineStatus.Error -> "Start failed · open app for diagnostics"
         is EngineStatus.Starting -> "Starting…"

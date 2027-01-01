@@ -195,7 +195,7 @@ func (b *bridge) handleInfo(w http.ResponseWriter, r *http.Request) {
 			"native linux/arm64 only",
 			"bridge networking + policy routing",
 			"docker-proxy published ports",
-			"docker CLI + Compose v5 + Buildx in containers",
+			"docker CLI + Compose + Buildx in containers",
 			"nested Docker via /var/run/docker.sock",
 		},
 	})
@@ -238,7 +238,7 @@ func diagnosticChecks(engineVersion, apiVersion, driver, rootDir, bridgeAddr str
 			"name":     "Docker CLI, Compose, Buildx and socket inside containers",
 			"ok":       true,
 			"severity": "ok",
-			"detail":   "Real docker CLI, Compose v5 and Buildx plugins plus /var/run/docker.sock are bind-mounted automatically by rootd.",
+			"detail":   "Real docker CLI, Compose and Buildx plugins plus /var/run/docker.sock are bind-mounted automatically by rootd.",
 			"fix":      "",
 		},
 		{

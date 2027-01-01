@@ -21,7 +21,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -392,16 +391,16 @@ fun ComposeKillDialog(
                     "Sends a signal to all running containers in '$projectName'.",
                     fontSize = 12.sp,
                 )
-                OverflowRow(spacing = 5.dp) {
-                    killSignalOptions.forEach { (value, _) ->
-                        FilterChip(
+                FilterOptionRow(
+                    options = killSignalOptions.map { (value, _) ->
+                        FilterOption(
+                            label = value,
                             selected = signal == value,
-                            onClick = { signal = value },
                             enabled = enabled,
-                            label = { Text(value, fontSize = 11.sp) },
+                            onClick = { signal = value },
                         )
-                    }
-                }
+                    },
+                )
                 Text(
                     text = killSignalOptions.firstOrNull { it.first == signal }?.second.orEmpty(),
                     fontSize = 12.sp,
@@ -449,19 +448,19 @@ fun KillContainerDialog(
                     text = "Signal sent to '${container.name}'.",
                     fontSize = 12.sp,
                 )
-                OverflowRow(spacing = 5.dp) {
-                    signals.forEach { (value, _) ->
-                        FilterChip(
+                FilterOptionRow(
+                    options = signals.map { (value, _) ->
+                        FilterOption(
+                            label = value,
                             selected = signal == value,
+                            enabled = !busy,
                             onClick = {
                                 signal = value
                                 error = null
                             },
-                            enabled = !busy,
-                            label = { Text(value, fontSize = 11.sp) },
                         )
-                    }
-                }
+                    },
+                )
                 Text(
                     text = signals.firstOrNull { it.first == signal }?.second.orEmpty(),
                     fontSize = 12.sp,
@@ -555,11 +554,11 @@ fun RunContainerCommandDialog(
                         textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    FilterChip(
+                    CompactFilterChip(
+                        label = "Options",
                         selected = showOptions,
-                        onClick = { showOptions = !showOptions },
                         enabled = !busy,
-                        label = { Text("Options", fontSize = 11.sp) },
+                        onClick = { showOptions = !showOptions },
                     )
                     if (showOptions) {
                         OutlinedTextField(
@@ -1443,15 +1442,15 @@ fun ContainerDetailDialog(
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OverflowRow(spacing = 5.dp) {
-                        listOf("no", "on-failure", "always", "unless-stopped").forEach { item ->
-                            FilterChip(
+                    FilterOptionRow(
+                        options = listOf("no", "on-failure", "always", "unless-stopped").map { item ->
+                            FilterOption(
+                                label = item,
                                 selected = updatePolicy == item,
                                 onClick = { updatePolicy = item },
-                                label = { Text(item, fontSize = 11.sp) },
                             )
-                        }
-                    }
+                        },
+                    )
                     if (updatePolicy == "on-failure") {
                         OutlinedTextField(
                             value = updateRetries,
@@ -2565,15 +2564,19 @@ fun ComposeProjectDetailDialog(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     )
-                    OverflowRow(spacing = 5.dp) {
-                        listOf("" to "Keep images", "local" to "Local only", "all" to "All images").forEach { (value, label) ->
-                            FilterChip(
+                    FilterOptionRow(
+                        options = listOf(
+                            "" to "Keep images",
+                            "local" to "Local only",
+                            "all" to "All images",
+                        ).map { (value, label) ->
+                            FilterOption(
+                                label = label,
                                 selected = downRemoveImages == value,
                                 onClick = { downRemoveImages = value },
-                                label = { Text(label, fontSize = 11.sp) },
                             )
-                        }
-                    }
+                        },
+                    )
                 }
             },
             confirmButton = {
@@ -2741,18 +2744,18 @@ fun ComposeScaleDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (availableServices.isNotEmpty()) {
-                    OverflowRow(spacing = 5.dp) {
-                        availableServices.forEach { item ->
-                            FilterChip(
+                    FilterOptionRow(
+                        options = availableServices.map { item ->
+                            FilterOption(
+                                label = item,
                                 selected = service == item,
                                 onClick = {
                                     service = item
                                     replicas = replicasFor(item)
                                 },
-                                label = { Text(item, fontSize = 11.sp) },
                             )
-                        }
-                    }
+                        },
+                    )
                 }
                 OutlinedTextField(
                     value = service,

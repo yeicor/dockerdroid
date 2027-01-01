@@ -46,7 +46,7 @@ jobs:
           mkdir -p ../build/release
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build \
             -trimpath -buildvcs=false \
-            -ldflags "-s -w -X main.version=${ROOTD_VERSION}" \
+            -ldflags "-s -w -X main.version=${ROOTD_VERSION} -X main.defaultEngineVersion=${DOCKER_VERSION}" \
             -o ../build/release/rootd-linux-arm64 .
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

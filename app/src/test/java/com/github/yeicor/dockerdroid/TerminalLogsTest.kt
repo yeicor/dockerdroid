@@ -147,4 +147,41 @@ class TerminalLogsTest {
         assertEquals(lines, formatLogLinesForTerminal(TerminalLogKind.CONTAINER, lines))
         assertEquals(lines, formatLogLinesForTerminal(TerminalLogKind.SECURE_SESSION, lines))
     }
+
+    @Test
+    fun suppressesBenignOsReleaseWarningInEngineLogs() {
+        val warning = "time=2026 level=warning msg=\"Could not get operating system name\" " +
+            "error=\"open /usr/lib/os-release: no such file or directory\""
+        assertTrue(isSuppressedEngineLogLine(warning))
+        assertEquals(
+            listOf("\u001B[1;32mdockerd is ready\u001B[0m"),
+            formatLogLinesForTerminal(
+                TerminalLogKind.ENGINE,
+                listOf(warning, "dockerd is ready"),
+            ),
+        )
+        assertEquals(
+            listOf(warning),
+            formatLogLinesForTerminal(TerminalLogKind.CONTAINER, listOf(warning)),
+        )
+    }
+
+    @Test
+    fun engineLogPreviewDropsAnsiAndNoiseAndKeepsTail() {
+        val raw = buildString {
+            appendLine("\u001B[36m[rootd]\u001B[0m starting")
+            appendLine("time=2026 level=warning msg=\"Could not get operating system name\" error=\"open /usr/lib/os-release: no such file or directory\"")
+            appendLine("dockerd is ready")
+            appendLine("API bridge listening")
+        }
+        assertEquals(
+            "[rootd] starting\ndockerd is ready\nAPI bridge listening",
+            engineLogPreview(raw),
+        )
+        assertEquals(
+            "dockerd is ready\nAPI bridge listening",
+            engineLogPreview(raw, maxLines = 2),
+        )
+        assertEquals("", engineLogPreview(""))
+    }
 }

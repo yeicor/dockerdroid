@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -229,30 +228,39 @@ fun DockerActivityDialog(
                         ),
                     ),
                 )
-                OverflowRow(spacing = 6.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
                         text = "Window",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    windows.forEach { (minutes, label) ->
-                        FilterChip(
-                            selected = windowMinutes == minutes,
-                            onClick = { onWindowChange(minutes) },
-                            label = { Text(label, fontSize = 12.sp) },
-                        )
-                    }
+                    FilterOptionRow(
+                        modifier = Modifier.weight(1f),
+                        options = windows.map { (minutes, label) ->
+                            FilterOption(
+                                label = label,
+                                selected = windowMinutes == minutes,
+                                onClick = { onWindowChange(minutes) },
+                            )
+                        },
+                        spacing = 6.dp,
+                    )
                 }
-                OverflowRow(spacing = 6.dp) {
-                    typeFilters.forEach { (value, label) ->
+                FilterOptionRow(
+                    options = typeFilters.map { (value, label) ->
                         val count = if (value == "all") events.size else counts[value] ?: 0
-                        FilterChip(
+                        FilterOption(
+                            label = "$label ($count)",
                             selected = typeFilter == value,
                             onClick = { typeFilter = value },
-                            label = { Text("$label ($count)", fontSize = 12.sp) },
                         )
-                    }
-                }
+                    },
+                    spacing = 6.dp,
+                )
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },

@@ -33,7 +33,7 @@ mkdir -p "$(dirname "$OUT")"
 (
   cd "$ROOT/rootd"
   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOTOOLCHAIN=local "$GO_BIN" build \
-    -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$VERSION" \
+    -trimpath -buildvcs=false -ldflags "-s -w -X main.version=$VERSION -X main.defaultEngineVersion=${DOCKER_VERSION:-unknown}" \
     -o "$OUT" .
 )
 chmod 755 "$OUT"
