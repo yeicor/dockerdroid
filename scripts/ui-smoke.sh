@@ -140,7 +140,7 @@ PY
 wait_for_text() {
   local target="$1" timeout_s="${2:-20}" mode="${3:-exact}"
   local deadline=$((SECONDS + timeout_s))
-  while ((SECONDS < deadline)); do
+  while true; do
     if dump_ui; then
       local coords
       coords="$(find_node "$target" "$mode")"
@@ -148,6 +148,7 @@ wait_for_text() {
         return 0
       fi
     fi
+    ((SECONDS >= deadline)) && break
     sleep 1
   done
   return 1
@@ -404,7 +405,7 @@ assert_text "Live log" 10
 shot 07_settings
 assert_reveal_text "Engine details" contains
 tap_text "Engine details" 10 contains
-if ! wait_for_text "Version" 1 contains; then
+if ! wait_for_text "Version" 5 contains; then
   assert_text "Start the engine to view engine details." 5 contains
 fi
 assert_reveal_text "Workspace" contains
