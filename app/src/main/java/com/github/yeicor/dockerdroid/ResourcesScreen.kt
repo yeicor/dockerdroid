@@ -3549,744 +3549,746 @@ private fun CreateContainerDialog(
             }
         },
         text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = image,
-                    onValueChange = { image = it },
-                    label = { Text("Image") },
-                    placeholder = { Text("alpine:latest") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Name (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = entrypoint,
-                    onValueChange = { entrypoint = it },
-                    label = { Text("Entrypoint override (optional)") },
-                    placeholder = { Text("/usr/bin/my-app --flag") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = command,
-                    onValueChange = { command = it },
-                    label = { Text("Command (optional)") },
-                    placeholder = { Text(if (commandShell) "echo hello && sleep 30" else "/app/serve --port 8080") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OverflowRow(spacing = 6.dp) {
-                    FilterChip(
-                        selected = commandShell,
-                        onClick = { commandShell = true },
-                        label = { Text("Shell (/bin/sh -c)", fontSize = 12.sp) },
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                error?.let { NoticeBanner(it, ErrRed) }
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = image,
+                        onValueChange = { image = it },
+                        label = { Text("Image") },
+                        placeholder = { Text("alpine:latest") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    FilterChip(
-                        selected = !commandShell,
-                        onClick = { commandShell = false },
-                        label = { Text("Exec / argv", fontSize = 12.sp) },
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Name (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                }
-                OutlinedTextField(
-                    value = binds,
-                    onValueChange = { binds = it },
-                    label = { Text("Binds (host:guest[:ro])") },
-                    placeholder = { Text("/path/on/device:/data\nmyvol:/workspace") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = ports,
-                    onValueChange = { ports = it },
-                    label = { Text("Ports (host:guest[/proto])") },
-                    placeholder = { Text("8080:80\n127.0.0.1:5353:53/udp") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = env,
-                    onValueChange = { env = it },
-                    label = { Text("Environment (KEY=VALUE per line)") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = workdir,
-                    onValueChange = { workdir = it },
-                    label = { Text("Workdir (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = "Network",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OverflowRow(spacing = 6.dp) {
-                    FilterChip(
-                        selected = networkMode.isEmpty(),
-                        onClick = {
-                            networkMode = ""
-                            networkAliases = ""
-                            ipv4Address = ""
-                        },
-                        label = { Text("default", fontSize = 12.sp) },
+                    OutlinedTextField(
+                        value = entrypoint,
+                        onValueChange = { entrypoint = it },
+                        label = { Text("Entrypoint override (optional)") },
+                        placeholder = { Text("/usr/bin/my-app --flag") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    val networkNames = (
-                        networks.filter { it.name != "bridge" }.map { it.name } +
-                            listOfNotNull(networkMode.takeIf { it.isNotBlank() })
-                        ).distinct()
-                    networkNames.forEach { netName ->
+                    OutlinedTextField(
+                        value = command,
+                        onValueChange = { command = it },
+                        label = { Text("Command (optional)") },
+                        placeholder = { Text(if (commandShell) "echo hello && sleep 30" else "/app/serve --port 8080") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OverflowRow(spacing = 6.dp) {
                         FilterChip(
-                            selected = networkMode == netName,
+                            selected = commandShell,
+                            onClick = { commandShell = true },
+                            label = { Text("Shell (/bin/sh -c)", fontSize = 12.sp) },
+                        )
+                        FilterChip(
+                            selected = !commandShell,
+                            onClick = { commandShell = false },
+                            label = { Text("Exec / argv", fontSize = 12.sp) },
+                        )
+                    }
+                    OutlinedTextField(
+                        value = binds,
+                        onValueChange = { binds = it },
+                        label = { Text("Binds (host:guest[:ro])") },
+                        placeholder = { Text("/path/on/device:/data\nmyvol:/workspace") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = ports,
+                        onValueChange = { ports = it },
+                        label = { Text("Ports (host:guest[/proto])") },
+                        placeholder = { Text("8080:80\n127.0.0.1:5353:53/udp") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = env,
+                        onValueChange = { env = it },
+                        label = { Text("Environment (KEY=VALUE per line)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = workdir,
+                        onValueChange = { workdir = it },
+                        label = { Text("Workdir (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "Network",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OverflowRow(spacing = 6.dp) {
+                        FilterChip(
+                            selected = networkMode.isEmpty(),
                             onClick = {
-                                networkMode = netName
-                                if (netName == "host" || netName == "none" || netName == "bridge") {
-                                    networkAliases = ""
-                                    ipv4Address = ""
-                                }
-                                if (netName == "host" || netName == "none") {
-                                    macAddress = ""
-                                }
+                                networkMode = ""
+                                networkAliases = ""
+                                ipv4Address = ""
                             },
-                            label = { Text(netName, fontSize = 12.sp) },
+                            label = { Text("default", fontSize = 12.sp) },
                         )
-                    }
-                }
-                if (userNetworkSelected) {
-                    val subnetHint = networks.firstOrNull { it.name == networkMode }
-                        ?.ipam
-                        ?.firstOrNull { it.subnet.isNotBlank() }
-                        ?.subnet
-                        .orEmpty()
-                    OutlinedTextField(
-                        value = networkAliases,
-                        onValueChange = { networkAliases = it },
-                        label = { Text("Network aliases (comma separated)") },
-                        placeholder = { Text("web, api.local") },
-                        singleLine = true,
-                        isError = !aliasesValid,
-                        supportingText = if (!aliasesValid) {
-                            { Text(aliasesError.orEmpty(), fontSize = 10.sp) }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = ipv4Address,
-                        onValueChange = { ipv4Address = it.trim() },
-                        label = { Text("Static IPv4 (optional)") },
-                        placeholder = { Text("172.20.0.10") },
-                        supportingText = {
-                            Text(
-                                text = when {
-                                    !ipv4Valid -> "Enter a valid IPv4 address without a prefix length."
-                                    subnetHint.isNotBlank() -> "Leave blank for automatic IPAM · subnet $subnetHint"
-                                    else -> "Leave blank for automatic IPAM."
-                                },
-                                fontSize = 10.sp,
-                                color = if (!ipv4Valid) ErrRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                        singleLine = true,
-                        isError = !ipv4Valid,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (networkAllowsMac) {
-                    OutlinedTextField(
-                        value = macAddress,
-                        onValueChange = { macAddress = it },
-                        label = { Text("MAC address (optional)") },
-                        placeholder = { Text("02:42:ac:11:00:02") },
-                        singleLine = true,
-                        isError = !macValid,
-                        supportingText = if (!macValid) {
-                            { Text("Use six colon-separated hex pairs.", fontSize = 10.sp) }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Text(
-                    text = "Restart policy",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OverflowRow(spacing = 6.dp) {
-                    listOf("" to "no", "on-failure" to "on-failure", "always" to "always", "unless-stopped" to "unless-stopped").forEach { (value, label) ->
-                        FilterChip(
-                            selected = restartPolicy == value,
-                            onClick = { restartPolicy = value },
-                            label = { Text(label, fontSize = 12.sp) },
-                        )
-                    }
-                }
-                if (restartPolicy == "on-failure") {
-                    OutlinedTextField(
-                        value = restartRetries,
-                        onValueChange = { restartRetries = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Max retries (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = tty, onCheckedChange = { tty = it })
-                    Text("Allocate TTY", fontSize = 13.sp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = openStdin, onCheckedChange = { openStdin = it })
-                    Text("Keep STDIN open", fontSize = 13.sp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = startNow, onCheckedChange = { startNow = it })
-                    Text("Start after create", fontSize = 13.sp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = showAdvanced, onCheckedChange = { showAdvanced = it })
-                    Text("Advanced options", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                if (showAdvanced) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = hostname,
-                            onValueChange = { hostname = it },
-                            label = { Text("Hostname") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = domainname,
-                            onValueChange = { domainname = it },
-                            label = { Text("Domain name") },
-                            placeholder = { Text("example.local") },
-                            singleLine = true,
-                            isError = !domainnameValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    OutlinedTextField(
-                        value = user,
-                        onValueChange = { user = it },
-                        label = { Text("User / uid:gid (optional)") },
-                        placeholder = { Text("1000:1000") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = exposePorts,
-                        onValueChange = { exposePorts = it },
-                        label = { Text("Expose ports (guest only, comma separated)") },
-                        placeholder = { Text("80, 8000-8002/udp") },
-                        isError = !exposeValid,
-                        supportingText = if (!exposeValid) {
-                            { Text(exposeError.orEmpty(), fontSize = 10.sp) }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = volumesFrom,
-                        onValueChange = { volumesFrom = it },
-                        label = { Text("Volumes from (container[:ro|rw] per line)") },
-                        placeholder = { Text("data\nbackup:ro") },
-                        isError = !volumesFromValid,
-                        supportingText = if (!volumesFromValid) {
-                            { Text(volumesFromError.orEmpty(), fontSize = 10.sp) }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = labels,
-                        onValueChange = { labels = it },
-                        label = { Text("Labels (KEY=VALUE per line)") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = memoryMb,
-                            onValueChange = { memoryMb = it.filter(Char::isDigit).take(7) },
-                            label = { Text("Memory MB") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = cpuCores,
-                            onValueChange = { value ->
-                                cpuCores = value.filter { it.isDigit() || it == '.' }.take(5)
-                            },
-                            label = { Text("CPUs") },
-                            placeholder = { Text("0.5") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = memoryReservationMb,
-                            onValueChange = { memoryReservationMb = it.filter(Char::isDigit).take(7) },
-                            label = { Text("Reservation MB") },
-                            singleLine = true,
-                            isError = !reservationValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = memorySwapMb,
-                            onValueChange = { value ->
-                                memorySwapMb = if (value.trim() == "-1") "-1"
-                                else value.filter(Char::isDigit).take(7)
-                            },
-                            label = { Text("Swap MB (-1 unlimited)") },
-                            placeholder = { Text("auto") },
-                            singleLine = true,
-                            isError = !swapValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = cpuShares,
-                            onValueChange = { cpuShares = it.filter(Char::isDigit).take(6) },
-                            label = { Text("CPU shares") },
-                            placeholder = { Text("1024") },
-                            singleLine = true,
-                            isError = !sharesValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = cpuPeriod,
-                            onValueChange = { cpuPeriod = it.filter(Char::isDigit).take(7) },
-                            label = { Text("CPU period µs") },
-                            placeholder = { Text("100000") },
-                            singleLine = true,
-                            isError = !cpuPeriodValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = cpuQuota,
-                            onValueChange = { value ->
-                                cpuQuota = if (value.trim() == "-1") "-1"
-                                else value.filter(Char::isDigit).take(8)
-                            },
-                            label = { Text("CPU quota µs") },
-                            placeholder = { Text("-1 unlimited") },
-                            singleLine = true,
-                            isError = !cpuQuotaValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = blkioWeight,
-                            onValueChange = { blkioWeight = it.filter(Char::isDigit).take(4) },
-                            label = { Text("Block I/O weight") },
-                            placeholder = { Text("10–1000") },
-                            singleLine = true,
-                            isError = !blkioWeightValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = cpusetCpus,
-                            onValueChange = { cpusetCpus = it },
-                            label = { Text("CPUs allowed") },
-                            placeholder = { Text("0-1,4") },
-                            singleLine = true,
-                            isError = !cpusetCpusValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = cpusetMems,
-                            onValueChange = { cpusetMems = it },
-                            label = { Text("Memory nodes allowed") },
-                            placeholder = { Text("0") },
-                            singleLine = true,
-                            isError = !cpusetMemsValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = memorySwappiness,
-                            onValueChange = { value ->
-                                memorySwappiness = if (value.trim() == "-1") "-1"
-                                else value.filter(Char::isDigit).take(3)
-                            },
-                            label = { Text("Memory swappiness") },
-                            placeholder = { Text("-1 default, 0–100") },
-                            singleLine = true,
-                            isError = !swappinessValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = groupAdd,
-                            onValueChange = { groupAdd = it },
-                            label = { Text("Supplementary groups") },
-                            placeholder = { Text("audio, 1000") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = oomScoreAdj,
-                            onValueChange = { value ->
-                                val trimmed = value.trim()
-                                oomScoreAdj = if (trimmed == "-") {
-                                    "-"
-                                } else if (trimmed.startsWith("-")) {
-                                    "-" + trimmed.drop(1).filter(Char::isDigit).take(4)
-                                } else {
-                                    trimmed.filter(Char::isDigit).take(4)
-                                }
-                            },
-                            label = { Text("OOM score adj") },
-                            placeholder = { Text("-1000 to 1000") },
-                            singleLine = true,
-                            isError = !oomValid,
-                            supportingText = if (!oomValid) {
-                                { Text(oomError.orEmpty(), fontSize = 10.sp) }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = cgroupParent,
-                            onValueChange = { cgroupParent = it },
-                            label = { Text("Cgroup parent (optional)") },
-                            placeholder = { Text("docker.slice") },
-                            singleLine = true,
-                            isError = !cgroupParentValid,
-                            supportingText = if (!cgroupParentValid) {
-                                { Text(cgroupParentError.orEmpty(), fontSize = 10.sp) }
-                            } else {
-                                null
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    OutlinedTextField(
-                        value = ulimits,
-                        onValueChange = { ulimits = it },
-                        label = { Text("Ulimits (name=soft[:hard] per line)") },
-                        placeholder = { Text("nofile=1024:2048\nnproc=512") },
-                        isError = !ulimitsValid,
-                        supportingText = if (!ulimitsValid) {
-                            { Text(ulimitsError.orEmpty(), fontSize = 10.sp) }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = logDriver,
-                        onValueChange = { logDriver = it },
-                        label = { Text("Log driver (optional)") },
-                        placeholder = { Text("json-file, local, journald") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = logOptions,
-                        onValueChange = { logOptions = it },
-                        label = { Text("Log options (KEY=VALUE per line)") },
-                        placeholder = { Text("max-size=10m\nmax-file=3") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = "Healthcheck",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = healthcheckCommand,
-                        onValueChange = { healthcheckCommand = it },
-                        label = { Text("Healthcheck command (optional)") },
-                        placeholder = { Text("curl -f http://localhost/ || exit 1") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OverflowRow(spacing = 6.dp) {
-                        FilterChip(
-                            selected = healthcheckShell,
-                            onClick = { healthcheckShell = true },
-                            label = { Text("CMD-SHELL", fontSize = 12.sp) },
-                        )
-                        FilterChip(
-                            selected = !healthcheckShell,
-                            onClick = { healthcheckShell = false },
-                            label = { Text("CMD / argv", fontSize = 12.sp) },
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = healthcheckInterval,
-                            onValueChange = { healthcheckInterval = it.filter(Char::isDigit).take(5) },
-                            label = { Text("Interval s") },
-                            placeholder = { Text("30") },
-                            singleLine = true,
-                            isError = !intervalValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = healthcheckTimeout,
-                            onValueChange = { healthcheckTimeout = it.filter(Char::isDigit).take(5) },
-                            label = { Text("Timeout s") },
-                            placeholder = { Text("5") },
-                            singleLine = true,
-                            isError = !timeoutValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = healthcheckStartPeriod,
-                            onValueChange = { healthcheckStartPeriod = it.filter(Char::isDigit).take(5) },
-                            label = { Text("Start period s") },
-                            placeholder = { Text("10") },
-                            singleLine = true,
-                            isError = !startPeriodValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = healthcheckRetries,
-                            onValueChange = { healthcheckRetries = it.filter(Char::isDigit).take(4) },
-                            label = { Text("Retries") },
-                            placeholder = { Text("3") },
-                            singleLine = true,
-                            isError = !retriesValid,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    OutlinedTextField(
-                        value = capAdd,
-                        onValueChange = { capAdd = it },
-                        label = { Text("Add capabilities (comma separated)") },
-                        placeholder = { Text("NET_ADMIN, SYS_TIME") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = capDrop,
-                        onValueChange = { capDrop = it },
-                        label = { Text("Drop capabilities (comma separated)") },
-                        placeholder = { Text("ALL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = pidsLimit,
-                        onValueChange = { pidsLimit = it.filter(Char::isDigit).take(7) },
-                        label = { Text("PIDs limit (optional)") },
-                        placeholder = { Text("256") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = extraHosts,
-                        onValueChange = { extraHosts = it },
-                        label = { Text("Extra hosts (host:ip per line)") },
-                        placeholder = { Text("api.local:10.0.0.5\nhost.docker.internal:host-gateway") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = dns,
-                        onValueChange = { dns = it },
-                        label = { Text("DNS servers (comma separated)") },
-                        placeholder = { Text("1.1.1.1, 8.8.8.8") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = dnsSearch,
-                        onValueChange = { dnsSearch = it },
-                        label = { Text("DNS search domains (comma separated)") },
-                        placeholder = { Text("example.local, corp.internal") },
-                        singleLine = true,
-                        isError = !dnsSearchValid,
-                        supportingText = if (!dnsSearchValid) {
-                            { Text(dnsSearchError.orEmpty(), fontSize = 10.sp) }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = dnsOptions,
-                        onValueChange = { dnsOptions = it },
-                        label = { Text("DNS options (comma separated)") },
-                        placeholder = { Text("ndots:2, edns0") },
-                        singleLine = true,
-                        isError = !dnsOptionsValid,
-                        supportingText = if (!dnsOptionsValid) {
-                            { Text(dnsOptionsError.orEmpty(), fontSize = 10.sp) }
-                        } else {
-                            null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = sysctls,
-                        onValueChange = { sysctls = it },
-                        label = { Text("Sysctls (KEY=VALUE per line)") },
-                        placeholder = { Text("net.ipv4.ip_forward=1") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = tmpfs,
-                        onValueChange = { tmpfs = it },
-                        label = { Text("Tmpfs mounts (path[=options] per line)") },
-                        placeholder = { Text("/tmp=size=64m,rw") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = devices,
-                        onValueChange = { devices = it },
-                        label = { Text("Devices (host:container[:rwm] per line)") },
-                        placeholder = { Text("/dev/ttyUSB0:/dev/ttyUSB0:rw") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = securityOpt,
-                        onValueChange = { securityOpt = it },
-                        label = { Text("Security options (comma or newline separated)") },
-                        placeholder = { Text("no-new-privileges:true") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = "Cgroup namespace",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OverflowRow(spacing = 6.dp) {
-                        listOf("" to "default", "private" to "private", "host" to "host").forEach { (value, label) ->
+                        val networkNames = (
+                            networks.filter { it.name != "bridge" }.map { it.name } +
+                                listOfNotNull(networkMode.takeIf { it.isNotBlank() })
+                            ).distinct()
+                        networkNames.forEach { netName ->
                             FilterChip(
-                                selected = cgroupnsMode == value,
-                                onClick = { cgroupnsMode = value },
+                                selected = networkMode == netName,
+                                onClick = {
+                                    networkMode = netName
+                                    if (netName == "host" || netName == "none" || netName == "bridge") {
+                                        networkAliases = ""
+                                        ipv4Address = ""
+                                    }
+                                    if (netName == "host" || netName == "none") {
+                                        macAddress = ""
+                                    }
+                                },
+                                label = { Text(netName, fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                    if (userNetworkSelected) {
+                        val subnetHint = networks.firstOrNull { it.name == networkMode }
+                            ?.ipam
+                            ?.firstOrNull { it.subnet.isNotBlank() }
+                            ?.subnet
+                            .orEmpty()
+                        OutlinedTextField(
+                            value = networkAliases,
+                            onValueChange = { networkAliases = it },
+                            label = { Text("Network aliases (comma separated)") },
+                            placeholder = { Text("web, api.local") },
+                            singleLine = true,
+                            isError = !aliasesValid,
+                            supportingText = if (!aliasesValid) {
+                                { Text(aliasesError.orEmpty(), fontSize = 10.sp) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = ipv4Address,
+                            onValueChange = { ipv4Address = it.trim() },
+                            label = { Text("Static IPv4 (optional)") },
+                            placeholder = { Text("172.20.0.10") },
+                            supportingText = {
+                                Text(
+                                    text = when {
+                                        !ipv4Valid -> "Enter a valid IPv4 address without a prefix length."
+                                        subnetHint.isNotBlank() -> "Leave blank for automatic IPAM · subnet $subnetHint"
+                                        else -> "Leave blank for automatic IPAM."
+                                    },
+                                    fontSize = 10.sp,
+                                    color = if (!ipv4Valid) ErrRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            singleLine = true,
+                            isError = !ipv4Valid,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (networkAllowsMac) {
+                        OutlinedTextField(
+                            value = macAddress,
+                            onValueChange = { macAddress = it },
+                            label = { Text("MAC address (optional)") },
+                            placeholder = { Text("02:42:ac:11:00:02") },
+                            singleLine = true,
+                            isError = !macValid,
+                            supportingText = if (!macValid) {
+                                { Text("Use six colon-separated hex pairs.", fontSize = 10.sp) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Text(
+                        text = "Restart policy",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OverflowRow(spacing = 6.dp) {
+                        listOf("" to "no", "on-failure" to "on-failure", "always" to "always", "unless-stopped" to "unless-stopped").forEach { (value, label) ->
+                            FilterChip(
+                                selected = restartPolicy == value,
+                                onClick = { restartPolicy = value },
                                 label = { Text(label, fontSize = 12.sp) },
                             )
                         }
                     }
-                    OutlinedTextField(
-                        value = ipcMode,
-                        onValueChange = { ipcMode = it },
-                        label = { Text("IPC mode (optional)") },
-                        placeholder = { Text("host, private, shareable, container:name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = pidMode,
-                        onValueChange = { pidMode = it },
-                        label = { Text("PID mode (optional)") },
-                        placeholder = { Text("host, container:name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = utsMode,
-                        onValueChange = { utsMode = it },
-                        label = { Text("UTS mode (optional)") },
-                        placeholder = { Text("host") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = shmMb,
-                        onValueChange = { shmMb = it.filter(Char::isDigit).take(7) },
-                        label = { Text("Shared memory MB (optional)") },
-                        placeholder = { Text("64") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    if (restartPolicy == "on-failure") {
                         OutlinedTextField(
-                            value = stopSignal,
-                            onValueChange = { stopSignal = it },
-                            label = { Text("Stop signal") },
-                            placeholder = { Text("SIGTERM") },
+                            value = restartRetries,
+                            onValueChange = { restartRetries = it.filter(Char::isDigit).take(4) },
+                            label = { Text("Max retries (optional)") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = stopTimeout,
-                            onValueChange = { stopTimeout = it.filter(Char::isDigit).take(5) },
-                            label = { Text("Stop timeout s") },
-                            placeholder = { Text("10") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = pullIfMissing, onCheckedChange = { pullIfMissing = it })
-                        Text("Pull image if missing", fontSize = 13.sp)
+                        Checkbox(checked = tty, onCheckedChange = { tty = it })
+                        Text("Allocate TTY", fontSize = 13.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = readOnly, onCheckedChange = { readOnly = it })
-                        Text("Read-only root filesystem", fontSize = 13.sp)
+                        Checkbox(checked = openStdin, onCheckedChange = { openStdin = it })
+                        Text("Keep STDIN open", fontSize = 13.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = autoRemove, onCheckedChange = { autoRemove = it })
-                        Text("Auto-remove when stopped", fontSize = 13.sp)
+                        Checkbox(checked = startNow, onCheckedChange = { startNow = it })
+                        Text("Start after create", fontSize = 13.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = initProcess, onCheckedChange = { initProcess = it })
-                        Text("Run docker-init as PID 1", fontSize = 13.sp)
+                        Checkbox(checked = showAdvanced, onCheckedChange = { showAdvanced = it })
+                        Text("Advanced options", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = privileged, onCheckedChange = { privileged = it })
-                        Text("Privileged (full host devices/capabilities)", fontSize = 13.sp, color = ErrRed)
+                    if (showAdvanced) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = hostname,
+                                onValueChange = { hostname = it },
+                                label = { Text("Hostname") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = domainname,
+                                onValueChange = { domainname = it },
+                                label = { Text("Domain name") },
+                                placeholder = { Text("example.local") },
+                                singleLine = true,
+                                isError = !domainnameValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = user,
+                            onValueChange = { user = it },
+                            label = { Text("User / uid:gid (optional)") },
+                            placeholder = { Text("1000:1000") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = exposePorts,
+                            onValueChange = { exposePorts = it },
+                            label = { Text("Expose ports (guest only, comma separated)") },
+                            placeholder = { Text("80, 8000-8002/udp") },
+                            isError = !exposeValid,
+                            supportingText = if (!exposeValid) {
+                                { Text(exposeError.orEmpty(), fontSize = 10.sp) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = volumesFrom,
+                            onValueChange = { volumesFrom = it },
+                            label = { Text("Volumes from (container[:ro|rw] per line)") },
+                            placeholder = { Text("data\nbackup:ro") },
+                            isError = !volumesFromValid,
+                            supportingText = if (!volumesFromValid) {
+                                { Text(volumesFromError.orEmpty(), fontSize = 10.sp) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = labels,
+                            onValueChange = { labels = it },
+                            label = { Text("Labels (KEY=VALUE per line)") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = memoryMb,
+                                onValueChange = { memoryMb = it.filter(Char::isDigit).take(7) },
+                                label = { Text("Memory MB") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = cpuCores,
+                                onValueChange = { value ->
+                                    cpuCores = value.filter { it.isDigit() || it == '.' }.take(5)
+                                },
+                                label = { Text("CPUs") },
+                                placeholder = { Text("0.5") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = memoryReservationMb,
+                                onValueChange = { memoryReservationMb = it.filter(Char::isDigit).take(7) },
+                                label = { Text("Reservation MB") },
+                                singleLine = true,
+                                isError = !reservationValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = memorySwapMb,
+                                onValueChange = { value ->
+                                    memorySwapMb = if (value.trim() == "-1") "-1"
+                                    else value.filter(Char::isDigit).take(7)
+                                },
+                                label = { Text("Swap MB (-1 unlimited)") },
+                                placeholder = { Text("auto") },
+                                singleLine = true,
+                                isError = !swapValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = cpuShares,
+                                onValueChange = { cpuShares = it.filter(Char::isDigit).take(6) },
+                                label = { Text("CPU shares") },
+                                placeholder = { Text("1024") },
+                                singleLine = true,
+                                isError = !sharesValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = cpuPeriod,
+                                onValueChange = { cpuPeriod = it.filter(Char::isDigit).take(7) },
+                                label = { Text("CPU period µs") },
+                                placeholder = { Text("100000") },
+                                singleLine = true,
+                                isError = !cpuPeriodValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = cpuQuota,
+                                onValueChange = { value ->
+                                    cpuQuota = if (value.trim() == "-1") "-1"
+                                    else value.filter(Char::isDigit).take(8)
+                                },
+                                label = { Text("CPU quota µs") },
+                                placeholder = { Text("-1 unlimited") },
+                                singleLine = true,
+                                isError = !cpuQuotaValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = blkioWeight,
+                                onValueChange = { blkioWeight = it.filter(Char::isDigit).take(4) },
+                                label = { Text("Block I/O weight") },
+                                placeholder = { Text("10–1000") },
+                                singleLine = true,
+                                isError = !blkioWeightValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = cpusetCpus,
+                                onValueChange = { cpusetCpus = it },
+                                label = { Text("CPUs allowed") },
+                                placeholder = { Text("0-1,4") },
+                                singleLine = true,
+                                isError = !cpusetCpusValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = cpusetMems,
+                                onValueChange = { cpusetMems = it },
+                                label = { Text("Memory nodes allowed") },
+                                placeholder = { Text("0") },
+                                singleLine = true,
+                                isError = !cpusetMemsValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = memorySwappiness,
+                                onValueChange = { value ->
+                                    memorySwappiness = if (value.trim() == "-1") "-1"
+                                    else value.filter(Char::isDigit).take(3)
+                                },
+                                label = { Text("Memory swappiness") },
+                                placeholder = { Text("-1 default, 0–100") },
+                                singleLine = true,
+                                isError = !swappinessValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = groupAdd,
+                                onValueChange = { groupAdd = it },
+                                label = { Text("Supplementary groups") },
+                                placeholder = { Text("audio, 1000") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = oomScoreAdj,
+                                onValueChange = { value ->
+                                    val trimmed = value.trim()
+                                    oomScoreAdj = if (trimmed == "-") {
+                                        "-"
+                                    } else if (trimmed.startsWith("-")) {
+                                        "-" + trimmed.drop(1).filter(Char::isDigit).take(4)
+                                    } else {
+                                        trimmed.filter(Char::isDigit).take(4)
+                                    }
+                                },
+                                label = { Text("OOM score adj") },
+                                placeholder = { Text("-1000 to 1000") },
+                                singleLine = true,
+                                isError = !oomValid,
+                                supportingText = if (!oomValid) {
+                                    { Text(oomError.orEmpty(), fontSize = 10.sp) }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = cgroupParent,
+                                onValueChange = { cgroupParent = it },
+                                label = { Text("Cgroup parent (optional)") },
+                                placeholder = { Text("docker.slice") },
+                                singleLine = true,
+                                isError = !cgroupParentValid,
+                                supportingText = if (!cgroupParentValid) {
+                                    { Text(cgroupParentError.orEmpty(), fontSize = 10.sp) }
+                                } else {
+                                    null
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = ulimits,
+                            onValueChange = { ulimits = it },
+                            label = { Text("Ulimits (name=soft[:hard] per line)") },
+                            placeholder = { Text("nofile=1024:2048\nnproc=512") },
+                            isError = !ulimitsValid,
+                            supportingText = if (!ulimitsValid) {
+                                { Text(ulimitsError.orEmpty(), fontSize = 10.sp) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = logDriver,
+                            onValueChange = { logDriver = it },
+                            label = { Text("Log driver (optional)") },
+                            placeholder = { Text("json-file, local, journald") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = logOptions,
+                            onValueChange = { logOptions = it },
+                            label = { Text("Log options (KEY=VALUE per line)") },
+                            placeholder = { Text("max-size=10m\nmax-file=3") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = "Healthcheck",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = healthcheckCommand,
+                            onValueChange = { healthcheckCommand = it },
+                            label = { Text("Healthcheck command (optional)") },
+                            placeholder = { Text("curl -f http://localhost/ || exit 1") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OverflowRow(spacing = 6.dp) {
+                            FilterChip(
+                                selected = healthcheckShell,
+                                onClick = { healthcheckShell = true },
+                                label = { Text("CMD-SHELL", fontSize = 12.sp) },
+                            )
+                            FilterChip(
+                                selected = !healthcheckShell,
+                                onClick = { healthcheckShell = false },
+                                label = { Text("CMD / argv", fontSize = 12.sp) },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = healthcheckInterval,
+                                onValueChange = { healthcheckInterval = it.filter(Char::isDigit).take(5) },
+                                label = { Text("Interval s") },
+                                placeholder = { Text("30") },
+                                singleLine = true,
+                                isError = !intervalValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = healthcheckTimeout,
+                                onValueChange = { healthcheckTimeout = it.filter(Char::isDigit).take(5) },
+                                label = { Text("Timeout s") },
+                                placeholder = { Text("5") },
+                                singleLine = true,
+                                isError = !timeoutValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = healthcheckStartPeriod,
+                                onValueChange = { healthcheckStartPeriod = it.filter(Char::isDigit).take(5) },
+                                label = { Text("Start period s") },
+                                placeholder = { Text("10") },
+                                singleLine = true,
+                                isError = !startPeriodValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = healthcheckRetries,
+                                onValueChange = { healthcheckRetries = it.filter(Char::isDigit).take(4) },
+                                label = { Text("Retries") },
+                                placeholder = { Text("3") },
+                                singleLine = true,
+                                isError = !retriesValid,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = capAdd,
+                            onValueChange = { capAdd = it },
+                            label = { Text("Add capabilities (comma separated)") },
+                            placeholder = { Text("NET_ADMIN, SYS_TIME") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = capDrop,
+                            onValueChange = { capDrop = it },
+                            label = { Text("Drop capabilities (comma separated)") },
+                            placeholder = { Text("ALL") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = pidsLimit,
+                            onValueChange = { pidsLimit = it.filter(Char::isDigit).take(7) },
+                            label = { Text("PIDs limit (optional)") },
+                            placeholder = { Text("256") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = extraHosts,
+                            onValueChange = { extraHosts = it },
+                            label = { Text("Extra hosts (host:ip per line)") },
+                            placeholder = { Text("api.local:10.0.0.5\nhost.docker.internal:host-gateway") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = dns,
+                            onValueChange = { dns = it },
+                            label = { Text("DNS servers (comma separated)") },
+                            placeholder = { Text("1.1.1.1, 8.8.8.8") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = dnsSearch,
+                            onValueChange = { dnsSearch = it },
+                            label = { Text("DNS search domains (comma separated)") },
+                            placeholder = { Text("example.local, corp.internal") },
+                            singleLine = true,
+                            isError = !dnsSearchValid,
+                            supportingText = if (!dnsSearchValid) {
+                                { Text(dnsSearchError.orEmpty(), fontSize = 10.sp) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = dnsOptions,
+                            onValueChange = { dnsOptions = it },
+                            label = { Text("DNS options (comma separated)") },
+                            placeholder = { Text("ndots:2, edns0") },
+                            singleLine = true,
+                            isError = !dnsOptionsValid,
+                            supportingText = if (!dnsOptionsValid) {
+                                { Text(dnsOptionsError.orEmpty(), fontSize = 10.sp) }
+                            } else {
+                                null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = sysctls,
+                            onValueChange = { sysctls = it },
+                            label = { Text("Sysctls (KEY=VALUE per line)") },
+                            placeholder = { Text("net.ipv4.ip_forward=1") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = tmpfs,
+                            onValueChange = { tmpfs = it },
+                            label = { Text("Tmpfs mounts (path[=options] per line)") },
+                            placeholder = { Text("/tmp=size=64m,rw") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = devices,
+                            onValueChange = { devices = it },
+                            label = { Text("Devices (host:container[:rwm] per line)") },
+                            placeholder = { Text("/dev/ttyUSB0:/dev/ttyUSB0:rw") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = securityOpt,
+                            onValueChange = { securityOpt = it },
+                            label = { Text("Security options (comma or newline separated)") },
+                            placeholder = { Text("no-new-privileges:true") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            text = "Cgroup namespace",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OverflowRow(spacing = 6.dp) {
+                            listOf("" to "default", "private" to "private", "host" to "host").forEach { (value, label) ->
+                                FilterChip(
+                                    selected = cgroupnsMode == value,
+                                    onClick = { cgroupnsMode = value },
+                                    label = { Text(label, fontSize = 12.sp) },
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = ipcMode,
+                            onValueChange = { ipcMode = it },
+                            label = { Text("IPC mode (optional)") },
+                            placeholder = { Text("host, private, shareable, container:name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = pidMode,
+                            onValueChange = { pidMode = it },
+                            label = { Text("PID mode (optional)") },
+                            placeholder = { Text("host, container:name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = utsMode,
+                            onValueChange = { utsMode = it },
+                            label = { Text("UTS mode (optional)") },
+                            placeholder = { Text("host") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = shmMb,
+                            onValueChange = { shmMb = it.filter(Char::isDigit).take(7) },
+                            label = { Text("Shared memory MB (optional)") },
+                            placeholder = { Text("64") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = stopSignal,
+                                onValueChange = { stopSignal = it },
+                                label = { Text("Stop signal") },
+                                placeholder = { Text("SIGTERM") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = stopTimeout,
+                                onValueChange = { stopTimeout = it.filter(Char::isDigit).take(5) },
+                                label = { Text("Stop timeout s") },
+                                placeholder = { Text("10") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = pullIfMissing, onCheckedChange = { pullIfMissing = it })
+                            Text("Pull image if missing", fontSize = 13.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = readOnly, onCheckedChange = { readOnly = it })
+                            Text("Read-only root filesystem", fontSize = 13.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = autoRemove, onCheckedChange = { autoRemove = it })
+                            Text("Auto-remove when stopped", fontSize = 13.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = initProcess, onCheckedChange = { initProcess = it })
+                            Text("Run docker-init as PID 1", fontSize = 13.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = privileged, onCheckedChange = { privileged = it })
+                            Text("Privileged (full host devices/capabilities)", fontSize = 13.sp, color = ErrRed)
+                        }
                     }
                 }
-                error?.let { NoticeBanner(it, ErrRed) }
             }
         },
         confirmButton = {
@@ -4535,56 +4537,58 @@ private fun CreateVolumeDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("New volume", style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Name") },
-                    placeholder = { Text("myvol") },
-                    singleLine = true,
-                    isError = name.isNotEmpty() && !nameValid,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (name.isNotEmpty() && !nameValid) {
-                    Text(
-                        text = "Start with a letter or digit; use letters, digits, '.', '-' or '_'.",
-                        fontSize = 11.sp,
-                        color = ErrRed,
-                    )
-                }
-                OutlinedTextField(
-                    value = driver,
-                    onValueChange = { driver = it },
-                    label = { Text("Driver") },
-                    placeholder = { Text("local") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = showAdvanced, onCheckedChange = { showAdvanced = it })
-                    Text("Driver options & labels", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                if (showAdvanced) {
-                    OutlinedTextField(
-                        value = options,
-                        onValueChange = { options = it },
-                        label = { Text("Driver options (KEY=VALUE per line)") },
-                        placeholder = { Text("type=nfs\no=addr=10.0.0.2") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = labels,
-                        onValueChange = { labels = it },
-                        label = { Text("Labels (KEY=VALUE per line)") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 error?.let { NoticeBanner(it, ErrRed) }
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Name") },
+                        placeholder = { Text("myvol") },
+                        singleLine = true,
+                        isError = name.isNotEmpty() && !nameValid,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (name.isNotEmpty() && !nameValid) {
+                        Text(
+                            text = "Start with a letter or digit; use letters, digits, '.', '-' or '_'.",
+                            fontSize = 11.sp,
+                            color = ErrRed,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = driver,
+                        onValueChange = { driver = it },
+                        label = { Text("Driver") },
+                        placeholder = { Text("local") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showAdvanced, onCheckedChange = { showAdvanced = it })
+                        Text("Driver options & labels", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                    if (showAdvanced) {
+                        OutlinedTextField(
+                            value = options,
+                            onValueChange = { options = it },
+                            label = { Text("Driver options (KEY=VALUE per line)") },
+                            placeholder = { Text("type=nfs\no=addr=10.0.0.2") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = labels,
+                            onValueChange = { labels = it },
+                            label = { Text("Labels (KEY=VALUE per line)") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -4653,113 +4657,115 @@ private fun CreateNetworkDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("New network", style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Name") },
-                    placeholder = { Text("app-net") },
-                    singleLine = true,
-                    isError = name.isNotEmpty() && !nameValid,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (name.isNotEmpty() && !nameValid) {
-                    Text(
-                        text = "Start with a letter or digit; use letters, digits, '.', '-' or '_'.",
-                        fontSize = 11.sp,
-                        color = ErrRed,
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                error?.let { NoticeBanner(it, ErrRed) }
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 480.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Name") },
+                        placeholder = { Text("app-net") },
+                        singleLine = true,
+                        isError = name.isNotEmpty() && !nameValid,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                }
-                Text(
-                    text = "Driver",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OverflowRow(spacing = 6.dp) {
-                    listOf("bridge", "macvlan", "ipvlan").forEach { item ->
-                        FilterChip(
-                            selected = driver == item,
-                            onClick = { driver = item },
-                            label = { Text(item, fontSize = 12.sp) },
+                    if (name.isNotEmpty() && !nameValid) {
+                        Text(
+                            text = "Start with a letter or digit; use letters, digits, '.', '-' or '_'.",
+                            fontSize = 11.sp,
+                            color = ErrRed,
+                        )
+                    }
+                    Text(
+                        text = "Driver",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OverflowRow(spacing = 6.dp) {
+                        listOf("bridge", "macvlan", "ipvlan").forEach { item ->
+                            FilterChip(
+                                selected = driver == item,
+                                onClick = { driver = item },
+                                label = { Text(item, fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = subnet,
+                        onValueChange = { subnet = it },
+                        label = { Text("Subnet (optional)") },
+                        placeholder = { Text("172.20.0.0/16") },
+                        supportingText = { Text("IPv4 inside 172.16.0.0/12", fontSize = 10.sp) },
+                        singleLine = true,
+                        isError = needsSubnet,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = gateway,
+                        onValueChange = { gateway = it },
+                        label = { Text("Gateway (optional)") },
+                        placeholder = { Text("172.20.0.1") },
+                        singleLine = true,
+                        isError = needsSubnet,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = ipRange,
+                        onValueChange = { ipRange = it },
+                        label = { Text("IP range (optional)") },
+                        placeholder = { Text("172.20.5.0/24") },
+                        singleLine = true,
+                        isError = needsSubnet,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (needsSubnet) {
+                        Text(
+                            text = "Set a subnet to use a custom gateway or IP range.",
+                            fontSize = 11.sp,
+                            color = ErrRed,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = internal, onCheckedChange = { internal = it })
+                        Text("Internal (no outbound access)", fontSize = 13.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = attachable, onCheckedChange = { attachable = it })
+                        Text("Attachable", fontSize = 13.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = showAdvanced, onCheckedChange = { showAdvanced = it })
+                        Text("Driver options & labels", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                    if (showAdvanced) {
+                        OutlinedTextField(
+                            value = options,
+                            onValueChange = { options = it },
+                            label = { Text("Options (KEY=VALUE per line)") },
+                            placeholder = {
+                                Text(
+                                    if (driver == "macvlan") {
+                                        "parent=wlan0"
+                                    } else {
+                                        "com.docker.network.bridge.name=br-app"
+                                    }
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = labels,
+                            onValueChange = { labels = it },
+                            label = { Text("Labels (KEY=VALUE per line)") },
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = subnet,
-                    onValueChange = { subnet = it },
-                    label = { Text("Subnet (optional)") },
-                    placeholder = { Text("172.20.0.0/16") },
-                    supportingText = { Text("IPv4 inside 172.16.0.0/12", fontSize = 10.sp) },
-                    singleLine = true,
-                    isError = needsSubnet,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = gateway,
-                    onValueChange = { gateway = it },
-                    label = { Text("Gateway (optional)") },
-                    placeholder = { Text("172.20.0.1") },
-                    singleLine = true,
-                    isError = needsSubnet,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = ipRange,
-                    onValueChange = { ipRange = it },
-                    label = { Text("IP range (optional)") },
-                    placeholder = { Text("172.20.5.0/24") },
-                    singleLine = true,
-                    isError = needsSubnet,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (needsSubnet) {
-                    Text(
-                        text = "Set a subnet to use a custom gateway or IP range.",
-                        fontSize = 11.sp,
-                        color = ErrRed,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = internal, onCheckedChange = { internal = it })
-                    Text("Internal (no outbound access)", fontSize = 13.sp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = attachable, onCheckedChange = { attachable = it })
-                    Text("Attachable", fontSize = 13.sp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = showAdvanced, onCheckedChange = { showAdvanced = it })
-                    Text("Driver options & labels", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                if (showAdvanced) {
-                    OutlinedTextField(
-                        value = options,
-                        onValueChange = { options = it },
-                        label = { Text("Options (KEY=VALUE per line)") },
-                        placeholder = {
-                            Text(
-                                if (driver == "macvlan") {
-                                    "parent=wlan0"
-                                } else {
-                                    "com.docker.network.bridge.name=br-app"
-                                }
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = labels,
-                        onValueChange = { labels = it },
-                        label = { Text("Labels (KEY=VALUE per line)") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                error?.let { NoticeBanner(it, ErrRed) }
             }
         },
         confirmButton = {

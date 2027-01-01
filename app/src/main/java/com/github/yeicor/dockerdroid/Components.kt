@@ -792,6 +792,7 @@ fun OverflowRow(
     spacing: Dp = 6.dp,
     verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
     centerWhenFits: Boolean = false,
+    reserveChevronSpace: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val state = rememberScrollState()
@@ -801,33 +802,73 @@ fun OverflowRow(
     val canScrollBackward by remember { derivedStateOf { state.value > 0 } }
     val canScrollForward by remember { derivedStateOf { state.value < state.maxValue } }
     val step = with(density) { 180.dp.toPx() }
-    Box(modifier = modifier.fillMaxWidth()) {
+    val arrangement = if (centerWhenFits) {
+        Arrangement.spacedBy(spacing, Alignment.CenterHorizontally)
+    } else {
+        Arrangement.spacedBy(spacing)
+    }
+    if (reserveChevronSpace) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(state)
-                .padding(horizontal = if (overflowing) 24.dp else 0.dp),
-            horizontalArrangement = if (centerWhenFits) {
-                Arrangement.spacedBy(spacing, Alignment.CenterHorizontally)
-            } else {
-                Arrangement.spacedBy(spacing)
-            },
+            modifier = modifier.fillMaxWidth(),
             verticalAlignment = verticalAlignment,
-            content = content,
-        )
-        if (overflowing && canScrollBackward) {
-            ScrollChevron(
-                symbol = "‹",
-                modifier = Modifier.align(Alignment.CenterStart),
-                onClick = { scope.launch { state.animateScrollBy(-step) } },
-            )
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (overflowing) {
+                if (canScrollBackward) {
+                    ScrollChevron(
+                        symbol = "‹",
+                        onClick = { scope.launch { state.animateScrollBy(-step) } },
+                    )
+                } else {
+                    Spacer(Modifier.size(26.dp))
+                }
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(state),
+                    horizontalArrangement = arrangement,
+                    verticalAlignment = verticalAlignment,
+                    content = content,
+                )
+            }
+            if (overflowing) {
+                if (canScrollForward) {
+                    ScrollChevron(
+                        symbol = "›",
+                        onClick = { scope.launch { state.animateScrollBy(step) } },
+                    )
+                } else {
+                    Spacer(Modifier.size(26.dp))
+                }
+            }
         }
-        if (overflowing && canScrollForward) {
-            ScrollChevron(
-                symbol = "›",
-                modifier = Modifier.align(Alignment.CenterEnd),
-                onClick = { scope.launch { state.animateScrollBy(step) } },
+    } else {
+        Box(modifier = modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(state)
+                    .padding(horizontal = if (overflowing) 24.dp else 0.dp),
+                horizontalArrangement = arrangement,
+                verticalAlignment = verticalAlignment,
+                content = content,
             )
+            if (overflowing && canScrollBackward) {
+                ScrollChevron(
+                    symbol = "‹",
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    onClick = { scope.launch { state.animateScrollBy(-step) } },
+                )
+            }
+            if (overflowing && canScrollForward) {
+                ScrollChevron(
+                    symbol = "›",
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    onClick = { scope.launch { state.animateScrollBy(step) } },
+                )
+            }
         }
     }
 }

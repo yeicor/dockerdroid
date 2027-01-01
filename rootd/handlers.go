@@ -287,9 +287,17 @@ func splitRefForPull(ref string) (fromImage, tag string) {
 	lastSlash := strings.LastIndex(r, "/")
 	lastColon := strings.LastIndex(r, ":")
 	if lastColon > lastSlash {
-		return r[:lastColon], r[lastColon+1:]
+		fromImage = r[:lastColon]
+		tag = r[lastColon+1:]
+		if tag == "" {
+			tag = "latest"
+		}
+		return fromImage, tag
 	}
-	return r, ""
+	// Match the Docker CLI, which tags bare repository names with :latest
+	// before calling /images/create. Leaving the tag empty makes dockerd list
+	// and pull every tag in the repository instead.
+	return r, "latest"
 }
 
 func (b *bridge) pullImage(ctx context.Context, ref, platform string) error {

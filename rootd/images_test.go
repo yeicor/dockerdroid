@@ -34,6 +34,28 @@ func TestSplitImageTagTarget(t *testing.T) {
 	}
 }
 
+func TestSplitRefForPullDefaultsToLatest(t *testing.T) {
+	cases := []struct {
+		ref  string
+		from string
+		tag  string
+	}{
+		{"ubuntu", "ubuntu", "latest"},
+		{"ubuntu:latest", "ubuntu", "latest"},
+		{"ghcr.io/owner/app", "ghcr.io/owner/app", "latest"},
+		{"ghcr.io/owner/app:v1.2", "ghcr.io/owner/app", "v1.2"},
+		{"localhost:5000/app", "localhost:5000/app", "latest"},
+		{"localhost:5000/app:dev", "localhost:5000/app", "dev"},
+		{"ubuntu@sha256:abc", "ubuntu@sha256:abc", ""},
+	}
+	for _, tc := range cases {
+		from, tag := splitRefForPull(tc.ref)
+		if from != tc.from || tag != tc.tag {
+			t.Fatalf("splitRefForPull(%q) = %q, %q; want %q, %q", tc.ref, from, tag, tc.from, tc.tag)
+		}
+	}
+}
+
 func TestMapImageDetailFromInspect(t *testing.T) {
 	raw := map[string]any{
 		"Id":           "sha256:abc",

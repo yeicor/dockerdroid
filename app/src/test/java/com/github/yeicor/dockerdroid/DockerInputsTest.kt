@@ -65,7 +65,20 @@ class DockerInputsTest {
         assertEquals(listOf("/bin/sh", "-c", "echo hi"), options.command)
         assertEquals("/app", options.workdir)
         assertEquals("1000:1000", options.user)
-        assertEquals(listOf("A=1", "B=two words"), options.env)
+        assertEquals(
+            listOf("TERM=xterm-256color", "COLORTERM=truecolor", "A=1", "B=two words"),
+            options.env,
+        )
+        val customEnv = parseShellExecOptions(
+            commandText = "/bin/sh",
+            envText = "TERM=screen-256color\nCOLORTERM=\n",
+        )
+        assertEquals(listOf("TERM=screen-256color", "COLORTERM="), customEnv.env)
+        val partialEnv = parseShellExecOptions(
+            commandText = "/bin/sh",
+            envText = "TERM=dumb\n",
+        )
+        assertEquals(listOf("COLORTERM=truecolor", "TERM=dumb"), partialEnv.env)
         assertThrows(IllegalArgumentException::class.java) {
             parseShellExecOptions("  ")
         }

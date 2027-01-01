@@ -77,11 +77,18 @@ fun parseShellExecOptions(
     if (normalizedUser.any { it == '\n' || it == '\r' || it == '\u0000' }) {
         throw IllegalArgumentException("Invalid user")
     }
+    val env = parseEnvLines(envText, "Environment")
+    val envKeys = env.mapTo(HashSet()) { it.substringBefore('=') }
+    val terminalEnv = buildList {
+        if ("TERM" !in envKeys) add("TERM=xterm-256color")
+        if ("COLORTERM" !in envKeys) add("COLORTERM=truecolor")
+        addAll(env)
+    }
     return ShellExecOptions(
         command = command,
         workdir = normalizedWorkdir,
         user = normalizedUser,
-        env = parseEnvLines(envText, "Environment"),
+        env = terminalEnv,
     )
 }
 
