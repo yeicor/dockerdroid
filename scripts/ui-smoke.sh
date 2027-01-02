@@ -43,7 +43,13 @@ fi
 
 mkdir -p "$SHOTS_DIR"
 TMP_XML="$(mktemp)"
-trap 'rm -f "$TMP_XML"' EXIT
+TMP_PREFS="$(mktemp)"
+TMP_BACKUP="$(mktemp)"
+cleanup() {
+  rm -f "$TMP_XML" "$TMP_PREFS" "$TMP_BACKUP"
+  "${ADB[@]}" forward --remove tcp:18765 >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 
 adb_cmd() { "${ADB[@]}" "$@"; }
 
@@ -134,6 +140,34 @@ if candidates:
         # Prefer bottommost node, then rightmost for bottom navigation.
         y, x = max(candidates)
     print(x, y)
+PY
+}
+
+# Prints swipe coordinates inside the currently dumped popup window. Returns
+# non-zero when the active window is the full-screen dialog/list behind it, so
+# overflow scroll gestures never scroll the content underneath a closed menu.
+menu_swipe() {
+  python3 - "$TMP_XML" <<'PY'
+import re
+import sys
+from xml.etree import ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(1)
+first = root.find("node")
+if first is None:
+    sys.exit(1)
+m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", first.attrib.get("bounds", ""))
+if not m:
+    sys.exit(1)
+x1, y1, x2, y2 = map(int, m.groups())
+width, height = x2 - x1, y2 - y1
+if width <= 0 or height <= 0 or width >= 1000 or height >= 2200:
+    sys.exit(1)
+x = (x1 + x2) // 2
+print(x, y2 - max(height // 5, 40), x, y1 + max(height // 5, 40))
 PY
 }
 
@@ -267,11 +301,16 @@ tap_action() {
         if [[ -n "$coords" ]]; then
           # shellcheck disable=SC2086
           adb_cmd shell input tap $coords
-          sleep 1
-          if dump_ui && [[ -n "$(find_node "$target")" ]]; then
-            tap_text "$target" "$timeout_s"
-            return 0
-          fi
+          # Compose dropdowns can take a moment to render; poll before deciding
+          # the item is missing so a slow frame does not trigger fallback swipes.
+          local popup_attempt
+          for popup_attempt in 1 2 3; do
+            sleep 1
+            if dump_ui && [[ -n "$(find_node "$target")" ]]; then
+              tap_text "$target" "$timeout_s"
+              return 0
+            fi
+          done
           # DropdownMenu content renders in its own window, so while it is open
           # the trigger label disappears from the hierarchy. If the trigger is
           # still present the tap missed; retry instead of swiping the screen
@@ -280,10 +319,15 @@ tap_action() {
             sleep 1
             continue
           fi
-          # Long dropdown menus are scrollable; reveal items below the fold.
-          local swipe
+          # Long dropdown menus are scrollable; reveal items below the fold by
+          # swiping inside the popup window only.
+          local swipe swipe_coords
           for swipe in 1 2 3; do
-            adb_cmd shell input swipe 880 1650 880 900 250
+            if ! swipe_coords="$(menu_swipe)"; then
+              break
+            fi
+            # shellcheck disable=SC2086
+            adb_cmd shell input swipe $swipe_coords 250
             sleep 1
             if dump_ui && [[ -n "$(find_node "$target")" ]]; then
               tap_text "$target" "$timeout_s"
@@ -304,6 +348,88 @@ tap_action() {
   echo "error: action not found inline or in overflow: $target" >&2
   shot "failure_action_${target//[^A-Za-z0-9_-]/_}" || true
   exit 1
+}
+
+pref_value() {
+  local key="$1"
+  adb_cmd shell "run-as $PKG cat shared_prefs/dockerdroid_settings.xml" | tr -d '\r' |
+    python3 -c '
+import re, sys
+key = sys.argv[1]
+m = re.search(r"<string name=\"" + re.escape(key) + r"\">([^<]*)</string>", sys.stdin.read())
+print(m.group(1) if m else "")
+' "$key"
+}
+
+# Rewrites workspace paths in SharedPreferences while the app is stopped.
+write_workspace_prefs() {
+  local workspace="$1" opencode="$2" b64
+  adb_cmd shell "run-as $PKG cat shared_prefs/dockerdroid_settings.xml" | tr -d '\r' >"$TMP_PREFS"
+  b64="$(python3 - "$TMP_PREFS" "$workspace" "$opencode" <<'PY'
+import base64
+import re
+import sys
+from xml.sax.saxutils import escape
+
+path, workspace, opencode = sys.argv[1], sys.argv[2], sys.argv[3]
+xml = open(path, encoding="utf-8").read()
+for key, value in (("workspace_root", workspace), ("opencode_workspace", opencode)):
+    tag = f'<string name="{key}">{escape(value)}</string>'
+    pattern = re.compile(r'<string name="' + re.escape(key) + r'">.*?</string>')
+    if pattern.search(xml):
+        xml = pattern.sub(lambda _m: tag, xml, count=1)
+    else:
+        xml = xml.replace("</map>", f"    {tag}\n</map>")
+print(base64.b64encode(xml.encode("utf-8")).decode("ascii"))
+PY
+)"
+  printf '%s' "$b64" | adb_cmd shell "run-as $PKG sh -c 'base64 -d > shared_prefs/dockerdroid_settings.xml'"
+}
+
+fixture_connect() {
+  local engine_json port
+  engine_json="$(adb_cmd shell "run-as $PKG cat files/engine-data/engine.json" | tr -d '\r')"
+  FIXTURE_TOKEN="$(printf '%s' "$engine_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+  port="$(printf '%s' "$engine_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["listenAddr"].rsplit(":",1)[1])')"
+  adb_cmd forward --remove tcp:18765 >/dev/null 2>&1 || true
+  adb_cmd forward tcp:18765 "tcp:$port" >/dev/null
+}
+
+fixture_url() {
+  printf 'http://127.0.0.1:18765%s' "$1"
+}
+
+fixture_get() {
+  local path="$1"
+  curl -fsS -H "Authorization: Bearer $FIXTURE_TOKEN" "$(fixture_url "$path")"
+}
+
+fixture_put() {
+  local path="$1" body="$2"
+  curl -fsS -X PUT -H "Authorization: Bearer $FIXTURE_TOKEN" \
+    --data-binary "$body" "$(fixture_url "$path")" >/dev/null
+}
+
+fixture_delete() {
+  local path="$1"
+  curl -sS -X DELETE -H "Authorization: Bearer $FIXTURE_TOKEN" \
+    "$(fixture_url "$path")" >/dev/null
+}
+
+fixture_auth_set() {
+  local json="$1"
+  curl -fsS -X POST -H "Authorization: Bearer $FIXTURE_TOKEN" \
+    -H 'Content-Type: application/json' --data-binary "$json" \
+    "$(fixture_url "/v1/auth")" >/dev/null
+}
+
+wait_for_engine_running() {
+  if ! wait_for_text "Running" 150; then
+    echo "error: Docker engine did not reach Running state" >&2
+    shot "failure_engine_not_running" || true
+    adb_cmd logcat -d -v threadtime | tail -200 || true
+    exit 1
+  fi
 }
 
 shot() {
@@ -439,6 +565,15 @@ if [[ "$ROOTED" == "1" ]]; then
     exit 1
   fi
   shot 10_rooted_engine_running
+
+  # The fixture persists its virtual files and registry auth in engine data so
+  # backup/restore tests can verify them. Reset to deterministic defaults in
+  # case an earlier run stopped partway through.
+  fixture_connect
+  fixture_delete "/v1/files/content?path=/workspace/ui-fixture-restore.txt"
+  fixture_delete "/v1/files/content?path=/workspace/ui-fixture-mutated.txt"
+  fixture_auth_set '{"registry":"docker.io","username":"","password":""}'
+  fixture_auth_set '{"registry":"ghcr.io","username":"demo-user","password":"demo-pass"}'
 
   # Settings registry credentials hide secrets and removal asks for confirmation.
   tap_text "Settings"
@@ -808,6 +943,234 @@ PY
       adb_cmd shell input keyevent 4
     fi
   fi
+
+  echo "==> rooted backup/restore"
+  EXT_FILES="/storage/emulated/0/Android/data/$PKG/files"
+  OLD_ROOT="$EXT_FILES/ui-smoke-workspaces"
+  NEW_ROOT="$EXT_FILES/ui-smoke-workspaces-restored"
+
+  # Start from deterministic workspace paths so the test never touches a
+  # user's configured workspace and can verify path remapping on restore.
+  adb_cmd shell am force-stop "$PKG"
+  sleep 1
+  adb_cmd shell "run-as $PKG sh -c 'rm -rf $OLD_ROOT $NEW_ROOT && mkdir -p $OLD_ROOT && printf workspace-backup-marker > $OLD_ROOT/ui-smoke-restore.txt'"
+  write_workspace_prefs "$OLD_ROOT" "$OLD_ROOT/opencode"
+  adb_cmd shell am start -W -n "$PKG/.MainActivity" >/dev/null
+  sleep 3
+  assert_text "Engine" 30
+  wait_for_engine_running
+
+  # Seed live fixture data and container metadata that must survive backup and
+  # be restored (with workspace paths rewritten) afterwards.
+  fixture_connect
+  fixture_delete "/v1/files/content?path=/workspace/ui-fixture-restore.txt"
+  fixture_delete "/v1/files/content?path=/workspace/ui-fixture-mutated.txt"
+  fixture_put "/v1/files/content?path=/workspace/ui-fixture-restore.txt" "fixture-backup-marker"
+  fixture_auth_set '{"registry":"ghcr.io","username":"demo-user","password":"demo-pass"}'
+  fixture_auth_set '{"registry":"docker.io","username":"backup-user","password":"backup-pass"}'
+  [[ "$(fixture_get "/v1/files/content?path=/workspace/ui-fixture-restore.txt" | tr -d '\r\n')" == "fixture-backup-marker" ]]
+
+  RUNTIME_DIR="$(adb_cmd shell "run-as $PKG cat files/engine-data/engine.json" | tr -d '\r' |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["dataDir"])')"
+  cfg_b64="$(printf '{"ID":"web","MountPoints":{"/workspace":{"Source":"%s/project","Destination":"/workspace"}}}' "$OLD_ROOT" | base64 -w0)"
+  host_b64="$(printf '{"Binds":["%s/project:/workspace"]}' "$OLD_ROOT" | base64 -w0)"
+  adb_cmd shell "run-as $PKG sh -c 'mkdir -p files/docker-engine/data/containers/web && printf %s $cfg_b64 | base64 -d > files/docker-engine/data/containers/web/config.v2.json && printf %s $host_b64 | base64 -d > files/docker-engine/data/containers/web/hostconfig.json'"
+
+  tap_text "Settings"
+  assert_text "Settings" 10
+  assert_reveal_text "Backup & restore" contains
+  tap_text "Backup & restore" 10 contains
+  assert_reveal_text "Include workspace" contains
+  assert_reveal_text "Create backup" contains
+  assert_reveal_text "Restore backup" contains
+  assert_text "$OLD_ROOT" 5 contains
+  tap_text "Create backup"
+  assert_text "Create full backup?" 10
+  assert_text "Choose file" 5
+  shot 17_rooted_backup_confirm
+  tap_text "Choose file"
+  assert_text "SAVE" 20 contains
+  sleep 1
+  shot 17a_rooted_backup_save_picker
+  tap_text "SAVE" 20 contains
+  assert_text "Backup saved to" 180 contains
+  shot 17b_rooted_backup_saved
+  sleep 1
+
+  backup_name="$(pref_value last_backup_name)"
+  if [[ -z "$backup_name" ]]; then
+    echo "error: backup name was not recorded in preferences" >&2
+    exit 1
+  fi
+  backup_path="/sdcard/Download/$backup_name"
+  if ! adb_cmd shell test -s "$backup_path"; then
+    backup_path="$(adb_cmd shell "find /sdcard/Download /sdcard/Documents -name '$backup_name' 2>/dev/null | head -1" | tr -d '\r')"
+  fi
+  if [[ -z "$backup_path" ]] || ! adb_cmd shell test -s "$backup_path"; then
+    echo "error: saved backup zip not found: $backup_name" >&2
+    shot failure_backup_zip_missing || true
+    adb_cmd shell "ls -la /sdcard/Download /sdcard/Documents" || true
+    exit 1
+  fi
+  adb_cmd exec-out cat "$backup_path" >"$TMP_BACKUP"
+  python3 - "$TMP_BACKUP" "$OLD_ROOT" "$RUNTIME_DIR" <<'PY'
+import base64
+import io
+import json
+import sys
+import tarfile
+import zipfile
+
+backup_path, old_root, runtime_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+with zipfile.ZipFile(backup_path) as archive:
+    names = archive.namelist()
+    if names[:4] != ["manifest.json", "settings.json", "workspace.tar", "engine.tar"]:
+        raise SystemExit(f"unexpected backup entries: {names}")
+    manifest = json.loads(archive.read("manifest.json"))
+    assert manifest["workspaceRoot"] == old_root, manifest
+    assert manifest["engineRuntimeDir"] == runtime_dir, manifest
+    assert manifest["engineIncluded"] and manifest["workspaceIncluded"], manifest
+    settings = json.loads(archive.read("settings.json"))["entries"]
+    assert settings["workspace_root"]["value"] == old_root, settings.get("workspace_root")
+    assert settings["opencode_workspace"]["value"] == old_root + "/opencode", settings.get("opencode_workspace")
+    with tarfile.open(fileobj=io.BytesIO(archive.read("engine.tar"))) as engine:
+        engine_names = engine.getnames()
+        for required in (
+            "fixture-state.json",
+            "data/containers/web/config.v2.json",
+            "data/containers/web/hostconfig.json",
+        ):
+            assert required in engine_names, engine_names[:20]
+        state = json.load(engine.extractfile(engine.getmember("fixture-state.json")))
+        marker = base64.b64decode(state["files"]["/workspace/ui-fixture-restore.txt"]["data"])
+        assert marker == b"fixture-backup-marker", marker
+        assert "/workspace/ui-fixture-mutated.txt" not in state["files"]
+        assert state["authCreds"].get("docker.io") == "backup-user", state.get("authCreds")
+        assert state["authCreds"].get("ghcr.io") == "demo-user", state.get("authCreds")
+        config = json.load(engine.extractfile(engine.getmember("data/containers/web/config.v2.json")))
+        assert config["MountPoints"]["/workspace"]["Source"] == old_root + "/project", config
+        host_config = json.load(engine.extractfile(engine.getmember("data/containers/web/hostconfig.json")))
+        assert host_config["Binds"] == [old_root + "/project:/workspace"], host_config
+print("backup archive verified")
+PY
+
+  # Backup stopped and restarted the engine, so reconnect to the new fixture
+  # process before mutating the live workspace/fixture state it backs up.
+  fixture_connect
+  fixture_delete "/v1/files/content?path=/workspace/ui-fixture-restore.txt"
+  fixture_put "/v1/files/content?path=/workspace/ui-fixture-mutated.txt" "mutated-after-backup"
+  fixture_auth_set '{"registry":"docker.io","username":"mutated-user","password":"mutated-pass"}'
+  fixture_auth_set '{"registry":"ghcr.io","username":"","password":""}'
+  [[ "$(fixture_get "/v1/files/content?path=/workspace/ui-fixture-mutated.txt" | tr -d '\r\n')" == "mutated-after-backup" ]]
+
+  adb_cmd shell "run-as $PKG sh -c 'printf workspace-mutated > $OLD_ROOT/ui-smoke-restore.txt && printf extra-after-backup > $OLD_ROOT/ui-smoke-extra.txt'"
+
+  # Switch to a different workspace root, leave stale files there and restart
+  # the app without the in-memory preferences cache.
+  adb_cmd shell am force-stop "$PKG"
+  sleep 1
+  adb_cmd shell "run-as $PKG sh -c 'rm -rf $NEW_ROOT && mkdir -p $NEW_ROOT && printf stale > $NEW_ROOT/ui-smoke-stale.txt'"
+  write_workspace_prefs "$NEW_ROOT" "$NEW_ROOT/opencode"
+  adb_cmd shell am start -W -n "$PKG/.MainActivity" >/dev/null
+  sleep 3
+  assert_text "Engine" 30
+  wait_for_engine_running
+
+  tap_text "Settings"
+  assert_text "Settings" 10
+  assert_reveal_text "Backup & restore" contains
+  tap_text "Backup & restore" 10 contains
+  assert_reveal_text "Include workspace" contains
+  assert_reveal_text "Create backup" contains
+  assert_reveal_text "Restore backup" contains
+  assert_text "$NEW_ROOT" 5 contains
+  tap_text "Restore backup"
+  assert_text "$backup_name" 20
+  tap_text "$backup_name" 20
+  assert_text "Restore backup?" 30
+  assert_text "workspace" 5 contains
+  shot 17c_rooted_backup_restore_confirm
+  tap_text "Restore"
+  assert_text "Restored $backup_name" 180 contains
+  shot 17d_rooted_backup_restored
+
+  tap_text "Engine"
+  assert_text "Engine" 10
+  wait_for_engine_running
+
+  marker="$(adb_cmd shell "run-as $PKG cat $NEW_ROOT/ui-smoke-restore.txt" | tr -d '\r\n')"
+  if [[ "$marker" != "workspace-backup-marker" ]]; then
+    echo "error: restored workspace marker mismatch: $marker" >&2
+    exit 1
+  fi
+  if adb_cmd shell "run-as $PKG sh -c 'test -e $NEW_ROOT/ui-smoke-extra.txt'"; then
+    echo "error: post-backup workspace file was not removed by restore" >&2
+    exit 1
+  fi
+  if adb_cmd shell "run-as $PKG sh -c 'test -e $NEW_ROOT/ui-smoke-stale.txt'"; then
+    echo "error: stale workspace file survived restore overwrite" >&2
+    exit 1
+  fi
+
+  prefs_xml="$(adb_cmd shell "run-as $PKG cat shared_prefs/dockerdroid_settings.xml" | tr -d '\r')"
+  python3 - "$NEW_ROOT" "$backup_name" "$prefs_xml" <<'PY'
+import re
+import sys
+
+new_root, backup_name, xml = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def string_pref(key):
+    match = re.search(r'<string name="' + re.escape(key) + r'">([^<]*)</string>', xml)
+    return match.group(1) if match else None
+
+assert string_pref("workspace_root") == new_root, string_pref("workspace_root")
+assert string_pref("opencode_workspace") == new_root + "/opencode", string_pref("opencode_workspace")
+assert string_pref("last_backup_name") == backup_name, string_pref("last_backup_name")
+restore_match = re.search(r'<long name="last_restore_at" value="(\d+)"', xml)
+assert restore_match and int(restore_match.group(1)) > 0, "last_restore_at missing"
+print("restored preferences verified")
+PY
+
+  cfg_json="$(adb_cmd shell "run-as $PKG cat files/docker-engine/data/containers/web/config.v2.json" | tr -d '\r')"
+  host_json="$(adb_cmd shell "run-as $PKG cat files/docker-engine/data/containers/web/hostconfig.json" | tr -d '\r')"
+  python3 - "$cfg_json" "$host_json" "$NEW_ROOT" <<'PY'
+import json
+import sys
+
+config = json.loads(sys.argv[1])
+host_config = json.loads(sys.argv[2])
+new_root = sys.argv[3]
+source = config["MountPoints"]["/workspace"]["Source"]
+assert source == new_root + "/project", source
+assert host_config["Binds"] == [new_root + "/project:/workspace"], host_config["Binds"]
+print("container metadata paths rewritten")
+PY
+
+  fixture_connect
+  live_marker="$(fixture_get "/v1/files/content?path=/workspace/ui-fixture-restore.txt" | tr -d '\r\n')"
+  if [[ "$live_marker" != "fixture-backup-marker" ]]; then
+    echo "error: restored fixture marker mismatch: $live_marker" >&2
+    exit 1
+  fi
+  mutated_status="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $FIXTURE_TOKEN" "$(fixture_url "/v1/files/content?path=/workspace/ui-fixture-mutated.txt")")"
+  if [[ "$mutated_status" != "404" ]]; then
+    echo "error: post-backup fixture file survived restore (HTTP $mutated_status)" >&2
+    exit 1
+  fi
+  auth_json="$(fixture_get "/v1/auth")"
+  python3 - "$auth_json" <<'PY'
+import json
+import sys
+
+creds = {item["registry"]: item["username"] for item in json.loads(sys.argv[1])["credentials"]}
+assert creds.get("docker.io") == "backup-user", creds
+assert creds.get("ghcr.io") == "demo-user", creds
+print("restored fixture credentials verified")
+PY
+  # Leave the fixture in its default credential state so the smoke test is
+  # repeatable on persistent emulators.
+  fixture_auth_set '{"registry":"docker.io","username":"","password":""}'
+  fixture_auth_set '{"registry":"ghcr.io","username":"demo-user","password":"demo-pass"}'
 fi
 
 if ! adb_cmd shell pidof "$PKG" >/dev/null; then

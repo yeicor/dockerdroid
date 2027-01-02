@@ -30,6 +30,7 @@ import (
 	"syscall"
 	"time"
 
+	"dockerdroid/rootd/internal/containerpaths"
 	"dockerdroid/rootd/internal/enginebackup"
 
 	"github.com/gorilla/websocket"
@@ -74,16 +75,18 @@ func (s *session) view() map[string]any {
 
 func main() {
 	var cfg struct {
-		appDir        string
-		handshake     string
-		pidFile       string
-		uid           int
-		dns           string
-		runtimePath   string
-		workspace     string
-		packageName   string
-		backupEngine  bool
-		restoreEngine bool
+		appDir               string
+		handshake            string
+		pidFile              string
+		uid                  int
+		dns                  string
+		runtimePath          string
+		workspace            string
+		packageName          string
+		backupEngine         bool
+		restoreEngine        bool
+		rewriteWorkspaceFrom string
+		rewriteRuntimeFrom   string
 	}
 	flag.StringVar(&cfg.appDir, "app-dir", "", "app private files directory")
 	flag.StringVar(&cfg.handshake, "handshake", "", "path to write the API handshake JSON")
@@ -95,6 +98,8 @@ func main() {
 	flag.StringVar(&cfg.packageName, "package", "", "Android package name")
 	flag.BoolVar(&cfg.backupEngine, "backup-engine", false, "stream a tar backup of the runtime directory to stdout and exit")
 	flag.BoolVar(&cfg.restoreEngine, "restore-engine", false, "replace the runtime directory with a tar backup read from stdin and exit")
+	flag.StringVar(&cfg.rewriteWorkspaceFrom, "rewrite-workspace-from", "", "previous workspace root stored in container metadata during --restore-engine")
+	flag.StringVar(&cfg.rewriteRuntimeFrom, "rewrite-runtime-from", "", "previous runtime directory stored in container metadata during --restore-engine")
 	flag.Parse()
 	runtimeDir := cfg.runtimePath
 	if runtimeDir == "" && cfg.appDir != "" {
@@ -110,6 +115,12 @@ func main() {
 			err = enginebackup.Write(os.Stdout, runtimeDir)
 		} else {
 			err = enginebackup.Restore(os.Stdin, runtimeDir)
+			if err == nil {
+				containerpaths.Rewrite(filepath.Join(runtimeDir, "data"), []containerpaths.Remap{
+					{From: cfg.rewriteRuntimeFrom, To: runtimeDir},
+					{From: cfg.rewriteWorkspaceFrom, To: cfg.workspace},
+				})
+			}
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "emufixture: engine archive: %v\n", err)
@@ -156,6 +167,7 @@ func main() {
 	}
 	_ = os.MkdirAll(runtimeDir, 0o700)
 	_ = os.MkdirAll(filepath.Dir(cfg.handshake), 0o700)
+	f.loadState()
 
 	if cfg.pidFile != "" {
 		if err := f.writeOwned(cfg.pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid()))); err != nil {
@@ -375,6 +387,9 @@ func (f *fixture) handleAuthSet(w http.ResponseWriter, r *http.Request) {
 		delete(f.authCreds, key)
 	} else {
 		f.authCreds[key] = req.Username
+	}
+	if err := f.saveStateLocked(); err != nil {
+		log.Printf("warning: write fixture state: %v", err)
 	}
 	f.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -1302,6 +1317,9 @@ func (f *fixture) handleVolumeArchivePut(w http.ResponseWriter, r *http.Request)
 	if count == 0 {
 		writeErr(w, http.StatusBadRequest, "archive contains no files")
 		return
+	}
+	if err := f.saveStateLocked(); err != nil {
+		log.Printf("warning: write fixture state: %v", err)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

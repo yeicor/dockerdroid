@@ -166,22 +166,4 @@ class TerminalLogsTest {
         )
     }
 
-    @Test
-    fun engineLogPreviewDropsAnsiAndNoiseAndKeepsTail() {
-        val raw = buildString {
-            appendLine("\u001B[36m[rootd]\u001B[0m starting")
-            appendLine("time=2026 level=warning msg=\"Could not get operating system name\" error=\"open /usr/lib/os-release: no such file or directory\"")
-            appendLine("dockerd is ready")
-            appendLine("API bridge listening")
-        }
-        assertEquals(
-            "[rootd] starting\ndockerd is ready\nAPI bridge listening",
-            engineLogPreview(raw),
-        )
-        assertEquals(
-            "dockerd is ready\nAPI bridge listening",
-            engineLogPreview(raw, maxLines = 2),
-        )
-        assertEquals("", engineLogPreview(""))
-    }
 }

@@ -31,7 +31,6 @@ fun computeLogNewLines(previous: String, current: String): List<String> {
 }
 
 private val ansiEscape = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
-private val ansiSgr = ansiEscape
 
 /**
  * Android has no /etc/os-release; the patched dockerd reports the Android OS
@@ -43,16 +42,6 @@ fun isSuppressedEngineLogLine(line: String): Boolean =
         line.contains("Could not read os-release")) &&
         (line.contains("os-release") || line.contains("operating system"))
 
-/** Returns the last [maxLines] useful engine log lines stripped of ANSI codes. */
-fun engineLogPreview(text: String, maxLines: Int = 5): String {
-    if (text.isEmpty()) return ""
-    return normalizeLogText(text)
-        .split('\n')
-        .map { it.replace(ansiSgr, "").trimEnd() }
-        .filter { it.isNotBlank() && !isSuppressedEngineLogLine(it) }
-        .takeLast(maxLines)
-        .joinToString("\n")
-}
 private val engineLevelToken = Regex(
     """(?i)(?<![A-Za-z0-9_])["']?level["']?\s*[:=]\s*["']?(trace|debug|info|notice|warning|warn|error|fatal|panic|critical)["']?""",
 )

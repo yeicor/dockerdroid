@@ -15,6 +15,7 @@ class BackupModelsTest {
         engineIncluded = true,
         workspaceIncluded = true,
         workspaceRoot = "/storage/emulated/0/Android/data/com.github.yeicor.dockerdroid/files/workspaces",
+        engineRuntimeDir = "/data/user/0/com.github.yeicor.dockerdroid/files/docker-engine",
     )
 
     @Test
@@ -25,6 +26,7 @@ class BackupModelsTest {
         assertEquals(BACKUP_SCHEMA, parsed.schema)
         assertTrue(parsed.engineIncluded)
         assertTrue(parsed.workspaceIncluded)
+        assertEquals(sampleManifest.engineRuntimeDir, parsed.engineRuntimeDir)
     }
 
     @Test
@@ -62,6 +64,14 @@ class BackupModelsTest {
         }
         assertThrows(IOException::class.java) {
             parseBackupManifest(sampleManifest.toJson().replace("\"versionCode\": 5", "\"versionCode\": -1"))
+        }
+        assertThrows(IOException::class.java) {
+            parseBackupManifest(
+                sampleManifest.toJson().replace(
+                    "\"engineRuntimeDir\": \"/data/user/0/com.github.yeicor.dockerdroid/files/docker-engine\"",
+                    "\"engineRuntimeDir\": \"bad\\u0000path\"",
+                )
+            )
         }
     }
 

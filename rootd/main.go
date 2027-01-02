@@ -20,23 +20,26 @@ import (
 	"syscall"
 	"time"
 
+	"dockerdroid/rootd/internal/containerpaths"
 	"dockerdroid/rootd/internal/enginebackup"
 )
 
 var version = "2.1.0"
 
 type config struct {
-	appDir        string
-	handshake     string
-	pidFile       string
-	uid           int
-	dns           string
-	assetsDir     string
-	runtimePath   string
-	workspace     string
-	packageName   string
-	backupEngine  bool
-	restoreEngine bool
+	appDir               string
+	handshake            string
+	pidFile              string
+	uid                  int
+	dns                  string
+	assetsDir            string
+	runtimePath          string
+	workspace            string
+	packageName          string
+	backupEngine         bool
+	restoreEngine        bool
+	rewriteWorkspaceFrom string
+	rewriteRuntimeFrom   string
 }
 
 func main() {
@@ -76,6 +79,14 @@ func runEngineArchive(cfg config) int {
 		fmt.Fprintf(os.Stderr, "rootd: restore engine: %v\n", err)
 		return 1
 	}
+	// Container metadata stores absolute host paths for the runtime bind
+	// mounts and workspace bind mounts. A backup restored on another device
+	// or under a different workspace root must rewrite those paths before the
+	// daemon starts, otherwise containers fail to start or cannot find files.
+	containerpaths.Rewrite(filepath.Join(runtime, "data"), []containerpaths.Remap{
+		{From: cfg.rewriteRuntimeFrom, To: runtime},
+		{From: cfg.rewriteWorkspaceFrom, To: cfg.workspace},
+	})
 	return 0
 }
 
@@ -172,6 +183,8 @@ func run() int {
 	flag.StringVar(&cfg.packageName, "package", "", "Android package name for uninstall/data-clear cleanup")
 	flag.BoolVar(&cfg.backupEngine, "backup-engine", false, "stream a tar backup of the persistent runtime directory to stdout and exit")
 	flag.BoolVar(&cfg.restoreEngine, "restore-engine", false, "replace the runtime directory with a tar backup read from stdin and exit")
+	flag.StringVar(&cfg.rewriteWorkspaceFrom, "rewrite-workspace-from", "", "previous workspace root stored in container metadata during --restore-engine")
+	flag.StringVar(&cfg.rewriteRuntimeFrom, "rewrite-runtime-from", "", "previous runtime directory stored in container metadata during --restore-engine")
 	flag.Parse()
 	if cfg.backupEngine || cfg.restoreEngine {
 		return runEngineArchive(cfg)

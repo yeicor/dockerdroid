@@ -13,8 +13,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"dockerdroid/rootd/internal/containerpaths"
 )
 
 // legacyRuntimeDir is the root-owned location used by older app versions.
@@ -166,98 +167,24 @@ func rememberLegacyRunningContainers(destDir string) {
 	log.Printf("recorded %d running container(s) to restart after migration", len(ids))
 }
 
+type pathRemap struct {
+	from string
+	to   string
+}
+
 // rewriteLegacyContainerPaths updates absolute host paths stored inside
 // Docker container metadata after the runtime directory moved out of
-// /data/local/tmp/dockerdroid. Bind mounts (notably the Docker socket and
-// bundled CLI binaries) and named-volume mount points keep absolute paths in
-// config.v2.json / hostconfig.json; without rewriting them, migrated
-// containers fail with runc mount errors. Volume contents themselves are not
-// touched.
+// /data/local/tmp/dockerdroid.
 func rewriteLegacyContainerPaths(dataDir, newDir string) {
-	if newDir == "" || filepath.Clean(newDir) == filepath.Clean(legacyRuntimeDir) {
-		return
-	}
-	containersDir := filepath.Join(dataDir, "containers")
-	entries, err := os.ReadDir(containersDir)
-	if err != nil {
-		return
-	}
-	rewrittenFiles := 0
-	rewrittenPaths := 0
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		for _, name := range []string{"config.v2.json", "hostconfig.json"} {
-			path := filepath.Join(containersDir, entry.Name(), name)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				continue
-			}
-			updated, count := replaceLegacyPrefix(data, newDir)
-			if count == 0 {
-				continue
-			}
-			if err := writeFileAtomic(path, updated, 0o600); err != nil {
-				log.Printf("warning: rewrite legacy paths in %s: %v", path, err)
-				continue
-			}
-			rewrittenFiles++
-			rewrittenPaths += count
-		}
-	}
-	if rewrittenFiles > 0 {
-		log.Printf("rewrote legacy runtime paths in %d container metadata file(s) (%d references)", rewrittenFiles, rewrittenPaths)
-	}
+	rewriteContainerPaths(dataDir, []pathRemap{{from: legacyRuntimeDir, to: newDir}})
 }
 
-func replaceLegacyPrefix(data []byte, newDir string) ([]byte, int) {
-	old := filepath.Clean(legacyRuntimeDir)
-	text := string(data)
-	if !strings.Contains(text, old) {
-		return data, 0
+func rewriteContainerPaths(dataDir string, remaps []pathRemap) {
+	converted := make([]containerpaths.Remap, 0, len(remaps))
+	for _, remap := range remaps {
+		converted = append(converted, containerpaths.Remap{From: remap.from, To: remap.to})
 	}
-	var b strings.Builder
-	b.Grow(len(text) + len(newDir))
-	count := 0
-	for i := 0; i < len(text); {
-		if strings.HasPrefix(text[i:], old) {
-			next := i + len(old)
-			if next == len(text) || strings.ContainsRune("/\"'\\ \t\r\n,]}", rune(text[next])) {
-				b.WriteString(newDir)
-				i = next
-				count++
-				continue
-			}
-		}
-		b.WriteByte(text[i])
-		i++
-	}
-	if count == 0 {
-		return data, 0
-	}
-	return []byte(b.String()), count
-}
-
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	info, err := os.Stat(path)
-	if err == nil {
-		mode = info.Mode().Perm()
-	}
-	tmp := path + ".dockerdroid-tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	if info != nil {
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			_ = os.Chown(tmp, int(st.Uid), int(st.Gid))
-		}
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	containerpaths.Rewrite(dataDir, converted)
 }
 
 func restartPendingContainers(d *dockerClient, dir string) {

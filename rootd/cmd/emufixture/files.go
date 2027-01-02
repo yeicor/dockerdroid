@@ -2,9 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +18,107 @@ type fixtureFile struct {
 	isDir bool
 	data  []byte
 	mtime int64
+}
+
+// fixtureStateFile stores the mutable virtual file tree and registry auth so
+// the fixture's engine backup/restore smoke test can verify persistence across
+// a real app backup, stop, restore and restart cycle.
+const fixtureStateFile = "fixture-state.json"
+
+type fixtureFileRecord struct {
+	IsDir bool   `json:"isDir,omitempty"`
+	Data  []byte `json:"data,omitempty"`
+	Mtime int64  `json:"mtime"`
+}
+
+type fixtureState struct {
+	Version   int                          `json:"version"`
+	Files     map[string]fixtureFileRecord `json:"files"`
+	AuthCreds map[string]string            `json:"authCreds,omitempty"`
+}
+
+func (f *fixture) statePath() string {
+	return filepath.Join(f.runtimeDir, fixtureStateFile)
+}
+
+// loadState restores the persisted fixture state if present, otherwise writes
+// the deterministic defaults so the file is part of engine backups.
+func (f *fixture) loadState() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	raw, err := os.ReadFile(f.statePath())
+	if errors.Is(err, os.ErrNotExist) {
+		if saveErr := f.saveStateLocked(); saveErr != nil {
+			log.Printf("warning: write fixture state: %v", saveErr)
+		}
+		return
+	}
+	if err != nil {
+		log.Printf("warning: read fixture state: %v", err)
+		return
+	}
+	var state fixtureState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		log.Printf("warning: parse fixture state: %v", err)
+		return
+	}
+	if len(state.Files) > 0 {
+		files := make(map[string]*fixtureFile, len(state.Files))
+		for p, record := range state.Files {
+			files[p] = &fixtureFile{isDir: record.IsDir, data: record.Data, mtime: record.Mtime}
+		}
+		f.files = files
+	}
+	if state.AuthCreds != nil {
+		f.authCreds = state.AuthCreds
+	}
+}
+
+// saveStateLocked atomically persists the virtual file tree and auth creds.
+// Callers must hold f.mu.
+func (f *fixture) saveStateLocked() error {
+	state := fixtureState{
+		Version:   1,
+		Files:     make(map[string]fixtureFileRecord, len(f.files)),
+		AuthCreds: make(map[string]string, len(f.authCreds)),
+	}
+	for p, item := range f.files {
+		if item == nil {
+			continue
+		}
+		state.Files[p] = fixtureFileRecord{
+			IsDir: item.isDir,
+			Data:  append([]byte(nil), item.data...),
+			Mtime: item.mtime,
+		}
+	}
+	for registry, username := range f.authCreds {
+		state.AuthCreds[registry] = username
+	}
+	raw, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(f.runtimeDir, 0o700); err != nil {
+		return err
+	}
+	tmp := f.statePath() + ".tmp"
+	if err := f.writeOwned(tmp, raw); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, f.statePath()); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func (f *fixture) saveState() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.saveStateLocked(); err != nil {
+		log.Printf("warning: write fixture state: %v", err)
+	}
 }
 
 type fixtureFileEntry struct {
@@ -273,6 +378,9 @@ func (f *fixture) handleFilesPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.files[p] = &fixtureFile{data: data, mtime: time.Now().UnixMilli()}
+	if err := f.saveStateLocked(); err != nil {
+		log.Printf("warning: write fixture state: %v", err)
+	}
 	entry, _ := f.fixtureEntryLocked(p)
 	writeJSON(w, http.StatusOK, map[string]any{"document": entry})
 }
@@ -299,6 +407,9 @@ func (f *fixture) handleFilesMkdir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.files[p] = &fixtureFile{isDir: true, mtime: time.Now().UnixMilli()}
+	if err := f.saveStateLocked(); err != nil {
+		log.Printf("warning: write fixture state: %v", err)
+	}
 	entry, _ := f.fixtureEntryLocked(p)
 	writeJSON(w, http.StatusOK, map[string]any{"document": entry})
 }
@@ -324,6 +435,9 @@ func (f *fixture) handleFilesDelete(w http.ResponseWriter, r *http.Request) {
 		if candidate == p || strings.HasPrefix(candidate, prefix) {
 			delete(f.files, candidate)
 		}
+	}
+	if err := f.saveStateLocked(); err != nil {
+		log.Printf("warning: write fixture state: %v", err)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -371,6 +485,9 @@ func (f *fixture) handleFilesRename(w http.ResponseWriter, r *http.Request) {
 			delete(f.files, candidate)
 			f.files[toPrefix+strings.TrimPrefix(candidate, fromPrefix)] = child
 		}
+	}
+	if err := f.saveStateLocked(); err != nil {
+		log.Printf("warning: write fixture state: %v", err)
 	}
 	entry, _ := f.fixtureEntryLocked(to)
 	writeJSON(w, http.StatusOK, map[string]any{"document": entry})

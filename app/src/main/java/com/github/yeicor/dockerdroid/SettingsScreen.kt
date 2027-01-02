@@ -337,7 +337,7 @@ fun SettingsScreen(
             if (status is EngineStatus.Error) {
                 NoticeBanner(status.message.ifBlank { "Docker did not start." }, ErrRed)
             }
-            EngineLogPreview(
+            EngineLogRow(
                 running = running != null,
                 onOpenTerminal = onOpenTerminal,
             )
@@ -955,21 +955,10 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun EngineLogPreview(
+private fun EngineLogRow(
     running: Boolean,
     onOpenTerminal: () -> Unit,
 ) {
-    val context = LocalContext.current
-    var preview by remember { mutableStateOf("") }
-    LaunchedEffect(running) {
-        while (true) {
-            val raw = withContext(Dispatchers.IO) {
-                EngineController.readLogTail(context, 16 * 1024).ifBlank { EngineController.lastLog }
-            }
-            preview = engineLogPreview(raw)
-            delay(if (running) 1500L else 4000L)
-        }
-    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -978,7 +967,7 @@ private fun EngineLogPreview(
         Column(modifier = Modifier.weight(1f)) {
             Text("Live log", fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Text(
-                "Recent engine output; open the ANSI-colored log in the terminal.",
+                "Open the ANSI-colored engine log in the terminal.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -996,28 +985,6 @@ private fun EngineLogPreview(
                 )
                 onOpenTerminal()
             },
-        )
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-        ),
-    ) {
-        Text(
-            text = preview.ifBlank { "No engine log output yet." },
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
-            maxLines = 7,
-            overflow = TextOverflow.Ellipsis,
-            color = if (preview.isBlank()) DimText else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
         )
     }
 }

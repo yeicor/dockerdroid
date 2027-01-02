@@ -22,6 +22,7 @@ data class BackupManifest(
     val engineIncluded: Boolean,
     val workspaceIncluded: Boolean,
     val workspaceRoot: String,
+    val engineRuntimeDir: String = "",
 )
 
 internal fun BackupManifest.toJson(): String {
@@ -34,6 +35,7 @@ internal fun BackupManifest.toJson(): String {
     root.put("engineIncluded", engineIncluded)
     root.put("workspaceIncluded", workspaceIncluded)
     root.put("workspaceRoot", workspaceRoot)
+    if (engineRuntimeDir.isNotBlank()) root.put("engineRuntimeDir", engineRuntimeDir)
     return root.toString(2)
 }
 
@@ -72,6 +74,14 @@ internal fun parseBackupManifest(json: String): BackupManifest {
     if (workspaceIncluded && workspaceRoot.isEmpty()) {
         throw IOException("Backup manifest is missing its workspace path")
     }
+    val engineRuntimeDir = root.optString("engineRuntimeDir", "").trim()
+    if (engineRuntimeDir.contains('\u0000') || engineRuntimeDir.length > 4096) {
+        throw IOException("Backup manifest engine runtime path is invalid")
+    }
+    if (engineIncluded && engineRuntimeDir.isEmpty()) {
+        // Older backups did not record the runtime directory; rootd still
+        // rewrites the legacy /data/local/tmp/dockerdroid prefix at startup.
+    }
     return BackupManifest(
         format = format,
         schema = schema,
@@ -81,6 +91,7 @@ internal fun parseBackupManifest(json: String): BackupManifest {
         engineIncluded = engineIncluded,
         workspaceIncluded = workspaceIncluded,
         workspaceRoot = workspaceRoot,
+        engineRuntimeDir = engineRuntimeDir,
     )
 }
 

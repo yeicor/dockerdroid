@@ -1743,6 +1743,7 @@ fun ComposeProjectDetailDialog(
     val scope = rememberCoroutineScope()
     var busy by remember(project.name) { mutableStateOf<String?>(null) }
     var error by remember(project.name) { mutableStateOf<String?>(null) }
+    var notice by remember(project.name) { mutableStateOf<String?>(null) }
     var content by remember(project.name) { mutableStateOf<String?>(null) }
     var loadingContent by remember(project.name) { mutableStateOf(true) }
     var showConfig by remember(project.name) { mutableStateOf(false) }
@@ -1839,13 +1840,23 @@ fun ComposeProjectDetailDialog(
         }
     }
 
-    fun runProjectAction(key: String, fallback: String, block: suspend () -> String) {
+    fun runProjectAction(
+        key: String,
+        fallback: String,
+        showOutput: Boolean = false,
+        block: suspend () -> String,
+    ) {
         scope.launch {
             busy = key
             error = null
+            notice = null
             try {
                 val out = withContext(Dispatchers.IO) { block() }
-                onOutput("Compose · ${project.name}", out.ifBlank { fallback })
+                if (showOutput) {
+                    onOutput("Compose · ${project.name}", out.ifBlank { fallback })
+                } else {
+                    notice = fallback
+                }
                 onChanged()
             } catch (e: CancellationException) {
                 throw e
@@ -1861,6 +1872,7 @@ fun ComposeProjectDetailDialog(
         scope.launch {
             busy = "container:${target.id}:$key"
             error = null
+            notice = null
             try {
                 withContext(Dispatchers.IO) { block() }
                 onChanged()
@@ -1924,6 +1936,7 @@ fun ComposeProjectDetailDialog(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 error?.let { NoticeBanner(it, ErrRed) }
+                notice?.let { NoticeBanner(it, OkGreen) }
 
                 ActionBar(
                     actions = buildList {
@@ -2083,7 +2096,7 @@ fun ComposeProjectDetailDialog(
                                 label = "Top",
                                 enabled = busy == null && project.configFile.isNotBlank(),
                                 onClick = {
-                                    runProjectAction("top", "No running processes for this project.") {
+                                    runProjectAction("top", "No running processes for this project.", showOutput = true) {
                                         api.composeTop(project.name)
                                     }
                                 },

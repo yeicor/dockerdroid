@@ -469,12 +469,9 @@ fun ResourcesScreen(
             error = null
             message = null
             try {
-                val output = withContext(Dispatchers.IO) { block(api) }
+                withContext(Dispatchers.IO) { block(api) }
                 error = null
-                outputDialog = OutputDialogData(
-                    title = "Compose · ${project.name}",
-                    text = output.ifBlank { successFallback },
-                )
+                message = successFallback
                 refresh()
             } catch (e: CancellationException) {
                 throw e
@@ -2433,14 +2430,10 @@ fun ResourcesScreen(
                 api = api,
                 state = state,
                 onDismiss = { editorState = null },
-                onDone = { name, output ->
+                onDone = { name, started ->
                     editorState = null
-                    if (output != null) {
-                        outputDialog = OutputDialogData(
-                            title = "Compose · $name",
-                            text = output.ifBlank { "Project $name started." },
-                        )
-                    }
+                    error = null
+                    message = if (started) "Project $name started." else "Project $name saved."
                     refresh()
                 },
             )

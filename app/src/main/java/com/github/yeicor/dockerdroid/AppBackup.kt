@@ -181,6 +181,7 @@ object AppBackup {
             engineIncluded = true,
             workspaceIncluded = includeWorkspace,
             workspaceRoot = workspaceRoot.absolutePath,
+            engineRuntimeDir = paths.engineDir.absolutePath,
         )
         val settingsJson = AppPrefs.exportSettingsJson(app)
         var shouldRestart = false
@@ -344,7 +345,14 @@ object AppBackup {
                         throw IOException("Expected engine data but found ${entry.name}")
                     }
                     progress.setStage("Restoring Docker engine data…")
-                    streamEngineRestore(app, zip, progress)
+                    streamEngineRestore(
+                        app = app,
+                        zip = zip,
+                        progress = progress,
+                        oldRuntimeDir = parsedManifest.engineRuntimeDir,
+                        oldWorkspaceRoot = parsedManifest.workspaceRoot,
+                        newWorkspaceRoot = targetWorkspace.absolutePath,
+                    )
                 }
             }
 
@@ -386,16 +394,31 @@ object AppBackup {
         return warning
     }
 
-    private fun streamEngineRestore(app: Context, zip: ZipInputStream, progress: ProgressReporter) {
+    private fun streamEngineRestore(
+        app: Context,
+        zip: ZipInputStream,
+        progress: ProgressReporter,
+        oldRuntimeDir: String,
+        oldWorkspaceRoot: String,
+        newWorkspaceRoot: String,
+    ) {
         val paths = RuntimeInstaller.ensure(app)
         EngineController.probeSuSyntax()
-        val proc = EngineController.launchRootdArchive(
-            listOf(
-                "--app-dir", paths.filesDir.absolutePath,
-                "--runtime-dir", paths.engineDir.absolutePath,
-                "--restore-engine",
-            )
+        val args = mutableListOf(
+            "--app-dir", paths.filesDir.absolutePath,
+            "--runtime-dir", paths.engineDir.absolutePath,
+            "--restore-engine",
         )
+        if (oldRuntimeDir.isNotBlank()) {
+            args += listOf("--rewrite-runtime-from", oldRuntimeDir)
+        }
+        if (oldWorkspaceRoot.isNotBlank() && newWorkspaceRoot.isNotBlank()) {
+            args += listOf(
+                "--workspace", newWorkspaceRoot,
+                "--rewrite-workspace-from", oldWorkspaceRoot,
+            )
+        }
+        val proc = EngineController.launchRootdArchive(args)
         val stdout = StreamCollector(proc.inputStream)
         val stderr = StreamCollector(proc.errorStream)
         val stdin = proc.outputStream

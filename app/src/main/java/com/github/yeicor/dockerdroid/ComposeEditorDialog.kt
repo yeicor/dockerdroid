@@ -114,7 +114,7 @@ fun ComposeEditorDialog(
     api: EngineApi,
     state: ComposeEditorState,
     onDismiss: () -> Unit,
-    onDone: (String, String?) -> Unit,
+    onDone: (String, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -367,11 +367,11 @@ fun ComposeEditorDialog(
                                 busy = true
                                 error = null
                                 try {
-                                    val output = withContext(Dispatchers.IO) {
+                                    withContext(Dispatchers.IO) {
                                         api.saveComposeProject(normalizedName, content)
-                                        if (startAfterSave) api.composeUp(normalizedName) else null
+                                        if (startAfterSave) api.composeUp(normalizedName)
                                     }
-                                    onDone(normalizedName, output)
+                                    onDone(normalizedName, startAfterSave)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
