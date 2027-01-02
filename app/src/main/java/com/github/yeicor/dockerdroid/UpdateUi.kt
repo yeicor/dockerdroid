@@ -187,7 +187,7 @@ fun UpdatesCard() {
         ActionBar(actions = actions)
 
         Text(
-            "Uses GitHub Releases over HTTPS, verifies SHA-256 and the APK signing certificate, then opens Android's package installer. Android asks you to confirm installation; no app store is involved.",
+            "Downloads from GitHub Releases over HTTPS, verifies the SHA-256 checksum and signing certificate, then opens Android's package installer.",
             fontSize = 11.sp,
             lineHeight = 15.sp,
             color = DimText,

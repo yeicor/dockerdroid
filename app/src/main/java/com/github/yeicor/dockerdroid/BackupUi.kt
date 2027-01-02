@@ -195,7 +195,7 @@ fun BackupCard() {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(
-                        "Checking the backup manifest and app settings…",
+                        "Checking the backup file and app settings…",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
