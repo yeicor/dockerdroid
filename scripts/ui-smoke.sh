@@ -933,8 +933,12 @@ PY
           adb_cmd shell input keyevent 66
           sleep 2
           # Hide the IME so the screenshot shows the terminal output cleanly.
-          adb_cmd shell input keyevent 4
-          sleep 1
+          # Only send Back when the keyboard is actually visible; otherwise Back
+          # would leave the app and the screenshot would capture the launcher.
+          if adb_cmd shell dumpsys input_method | grep -q 'mInputShown=true'; then
+            adb_cmd shell input keyevent 4
+            sleep 1
+          fi
           shot 16_rooted_shell_input
         fi
       fi
