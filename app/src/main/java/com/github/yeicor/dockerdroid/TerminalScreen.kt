@@ -89,6 +89,11 @@ private data class TerminalRowAction(
     val onClick: () -> Unit,
 )
 
+private val terminalFontStepperButtonWidth = 34.dp
+private val terminalFontStepperDividerWidth = 1.dp
+private val terminalFontStepperWidth =
+    terminalFontStepperButtonWidth * 2 + terminalFontStepperDividerWidth
+
 @Composable
 private fun TerminalToolbarRow(
     fontSize: Int,
@@ -100,26 +105,31 @@ private fun TerminalToolbarRow(
     BoxWithConstraints(modifier = modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer()
-        val labelStyle = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium)
         val gap = 6.dp
-        val fontStepperWidth = 69.dp
         // Key the toolbar fit calculation on the measured width and density so
         // rotations, window resizes and display-size changes recompute it.
         val actionWidths = remember(actions.map { it.label }, density) {
-            fun actionWidth(label: String) = with(density) {
-                measurer.measure(label, labelStyle, maxLines = 1).size.width.toDp()
-            } + 20.dp
-            actions.map { actionWidth(it.label) }
+            actions.map {
+                measurer.labelWidth(
+                    it.label,
+                    CompactActionLabelStyle,
+                    density,
+                    CompactActionContentWidth,
+                )
+            }
         }
         val moreWidth = remember(density) {
-            with(density) {
-                measurer.measure("More ▾", labelStyle, maxLines = 1).size.width.toDp()
-            } + 20.dp
+            measurer.labelWidth(
+                "More ▾",
+                CompactActionLabelStyle,
+                density,
+                CompactActionContentWidth,
+            )
         }
         val available = if (maxWidth.value.isFinite()) maxWidth else 10_000.dp
         fun fits(count: Int): Boolean {
             val actionColumns = count + 1
-            val columnWidth = (available - fontStepperWidth - gap * actionColumns) / actionColumns
+            val columnWidth = (available - terminalFontStepperWidth - gap * actionColumns) / actionColumns
             if (columnWidth <= 0.dp) return false
             if (moreWidth > columnWidth) return false
             for (i in 0 until count) {
@@ -196,8 +206,8 @@ private fun FontSizeStepper(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .width(34.dp)
-                    .height(30.dp)
+                    .width(terminalFontStepperButtonWidth)
+                    .height(CompactButtonHeight)
                     .semantics { contentDescription = "Decrease font size" }
                     .clickable(enabled = canDecrease) { onFontSizeChange(fontSize - 1) },
                 contentAlignment = Alignment.Center,
@@ -216,14 +226,14 @@ private fun FontSizeStepper(
             }
             Box(
                 modifier = Modifier
-                    .width(1.dp)
+                    .width(terminalFontStepperDividerWidth)
                     .height(16.dp)
                     .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
             )
             Box(
                 modifier = Modifier
-                    .width(34.dp)
-                    .height(30.dp)
+                    .width(terminalFontStepperButtonWidth)
+                    .height(CompactButtonHeight)
                     .semantics { contentDescription = "Increase font size" }
                     .clickable(enabled = canIncrease) { onFontSizeChange(fontSize + 1) },
                 contentAlignment = Alignment.Center,
@@ -447,17 +457,21 @@ fun TerminalScreen(active: Boolean = true, keyboardVisible: Boolean = false) {
                                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                                             },
                                         ),
-                                        modifier = Modifier.height(30.dp),
+                                        modifier = Modifier.height(CompactButtonHeight),
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            modifier = Modifier.height(CompactButtonHeight),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
                                             Row(
                                                 modifier = Modifier
+                                                    .height(CompactButtonHeight)
                                                     .combinedClickable(
                                                         onLongClickLabel = "Show full tab name",
                                                         onLongClick = { showFullName = true },
                                                         onClick = { TerminalController.selectTab(tab.id) },
                                                     )
-                                                    .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                                    .padding(start = 8.dp, end = 4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                             ) {
@@ -483,9 +497,10 @@ fun TerminalScreen(active: Boolean = true, keyboardVisible: Boolean = false) {
                                             }
                                             Box(
                                                 modifier = Modifier
+                                                    .height(CompactButtonHeight)
                                                     .semantics { contentDescription = "Close tab ${tab.label}" }
                                                     .clickable { TerminalController.closeTab(tab.id) }
-                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                    .padding(horizontal = 6.dp),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Text(
@@ -1389,7 +1404,7 @@ private fun TerminalChip(
             else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
         ),
         modifier = Modifier
-            .height(34.dp)
+            .height(CompactButtonHeight)
             .clickable(onClick = onClick),
     ) {
         Box(

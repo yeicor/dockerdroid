@@ -59,11 +59,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,6 +73,49 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.Locale
 import kotlinx.coroutines.launch
+
+/** Shared height for compact toolbar controls and action buttons. */
+internal val CompactButtonHeight = 40.dp
+internal val ActionPaddingHorizontal = 12.dp
+internal val ActionContentWidth = 24.dp
+internal val CompactActionPaddingHorizontal = 10.dp
+internal val CompactActionContentWidth = 20.dp
+private val FilterChipPaddingHorizontal = 4.dp
+private val FilterChipContentWidth = 8.dp
+
+internal val ActionLabelStyle = TextStyle(
+    fontSize = 13.sp,
+    lineHeight = 16.sp,
+    fontWeight = FontWeight.Medium,
+    letterSpacing = 0.sp,
+)
+internal val CompactActionLabelStyle = TextStyle(
+    fontSize = 12.sp,
+    lineHeight = 16.sp,
+    fontWeight = FontWeight.Medium,
+    letterSpacing = 0.sp,
+)
+private val FilterChipLabelStyle = TextStyle(
+    fontSize = 11.sp,
+    lineHeight = 15.sp,
+    fontWeight = FontWeight.Medium,
+    letterSpacing = 0.sp,
+)
+private val FilterChipSelectedLabelStyle = FilterChipLabelStyle.copy(fontWeight = FontWeight.SemiBold)
+
+/**
+ * Measures the exact width a single-line label needs, using the same style and
+ * horizontal insets as the button that will render it.
+ */
+internal fun TextMeasurer.labelWidth(
+    label: String,
+    style: TextStyle,
+    density: Density,
+    contentWidth: Dp,
+): Dp {
+    val px = measure(label, style, maxLines = 1, softWrap = false).size.width
+    return with(density) { px.toDp() } + contentWidth
+}
 
 /**
  * Compact Material 3 dialog used across resource screens. Unlike the stock
@@ -308,21 +353,25 @@ fun CompactAction(
             1.dp,
             MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.9f else 0.4f),
         ),
-        modifier = modifier,
+        modifier = modifier.height(CompactButtonHeight),
     ) {
-        Text(
-            text = text,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (enabled) color else color.copy(alpha = 0.38f),
-            maxLines = 1,
-            textAlign = if (fillWidth) TextAlign.Center else TextAlign.Start,
-            overflow = TextOverflow.Ellipsis,
+        Box(
             modifier = Modifier
                 .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-        )
+                .height(CompactButtonHeight)
+                .padding(horizontal = CompactActionPaddingHorizontal),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                style = CompactActionLabelStyle,
+                color = if (enabled) color else color.copy(alpha = 0.38f),
+                maxLines = 1,
+                textAlign = if (fillWidth) TextAlign.Center else TextAlign.Start,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
+            )
+        }
     }
 }
 
@@ -370,9 +419,9 @@ private fun ActionOutlinedButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(40.dp),
+        modifier = modifier.height(CompactButtonHeight),
         shape = MaterialTheme.shapes.small,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(horizontal = ActionPaddingHorizontal, vertical = 0.dp),
         border = BorderStroke(
             1.dp,
             if (enabled) {
@@ -388,8 +437,7 @@ private fun ActionOutlinedButton(
     ) {
         Text(
             text = text,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            style = ActionLabelStyle,
             maxLines = 1,
             textAlign = TextAlign.Center,
             overflow = TextOverflow.Ellipsis,
@@ -438,7 +486,7 @@ fun CompactIconAction(
             MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.9f else 0.4f),
         ),
         modifier = modifier
-            .size(40.dp)
+            .size(CompactButtonHeight)
             .semantics { this.contentDescription = label },
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -472,7 +520,7 @@ fun CompactTextField(
             1.dp,
             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f),
         ),
-        modifier = modifier.height(40.dp),
+        modifier = modifier.height(CompactButtonHeight),
     ) {
         Row(
             modifier = Modifier
@@ -543,14 +591,13 @@ fun ActionButton(
         Button(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.height(40.dp),
+            modifier = modifier.height(CompactButtonHeight),
             shape = MaterialTheme.shapes.small,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            contentPadding = PaddingValues(horizontal = ActionPaddingHorizontal, vertical = 0.dp),
         ) {
             Text(
                 text = text,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+                style = ActionLabelStyle,
                 maxLines = 1,
                 textAlign = TextAlign.Center,
                 overflow = TextOverflow.Ellipsis,
@@ -619,14 +666,9 @@ fun ActionBar(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer()
-        val labelStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium)
         val spacing = 6.dp
-        val minButtonWidth = 58.dp
-        fun requiredWidth(label: String): Dp {
-            val textPx = measurer.measure(label, labelStyle, maxLines = 1).size.width
-            val textDp = with(density) { textPx.toDp() }
-            return maxOf(minButtonWidth, textDp + 24.dp)
-        }
+        fun requiredWidth(label: String): Dp =
+            measurer.labelWidth(label, ActionLabelStyle, density, ActionContentWidth)
         // Keep measurements tied to density/font scale as well as labels so
         // resizing or rotating the window recomputes the inline/overflow split.
         val actionWidths = remember(all.map { it.label }, density) {
@@ -722,11 +764,9 @@ fun ActionStrip(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer()
-        val labelStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium)
         val widest = remember(actions.map { it.label }, density) {
             actions.maxOf { action ->
-                val px = measurer.measure(action.label, labelStyle, maxLines = 1).size.width
-                with(density) { px.toDp() } + 28.dp
+                measurer.labelWidth(action.label, ActionLabelStyle, density, ActionContentWidth)
             }
         }
         val required = widest * actions.size + spacing * (actions.size - 1).coerceAtLeast(0)
@@ -849,22 +889,25 @@ fun OverflowRow(
 fun AdaptiveActions(
     actions: List<ActionItem>,
     modifier: Modifier = Modifier,
-    maxPerRow: Int = 3,
+    maxPerRow: Int = Int.MAX_VALUE,
 ) {
     if (actions.isEmpty()) return
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer()
-        val labelStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        val spacing = 6.dp
         val widest = remember(actions.map { it.label }, density) {
             actions.maxOf { action ->
-                val px = measurer.measure(action.label, labelStyle, maxLines = 1).size.width
-                with(density) { px.toDp() } + 28.dp
+                measurer.labelWidth(action.label, ActionLabelStyle, density, ActionContentWidth)
             }
         }
-        val perRow = ((maxWidth + 6.dp) / (maxOf(widest, 64.dp) + 6.dp))
-            .toInt()
-            .coerceIn(1, maxPerRow)
+        val perRow = if (maxWidth.value.isFinite()) {
+            ((maxWidth + spacing) / (widest + spacing))
+                .toInt()
+                .coerceIn(1, minOf(maxPerRow, actions.size))
+        } else {
+            minOf(maxPerRow, actions.size)
+        }
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -872,7 +915,7 @@ fun AdaptiveActions(
             actions.chunked(perRow).forEach { rowActions ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing),
                 ) {
                     rowActions.forEach { action ->
                         ActionButton(
@@ -1061,18 +1104,17 @@ fun CompactFilterChip(
         shape = RoundedCornerShape(8.dp),
         color = container,
         border = BorderStroke(1.dp, borderColor),
-        modifier = modifier.height(32.dp),
+        modifier = modifier.height(CompactButtonHeight),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = FilterChipPaddingHorizontal),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label,
-                fontSize = 11.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                style = if (selected) FilterChipSelectedLabelStyle else FilterChipLabelStyle,
                 color = content,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1105,12 +1147,15 @@ fun FilterOptionRow(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val density = LocalDensity.current
         val measurer = rememberTextMeasurer()
-        val labelStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         val width = maxWidth
-        val widths = remember(options.map { it.label }, density) {
+        val widths = remember(options.map { it.label to it.selected }, density) {
             options.map { option ->
-                val px = measurer.measure(option.label, labelStyle, maxLines = 1).size.width
-                with(density) { px.toDp() } + 12.dp
+                val style = if (option.selected) {
+                    FilterChipSelectedLabelStyle
+                } else {
+                    FilterChipLabelStyle
+                }
+                measurer.labelWidth(option.label, style, density, FilterChipContentWidth)
             }
         }
         val total = widths.fold(0.dp) { acc, w -> acc + w } +
